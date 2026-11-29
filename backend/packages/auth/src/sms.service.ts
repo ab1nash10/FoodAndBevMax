@@ -50,6 +50,7 @@ export class SmsService {
           messageType: 'SERVICE_IMPLICIT',
           otp: true,
           sourceAddress: this.setting('SMS_SENDER_ID'),
+          urlShortenerParams: { isEnabled: true, isUniqueUrl: true },
         }),
         headers: { Authorization: `Basic ${login}`, 'Content-Type': 'application/json' },
         method: 'POST',

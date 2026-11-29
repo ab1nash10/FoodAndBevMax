@@ -47,6 +47,7 @@ test('SmsService sends through Airtel IQ and fails closed', async () => {
     messageType: 'SERVICE_IMPLICIT',
     otp: true,
     sourceAddress: 'MAXHSP',
+    urlShortenerParams: { isEnabled: true, isUniqueUrl: true },
   });
 
   // A number Airtel will not text comes back as HTTP 200 with it listed in incorrectNum.
