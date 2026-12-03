@@ -154,6 +154,14 @@ const orderDetailInclude = {
   },
 } satisfies Prisma.RestaurantOrderInclude;
 
+/** The restaurant's bank account as GST's invoice QR names it: digits only, IFSC in capitals. */
+function invoiceBank(restaurant: { accountNumber: string | null; ifscCode: string | null }) {
+  return {
+    accountNumber: openField(restaurant.accountNumber)?.replace(/\s/g, '') || null,
+    ifscCode: restaurant.ifscCode?.trim().toUpperCase() || null,
+  };
+}
+
 /**
  * Where the invoice's QR pays: the restaurant's UPI ID, else its bank account by NPCI's
  * <account>@<IFSC>.ifsc.npci address, which UPI apps pay straight into.
@@ -163,10 +171,12 @@ export function invoicePayee(restaurant: {
   ifscCode: string | null;
   upiId: string | null;
 }): string | null {
-  const account = openField(restaurant.accountNumber)?.replace(/\s/g, '');
-  const ifsc = restaurant.ifscCode?.trim().toUpperCase();
+  const { accountNumber, ifscCode } = invoiceBank(restaurant);
 
-  return restaurant.upiId?.trim() || (account && ifsc ? `${account}@${ifsc}.ifsc.npci` : null);
+  return (
+    restaurant.upiId?.trim() ||
+    (accountNumber && ifscCode ? `${accountNumber}@${ifscCode}.ifsc.npci` : null)
+  );
 }
 
 type OrderDetail = Prisma.RestaurantOrderGetPayload<{ include: typeof orderDetailInclude }>;
@@ -199,9 +209,6 @@ function toOrderResponse(
   order: OrderDetail,
   cashier: { employeeCode: string; name: string } | null,
 ) {
-  // The bank fields only make the QR's payee; the bill does not carry them.
-  const { accountNumber: _account, ifscCode: _ifsc, ...restaurant } = order.restaurant;
-
   return {
     billNumber: order.billNumber,
     bedNumber: order.bedNumber,
@@ -253,7 +260,12 @@ function toOrderResponse(
     paymentMode: order.paymentMode,
     paymentReference: order.paymentReference,
     placedAt: order.placedAt,
-    restaurant: { ...restaurant, upiId: invoicePayee(order.restaurant) },
+    // GST's invoice QR names the payee's account and IFSC too: printed on every tax invoice.
+    restaurant: {
+      ...order.restaurant,
+      ...invoiceBank(order.restaurant),
+      upiId: invoicePayee(order.restaurant),
+    },
     roomNumber: order.roomNumber,
     roundOff: money(order.roundOff),
     status: order.status,

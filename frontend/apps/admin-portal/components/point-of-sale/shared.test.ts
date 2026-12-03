@@ -84,11 +84,13 @@ const bill = (extra: Partial<PosBill> = {}): PosBill =>
     paymentReference: 'TXN9',
     placedAt: '2026-10-26T06:30:00Z',
     restaurant: {
+      accountNumber: null,
       address: 'Ground floor',
       fssaiNumber: null,
       gstAddress: null,
       gstNumber: '07AAACM1234A1Z5',
       id: 'r1',
+      ifscCode: null,
       legalEntity: null,
       legalName: null,
       restaurantName: 'Cafe',
@@ -159,6 +161,52 @@ test('the totals: discount, taxable value, GST halved into CGST and SGST per rat
   assert.ok(!body.includes('(0%)'));
 });
 
+/** The text inside the printed invoice's QR (the mock prints it into the image's data URL). */
+function qrText(body: string): string | null {
+  const data = /src="data:qr,([^"]+)"/.exec(body)?.[1];
+  return data ? decodeURIComponent(data) : null;
+}
+
+test('the invoice QR is GST’s B2C dynamic QR, written as the previous POS printed it', async () => {
+  // Decoded from the user's Vaishali invoice MAXVSH/00600573 (2026-12-04): a UPI link whose note
+  // carries the invoice, the payee and the GST split; spaces and commas left as they are.
+  const withBank = bill({
+    lines: [
+      line({ hsnCode: '220210', itemName: 'Coke', quantity: 2, taxableAmount: 234 }),
+      ...bill().lines.slice(1),
+    ],
+    restaurant: {
+      ...bill().restaurant,
+      accountNumber: '50100123',
+      ifscCode: 'HDFC0001234',
+      legalName: 'Max Super Speciality Hospital, Vaishali (A Unit Of Crosslay & Co)',
+    },
+  });
+
+  await printBill(withBank);
+  assert.equal(
+    qrText(printed().body),
+    'upi://pay?pa=cafe@upi&pn=Max Super Speciality Hospital, Vaishali' +
+      '&tn=GSTIN of Supplier:07AAACM1234A1Z5,GSTIN of Recipient:,Invoice Number:INV/0007,' +
+      'Invoice Date:26/10/2026,Invoice Value:441.00,No. of Items:3,HSN Code:220210,' +
+      'Unique Invoice Reference Number:,Supplier UPI ID:cafe@upi,' +
+      "Payee's Bank A/C number:50100123,Payee's Account IFSC:HDFC0001234," +
+      'SGST2.5%:4.93,CGST2.5%:4.93&am=441.00&cu=INR&mode=01',
+  );
+
+  // A name with "&" cannot end the field early.
+  await printBill(bill({ restaurant: { ...bill().restaurant, legalName: 'Cafe & Co' } }));
+  assert.match(qrText(printed().body) ?? '', /&pn=Cafe %26 Co&tn=/);
+});
+
+test('with no UPI ID or bank account yet, the invoice prints a dummy QR that pays no one', async () => {
+  await printBill(bill({ restaurant: { ...bill().restaurant, upiId: null } }));
+  const text = qrText(printed().body) ?? '';
+
+  assert.ok(text.startsWith('upi://pay?pa=&pn=Cafe&tn=GSTIN of Supplier:07AAACM1234A1Z5,'));
+  assert.ok(text.includes("Supplier UPI ID:,Payee's Bank A/C number:,Payee's Account IFSC:,"));
+});
+
 test('the header: India time, issuer, and a UPI QR for the total, with no caption or board box', async () => {
   await printBill(bill());
   const { body } = printed();
@@ -168,7 +216,7 @@ test('the header: India time, issuer, and a UPI QR for the total, with no captio
   assert.ok(body.includes('<div>Place of Supply: Delhi</div>'));
   assert.ok(body.includes('Cafe, Ground floor'));
   assert.ok(body.includes('GSTIN: 07AAACM1234A1Z5'));
-  assert.ok(body.includes(encodeURIComponent('upi://pay?pa=cafe%40upi&pn=Cafe&am=441.00')));
+  assert.match(qrText(body) ?? '', /^upi:\/\/pay\?pa=cafe@upi&pn=Cafe&tn=.*&am=441\.00&cu=INR/);
   assert.ok(!body.includes('Scan to pay'));
   assert.ok(!body.includes('Watch the board'));
   // Empty facts are left out.

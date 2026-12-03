@@ -367,11 +367,14 @@ export interface PosBill extends PosCollected {
   paymentReference: string | null;
   placedAt: string;
   restaurant: {
+    /** The payee's bank account and IFSC, as GST's invoice QR names them; null when not set. */
+    accountNumber: string | null;
     address: string | null;
     fssaiNumber: string | null;
     gstAddress: string | null;
     gstNumber: string | null;
     id: string;
+    ifscCode: string | null;
     legalEntity: { entityAddress: string; entityName: string; gstNumber: string } | null;
     legalName: string | null;
     restaurantName: string;

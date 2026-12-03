@@ -892,7 +892,7 @@ test('a bill paid on the Pine Labs card machine is a card bill, with the card’
   assert.equal(byHand.onlineProvider, null);
 });
 
-test('the invoice QR pays the UPI ID, else the bank account; the bill has no account fields', async () => {
+test('the invoice QR pays the UPI ID, else the bank account; the bill carries both for its QR', async () => {
   assert.equal(
     invoicePayee({ accountNumber: '5010 0123', ifscCode: ' hdfc0001234 ', upiId: null }),
     '50100123@HDFC0001234.ifsc.npci',
@@ -905,7 +905,10 @@ test('the invoice QR pays the UPI ID, else the bank account; the bill has no acc
 
   const { service } = serviceWith();
   const made = await service.createOrder(bill({ clientOrderId: 'payee' }), cashier);
+  // GST's invoice QR names the payee's account and IFSC, as the previous POS printed them.
   assert.deepEqual(made.restaurant, {
+    accountNumber: '501001234567',
+    ifscCode: 'HDFC0001234',
     restaurantName: 'Cafe',
     upiId: '501001234567@HDFC0001234.ifsc.npci',
   });

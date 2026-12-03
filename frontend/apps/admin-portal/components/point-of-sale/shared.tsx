@@ -10,6 +10,7 @@ import {
   type OrderChannel,
   type PaymentMode,
   type PosBill,
+  type PosBillLine,
   type PosCounter,
 } from '@aahar/api-client';
 import { useAuth } from '@/components/auth-provider';
@@ -266,7 +267,7 @@ export function upiPayLink({
   return `upi://pay?${params.map(([key, part]) => `${key}=${encodeURIComponent(part!)}`).join('&')}`;
 }
 
-/** The QR for a UPI payment link, as an image the till shows and the bill prints. */
+/** The QR for a UPI payment link, as an image the till shows (the bill prints invoiceQrText). */
 export function UpiQr({ link, size = 160 }: Readonly<{ link: string; size?: number }>) {
   const [src, setSrc] = useState<string | null>(null);
 
@@ -295,8 +296,53 @@ export function UpiQr({ link, size = 160 }: Readonly<{ link: string; size?: numb
   );
 }
 
+const qrDate = new Intl.DateTimeFormat('en-GB', {
+  day: '2-digit',
+  month: '2-digit',
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+});
+
 /**
- * The customer's tax invoice, laid out as the previous POS printed it: a UPI QR to pay by,
+ * The invoice's QR: GST's dynamic QR for a B2C invoice, written as the previous POS printed it. A
+ * UPI link to pay the total, whose note carries the invoice: supplier GSTIN, number, date, value,
+ * item count, main HSN (the line of highest taxable value, as the e-invoice QR has it), the payee
+ * and the GST split. With no UPI ID or bank account yet it is a dummy: no payee, so no app pays it.
+ */
+function invoiceQrText(bill: PosBill, issuer: ReturnType<typeof billIssuer>): string {
+  // Spaces, commas, colons and "%" stay as they are, as on the old POS; only "&" and "#", which
+  // would end a field early, are escaped.
+  const field = (value: string) => value.replace(/[&#]/g, encodeURIComponent);
+  const upiId = bill.restaurant.upiId?.trim() ?? '';
+  const main = bill.lines.reduce<PosBillLine | undefined>(
+    (top, line) => (!top || line.taxableAmount > top.taxableAmount ? line : top),
+    undefined,
+  );
+  const note = [
+    `GSTIN of Supplier:${issuer.gstNumber ?? ''}`,
+    'GSTIN of Recipient:',
+    `Invoice Number:${bill.billNumber}`,
+    `Invoice Date:${qrDate.format(new Date(bill.placedAt))}`,
+    `Invoice Value:${bill.grandTotal.toFixed(2)}`,
+    `No. of Items:${bill.lines.length}`,
+    `HSN Code:${main?.hsnCode ?? ''}`,
+    'Unique Invoice Reference Number:',
+    `Supplier UPI ID:${upiId}`,
+    `Payee's Bank A/C number:${bill.restaurant.accountNumber ?? ''}`,
+    `Payee's Account IFSC:${bill.restaurant.ifscCode ?? ''}`,
+    ...gstByRate(bill).flatMap(({ amount, rate }) => [
+      `SGST${rate / 2}%:${(amount / 2).toFixed(2)}`,
+      `CGST${rate / 2}%:${(amount / 2).toFixed(2)}`,
+    ]),
+  ].join(',');
+  // The payee's short name: "Max Super Speciality Hospital, Vaishali", without "(A Unit Of …)".
+  const payee = issuer.name.replace(/\s*\([^)]*\)\s*$/, '');
+
+  return `upi://pay?pa=${field(upiId)}&pn=${field(payee)}&tn=${field(note)}&am=${bill.grandTotal.toFixed(2)}&cu=INR&mode=01`;
+}
+
+/**
+ * The customer's tax invoice, laid out as the previous POS printed it: GST's invoice QR to pay by,
  * issuer, invoice and order numbers, items with HSN/SAC (marked * when staff discount does not
  * apply to them), staff discount, then CGST and SGST by rate. A reprint is the same invoice.
  */
@@ -308,18 +354,14 @@ export async function printBill(bill: PosBill) {
 
   const issuer = billIssuer(bill);
   const placed = new Date(bill.placedAt);
-  const upiId = bill.restaurant.upiId?.trim();
+  // Error correction L, as the old POS's: a higher level packs ~470 characters too finely for 42 mm.
   const qr =
-    upiId && bill.grandTotal > 0
-      ? await QRCode.toDataURL(
-          upiPayLink({
-            amount: bill.grandTotal,
-            payee: issuer.name,
-            reference: bill.billNumber,
-            upiId,
-          }),
-          { margin: 1, width: 360 },
-        )
+    bill.grandTotal > 0
+      ? await QRCode.toDataURL(invoiceQrText(bill, issuer), {
+          errorCorrectionLevel: 'L',
+          margin: 1,
+          width: 360,
+        })
       : null;
   // Rate and price before staff discount, so the lines add up to the subtotal.
   const lines = bill.lines
