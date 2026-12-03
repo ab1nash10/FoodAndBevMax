@@ -2,18 +2,12 @@
 // new or ready, and Delivered held a few seconds for Undo.
 import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Alert, AppState, Vibration } from 'react-native';
 import { newAlerts, type DeliveryAlert } from './alerts';
 import { ApiError, deliveriesApi } from './api';
+import { hold, sendHeld, undoHeld } from './held-delivery';
+import { oneAtATime } from './one-at-a-time';
 import type { Delivery, UndeliveredReason } from './types';
 
 // ponytail: checked every 5 s while the app is open; push notifications (ringing on a locked
@@ -56,22 +50,25 @@ export function DeliveriesProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<DeliveryAlert[]>([]);
-  const seen = useRef<Delivery[] | undefined>(undefined);
-
-  const load = useCallback(async () => {
-    try {
-      const next = await deliveriesApi.list();
-      const found = newAlerts(seen.current, next);
-      seen.current = next;
-      if (found.length) setAlerts((current) => [...current, ...found]);
-      setOrders(next);
-      setError(null);
-    } catch (failure) {
-      setError(messageOf(failure));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // One check at a time (lib/one-at-a-time): a slow one answering after a newer one would undo
+  // what it saw, or ring again for what it already rang. Made once, with the last look it keeps.
+  const [load] = useState(() => {
+    let seen: Delivery[] | undefined;
+    return oneAtATime(async () => {
+      try {
+        const next = await deliveriesApi.list();
+        const found = newAlerts(seen, next);
+        seen = next;
+        if (found.length) setAlerts((current) => [...current, ...found]);
+        setOrders(next);
+        setError(null);
+      } catch (failure) {
+        setError(messageOf(failure));
+      } finally {
+        setLoading(false);
+      }
+    });
+  });
 
   useEffect(() => {
     void load();
@@ -106,48 +103,41 @@ export function DeliveriesProvider({ children }: { children: ReactNode }) {
     };
   }, [ring, ringing]);
 
-  // Delivered waits UNDO_MS, then is sent; the app going to the background sends it at once.
+  // Delivered waits UNDO_MS, then is sent; the app going to the background, or signing out
+  // (lib/held-delivery), sends it at once.
   const [held, setHeld] = useState<Delivery | null>(null);
-  const heldRef = useRef<{ order: Delivery; timer: ReturnType<typeof setTimeout> } | null>(null);
-
-  const sendHeld = useCallback(() => {
-    const waiting = heldRef.current;
-    if (!waiting) return;
-    heldRef.current = null;
-    clearTimeout(waiting.timer);
-    setHeld(null);
-    deliveriesApi.delivered(waiting.order.id).then(
-      () => load(),
-      (failure: unknown) => {
-        Alert.alert(`#${waiting.order.orderNumber} not delivered`, messageOf(failure));
-        void load();
-      },
-    );
-  }, [load]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
       if (next === 'active') void load();
-      else sendHeld();
+      else void sendHeld();
     });
     return () => {
       subscription.remove();
-      sendHeld();
+      void sendHeld();
     };
-  }, [load, sendHeld]);
+  }, [load]);
 
   const markDelivered = useCallback(
     (order: Delivery) => {
-      sendHeld(); // One tapped just before goes now.
-      heldRef.current = { order, timer: setTimeout(sendHeld, UNDO_MS) };
+      // One tapped just before goes now (its send clears the bar), then this one is held.
+      hold(() => {
+        setHeld(null);
+        return deliveriesApi.delivered(order.id).then(
+          () => load(),
+          (failure: unknown) => {
+            Alert.alert(`#${order.orderNumber} not delivered`, messageOf(failure));
+            void load();
+          },
+        );
+      }, UNDO_MS);
       setHeld(order);
     },
-    [sendHeld],
+    [load],
   );
 
   const undo = useCallback(() => {
-    if (heldRef.current) clearTimeout(heldRef.current.timer);
-    heldRef.current = null;
+    undoHeld();
     setHeld(null);
   }, []);
 

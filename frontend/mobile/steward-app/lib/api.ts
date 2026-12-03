@@ -2,6 +2,9 @@
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { sendHeld } from './held-delivery';
+import { timedFetch } from './timed-fetch';
+import { userOf } from './token';
 import type { Delivery, Tokens, UndeliveredReason } from './types';
 
 // ponytail: the dev stack on the PC that served this app, over plain http. The phone reached that
@@ -43,14 +46,18 @@ const store = {
 async function call<T>(url: string, init: RequestInit = {}, accessToken?: string): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, {
-      ...init,
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    response = await timedFetch(
+      url,
+      {
+        ...init,
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
       },
-    });
+      10_000,
+    );
   } catch {
     throw new ApiError(
       0,
@@ -73,27 +80,12 @@ async function call<T>(url: string, init: RequestInit = {}, accessToken?: string
 export type SessionState =
   | { status: 'loading' }
   | { status: 'signedOut' }
-  | { name: string | null; permissions: string[]; status: 'signedIn' };
+  | { name: string | null; status: 'signedIn'; steward: boolean };
 
 let tokens: Tokens | null = null;
 let state: SessionState = { status: 'loading' };
 let refreshing: Promise<Tokens> | null = null;
 const listeners = new Set<() => void>();
-
-/** The name and permissions in the access token (a JWT); none when it can't be read. */
-function userOf(accessToken: string): { name: string | null; permissions: string[] } | null {
-  try {
-    const part = accessToken.split('.')[1] ?? '';
-    const binary = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
-    const json = decodeURIComponent(
-      Array.from(binary, (char) => `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`).join(''),
-    );
-    const payload = JSON.parse(json) as { name?: string | null; permissions?: string[] };
-    return { name: payload.name ?? null, permissions: payload.permissions ?? [] };
-  } catch {
-    return null;
-  }
-}
 
 function setTokens(next: Tokens | null) {
   tokens = next;
@@ -132,6 +124,8 @@ export async function signIn(mobile: string, otp: string) {
 }
 
 export async function signOut() {
+  // A Delivered still held for Undo goes first, while the sign-in is still good.
+  await sendHeld();
   const refreshToken = tokens?.refreshToken;
   setTokens(null);
   if (refreshToken) {

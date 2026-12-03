@@ -36,7 +36,7 @@ export default function RootLayout() {
   return (
     <>
       <StatusBar style="dark" />
-      {current.status === 'signedIn' && current.permissions.includes('ORDER_DELIVER') ? (
+      {current.status === 'signedIn' && current.steward ? (
         // Orders are checked, rung for and held for Undo on every screen while signed in.
         <DeliveriesProvider>
           {screens}

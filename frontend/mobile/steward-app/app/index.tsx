@@ -79,7 +79,7 @@ export default function MyDeliveriesScreen() {
   const current = useSession();
 
   if (current.status !== 'signedIn') return <Redirect href="/sign-in" />;
-  if (!current.permissions.includes('ORDER_DELIVER')) {
+  if (!current.steward) {
     return (
       <Screen subtitle={current.name} title="My deliveries">
         <View style={{ gap: 16, padding: 20 }}>

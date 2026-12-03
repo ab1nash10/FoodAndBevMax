@@ -44,6 +44,15 @@ if (unauthorised) {
   process.exit(1);
 }
 
+// Expo would download Expo Go from GitHub, which the office network times out on: ask for the
+// Play Store one instead.
+if (!run('shell', 'pm', 'list', 'packages', 'host.exp.exponent').includes('host.exp.exponent')) {
+  console.error(
+    'Expo Go is not on the phone. Install "Expo Go" from the Play Store there, then run npm run phone again.',
+  );
+  process.exit(1);
+}
+
 const link = () => {
   for (const port of [8081, 4001, 4003]) run('reverse', `tcp:${port}`, `tcp:${port}`);
 };
@@ -60,7 +69,14 @@ setInterval(() => {
 }, 5_000).unref();
 
 const expo = spawn('npx', ['expo', 'start', '--localhost', '--android'], {
-  env: { ...process.env, ANDROID_HOME: sdk },
+  env: {
+    ...process.env,
+    ANDROID_HOME: sdk,
+    // The office network re-signs HTTPS with its own certificate, which Windows trusts and Node
+    // does not by default: Expo's calls to its servers failed with "self-signed certificate in
+    // certificate chain". Trust what Windows trusts.
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --use-system-ca`.trim(),
+  },
   shell: process.platform === 'win32',
   stdio: 'inherit',
 });
