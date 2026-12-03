@@ -17,6 +17,7 @@ import {
 import { BulkLocationBar } from '@/components/access/bulk-location-bar';
 import { UserDialog } from '@/components/access/user-dialog';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import { FilterField, FiltersMenu, ListToolbar, RefreshButton } from '@/components/list-toolbar';
 import { useLocationContext } from '@/components/location-context';
 import { useToast } from '@/components/toast-provider';
@@ -251,16 +252,7 @@ export function UsersRolesPageClient() {
     !isSuperAdmin && user.roles.some((role) => role.name === SUPER_ADMIN_ROLE);
   const lockedReason = 'Only a Super Admin can change Super Admin access';
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const selectableUsers = users.filter((user) => !isLocked(user));
   const selectedUsers = users.filter((user) => selectedIds.has(user.id));
-  const allSelected = selectableUsers.length > 0 && selectedIds.size === selectableUsers.length;
-  const toggleOne = (id: string) =>
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   const hasFilters = Boolean(searchInput || statusFilter || roleFilter);
 
   function changeFilter(apply: () => void) {
@@ -337,176 +329,156 @@ export function UsersRolesPageClient() {
         {selectedUsers.length > 0 ? (
           <BulkLocationBar onDone={() => setSelectedIds(new Set())} selected={selectedUsers} />
         ) : null}
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'min-w-[900px]')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-10 pr-0')}>
-                  {canEdit ? (
-                    <input
-                      aria-label="Select all users"
-                      checked={allSelected}
-                      disabled={selectableUsers.length === 0}
-                      onChange={(event) =>
-                        setSelectedIds(
-                          event.target.checked
-                            ? new Set(selectableUsers.map((user) => user.id))
-                            : new Set(),
-                        )
-                      }
-                      type="checkbox"
-                    />
-                  ) : null}
-                </th>
-                <th className={tableStyles.th}>User</th>
-                <th className={tableStyles.th}>Employee code</th>
-                <th className={tableStyles.th}>Role</th>
-                <th className={tableStyles.th}>Locations</th>
-                <th className={tableStyles.th}>Status</th>
-                <th className={cn(tableStyles.th, 'w-24')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {usersQuery.isLoading
-                ? Array.from({ length: 6 }, (_, index) => (
-                    <tr className="border-t border-ds-divider" key={`user-skeleton-${index}`}>
-                      <td className="px-4 py-3" colSpan={7}>
-                        <Skeleton className="h-8 w-full" />
-                      </td>
-                    </tr>
-                  ))
-                : null}
-              {users.map((user) => {
+        <DataTable
+          className="min-w-[900px]"
+          columns={[
+            {
+              cell: (user) => (
+                <span className="flex min-w-0 items-center gap-3">
+                  <RecordAvatar name={user.name} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className={cn('truncate', tableStyles.title)}>{user.name}</span>
+                    <span className="truncate text-[12.5px] text-ds-muted">
+                      {user.email ?? user.mobile}
+                    </span>
+                  </span>
+                </span>
+              ),
+              header: 'User',
+              key: 'user',
+            },
+            {
+              cell: (user) => user.employeeCode,
+              cellClassName: tableStyles.code,
+              header: 'Employee code',
+              key: 'code',
+            },
+            {
+              // Roles as chips; Super Admin stands out, as only it can change Super Admin access.
+              cell: (user) =>
+                user.roles.length ? (
+                  <span className="flex flex-wrap gap-1.5">
+                    {user.roles.map((role) => (
+                      <span
+                        className={cn(
+                          'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap',
+                          role.name === SUPER_ADMIN_ROLE
+                            ? 'bg-ds-primary-soft text-ds-link'
+                            : 'bg-ds-subtle text-ds-text-2 ring-1 ring-ds-border',
+                        )}
+                        key={role.id}
+                      >
+                        {role.name}
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="text-ds-muted">Unassigned</span>
+                ),
+              header: 'Role',
+              key: 'role',
+            },
+            {
+              cell: (user) =>
+                user.locationScope === 'ALL' ? (
+                  <Badge variant="info">All locations</Badge>
+                ) : user.hospitals.length === 0 ? (
+                  <Badge variant="warning">None assigned</Badge>
+                ) : (
+                  user.hospitals.map((hospital) => hospital.name).join(', ')
+                ),
+              cellClassName: 'text-ds-text-2',
+              header: 'Locations',
+              key: 'locations',
+            },
+            {
+              cell: (user) => (
+                <Badge variant={user.status === 'ACTIVE' ? 'success' : 'danger'}>
+                  {user.status.toLowerCase()}
+                </Badge>
+              ),
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (user) => {
                 const locked = isLocked(user);
 
-                return (
-                  <tr
-                    className={tableStyles.row}
-                    data-record-id={user.id}
-                    key={user.id}
-                    title={locked ? lockedReason : undefined}
-                  >
-                    <td className={cn(tableStyles.td, 'pr-0')}>
-                      {canEdit ? (
-                        <input
-                          aria-label={`Select ${user.name}`}
-                          checked={selectedIds.has(user.id)}
-                          disabled={locked}
-                          onChange={() => toggleOne(user.id)}
-                          title={locked ? lockedReason : undefined}
-                          type="checkbox"
-                        />
-                      ) : null}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <span className="flex min-w-0 items-center gap-3">
-                        <RecordAvatar name={user.name} />
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className={cn('truncate', tableStyles.title)}>{user.name}</span>
-                          <span className="truncate text-[12.5px] text-ds-muted">
-                            {user.email ?? user.mobile}
-                          </span>
-                        </span>
-                      </span>
-                    </td>
-                    <td className={cn(tableStyles.td, tableStyles.code)}>{user.employeeCode}</td>
-                    <td className={tableStyles.td}>
-                      {/* Roles as chips; Super Admin stands out, as only it can change Super Admin access. */}
-                      {user.roles.length ? (
-                        <span className="flex flex-wrap gap-1.5">
-                          {user.roles.map((role) => (
-                            <span
-                              className={cn(
-                                'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap',
-                                role.name === SUPER_ADMIN_ROLE
-                                  ? 'bg-ds-primary-soft text-ds-link'
-                                  : 'bg-ds-subtle text-ds-text-2 ring-1 ring-ds-border',
-                              )}
-                              key={role.id}
-                            >
-                              {role.name}
-                            </span>
-                          ))}
-                        </span>
-                      ) : (
-                        <span className="text-ds-muted">Unassigned</span>
-                      )}
-                    </td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                      {user.locationScope === 'ALL' ? (
-                        <Badge variant="info">All locations</Badge>
-                      ) : user.hospitals.length === 0 ? (
-                        <Badge variant="warning">None assigned</Badge>
-                      ) : (
-                        user.hospitals.map((hospital) => hospital.name).join(', ')
-                      )}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <Badge variant={user.status === 'ACTIVE' ? 'success' : 'danger'}>
-                        {user.status.toLowerCase()}
-                      </Badge>
-                    </td>
-                    <td className={cn(tableStyles.td, 'pr-3')}>
-                      {canEdit ? (
-                        <span className="flex justify-end gap-0.5">
-                          <RowAction
-                            disabled={locked}
-                            icon={Pencil}
-                            label={`Edit ${user.name}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setEditingUser(user);
-                            }}
-                            title={locked ? lockedReason : 'Edit'}
-                          />
-                          <RowAction
-                            disabled={locked}
-                            icon={ShieldCheck}
-                            label={`Permissions for ${user.name}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setPermissionUser(user);
-                            }}
-                            title={locked ? lockedReason : 'Permissions'}
-                          />
-                        </span>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-              {!usersQuery.isLoading && users.length === 0 ? (
-                <tr>
-                  <td className="p-4" colSpan={7}>
-                    {usersQuery.isError ? (
-                      <div className="py-6">
-                        <LoadError error={usersQuery.error} />
-                      </div>
-                    ) : (
-                      <EmptyState
-                        action={
-                          hasFilters ? (
-                            <Button onClick={clearFilters} type="button" variant="outline">
-                              Clear filters
-                            </Button>
-                          ) : undefined
-                        }
-                        description={
-                          hasFilters
-                            ? 'Try another name or clear the filters.'
-                            : 'Create the first user to give someone access.'
-                        }
-                        title={hasFilters ? 'No users match' : 'No users found'}
-                      />
-                    )}
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
+                return canEdit ? (
+                  <span className="flex justify-end gap-0.5">
+                    <RowAction
+                      disabled={locked}
+                      icon={Pencil}
+                      label={`Edit ${user.name}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setEditingUser(user);
+                      }}
+                      title={locked ? lockedReason : 'Edit'}
+                    />
+                    <RowAction
+                      disabled={locked}
+                      icon={ShieldCheck}
+                      label={`Permissions for ${user.name}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setPermissionUser(user);
+                      }}
+                      title={locked ? lockedReason : 'Permissions'}
+                    />
+                  </span>
+                ) : null;
+              },
+              cellClassName: 'pr-3',
+              className: 'w-24',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          loading={usersQuery.isLoading}
+          placeholder={(colSpan) => (
+            <tr>
+              <td className="p-4" colSpan={colSpan}>
+                {usersQuery.isError ? (
+                  <div className="py-6">
+                    <LoadError error={usersQuery.error} />
+                  </div>
+                ) : (
+                  <EmptyState
+                    action={
+                      hasFilters ? (
+                        <Button onClick={clearFilters} type="button" variant="outline">
+                          Clear filters
+                        </Button>
+                      ) : undefined
+                    }
+                    description={
+                      hasFilters
+                        ? 'Try another name or clear the filters.'
+                        : 'Create the first user to give someone access.'
+                    }
+                    title={hasFilters ? 'No users match' : 'No users found'}
+                  />
+                )}
+              </td>
+            </tr>
+          )}
+          rowKey={(user) => user.id}
+          rowTitle={(user) => (isLocked(user) ? lockedReason : undefined)}
+          rows={users}
+          selection={
+            canEdit
+              ? {
+                  checked: selectedIds,
+                  label: (user) => user.name,
+                  noun: 'users',
+                  onChange: setSelectedIds,
+                  selectable: (user) => !isLocked(user),
+                }
+              : undefined
+          }
+        />
         <ListPager
           onLimitChange={setLimit}
           limit={meta.limit}

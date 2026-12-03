@@ -40,7 +40,7 @@ function NotFoundContent() {
             <Button asChild variant={parent?.href === '/dashboard' ? 'default' : 'outline'}>
               <Link href="/dashboard">
                 <LayoutDashboard aria-hidden="true" className="h-4 w-4" />
-                Go to Dashboard
+                Go to dashboard
               </Link>
             </Button>
           </div>

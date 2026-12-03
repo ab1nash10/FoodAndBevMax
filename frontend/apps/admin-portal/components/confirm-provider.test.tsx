@@ -89,6 +89,41 @@ describe('the confirm dialog', () => {
     expect(onAnswer).toHaveBeenCalledWith(false);
   });
 
+  it('answers no to a question that a second one replaced, so the first never hangs', async () => {
+    const answers: string[] = [];
+    function TwoAsks() {
+      const confirm = useConfirm();
+      return (
+        <button
+          onClick={() => {
+            void confirm({ confirmLabel: 'Delete', title: 'Delete Veg Thali?' }).then((yes) =>
+              answers.push(`first ${yes}`),
+            );
+            void confirm({ confirmLabel: 'Delete', title: 'Delete Paneer Tikka?' }).then((yes) =>
+              answers.push(`second ${yes}`),
+            );
+          }}
+          type="button"
+        >
+          Ask twice
+        </button>
+      );
+    }
+    const user = userEvent.setup();
+    render(
+      <ConfirmProvider>
+        <TwoAsks />
+      </ConfirmProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Ask twice' }));
+    await vi.waitFor(() => expect(answers).toEqual(['first false']));
+    expect(screen.getByRole('dialog', { name: 'Delete Paneer Tikka?' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+    expect(answers).toEqual(['first false', 'second true']);
+  });
+
   it('words a deactivation as a warning and an activation plainly', async () => {
     const answers: boolean[] = [];
     function Switch() {

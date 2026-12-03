@@ -107,14 +107,14 @@ assert.equal(
 );
 
 // Unknown paths fall back to the nearest known parent; a UUID segment reads "Details".
-assert.equal(show(getBreadcrumbTrail('/', null, all)), '[Overview] › Dashboard');
+assert.equal(show(getBreadcrumbTrail('/', null, all)), '[Dashboard] › Dashboard');
 assert.equal(
   show(getBreadcrumbTrail('/nope/x', null, all)),
-  '[Overview] › Dashboard(/dashboard) › X',
+  '[Dashboard] › Dashboard(/dashboard) › X',
 );
 assert.equal(
   show(getBreadcrumbTrail('/inventory/nope', null, all)),
-  '[Overview] › Dashboard(/dashboard) › Nope',
+  '[Dashboard] › Dashboard(/dashboard) › Nope',
 );
 assert.equal(
   show(getBreadcrumbTrail('/masters/stores/abc/stock-history', null, all)),

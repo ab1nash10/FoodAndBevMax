@@ -71,24 +71,28 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
     queryClient.clear();
   }, [queryClient]);
 
+  // Read through refs by the idle checks, which outlive a render, and by expireSession, which
+  // must keep one identity: the session bootstrap below depends on it and would otherwise run
+  // again (and renew the token) on every page change.
+  const pathnameRef = useRef(pathname);
+  const onPosRef = useRef(isPosScreen(pathname));
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+    onPosRef.current = isPosScreen(pathname);
+  }, [pathname]);
+
   const expireSession = useCallback(
     (message = 'Your session has expired. Please login again.', reason = 'session-expired') => {
       clearSessionState();
       setSessionNotice(message);
 
-      if (!pathname.startsWith('/auth/login')) {
+      if (!pathnameRef.current.startsWith('/auth/login')) {
         router.replace(`/auth/login?reason=${reason}`);
       }
     },
-    [clearSessionState, pathname, router],
+    [clearSessionState, router],
   );
-
-  // Read by the idle checks, which outlive a render.
-  const onPosRef = useRef(isPosScreen(pathname));
-
-  useEffect(() => {
-    onPosRef.current = isPosScreen(pathname);
-  }, [pathname]);
 
   // 8 hours without activity: end the session here and on the server.
   const signOutIdle = useCallback(

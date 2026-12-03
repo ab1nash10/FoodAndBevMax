@@ -80,6 +80,9 @@ function usePicked(current: string | null | undefined, onPending?: OnPending) {
     loaded: boolean;
     to: string;
   } | null>(null);
+  // The page changed, so the pick is done with: a prefetched page opens without ever reporting
+  // pending, and a pick kept would show again on Back to where it was made.
+  if (picked && picked.from !== current) setPicked(null);
   const chosen = picked && picked.from === current ? picked.to : current;
   const report = useCallback(
     (change: 1 | -1) => {

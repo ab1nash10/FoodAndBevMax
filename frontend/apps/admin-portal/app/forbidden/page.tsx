@@ -17,7 +17,7 @@ export default function ForbiddenPage() {
         </p>
         <div className="mt-6">
           <Button asChild>
-            <Link href="/dashboard">Go to Dashboard</Link>
+            <Link href="/dashboard">Go to dashboard</Link>
           </Button>
         </div>
       </section>

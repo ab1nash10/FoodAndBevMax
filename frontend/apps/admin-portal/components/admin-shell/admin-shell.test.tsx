@@ -152,6 +152,21 @@ describe('the portal shell', () => {
     expect(pills.getByRole('link', { name: 'Item & menu' })).toHaveAttribute('data-chosen');
   });
 
+  it('shows the right module after Back from a page that opened at once (prefetched)', async () => {
+    const { user } = renderShell();
+    const pills = within(screen.getByRole('navigation', { name: 'Modules' }));
+
+    // Prefetched: the page opens with no loading in between, so no link ever reports pending.
+    await user.click(pills.getByRole('link', { name: 'Access' }));
+    act(() => at('/users'));
+    expect(pills.getByRole('link', { name: 'Access' })).toHaveAttribute('data-chosen');
+
+    act(() => at('/masters/items'));
+
+    expect(pills.getByRole('link', { name: 'Item & menu' })).toHaveAttribute('data-chosen');
+    expect(pills.getByRole('link', { name: 'Access' })).not.toHaveAttribute('data-chosen');
+  });
+
   it('leaves the page up when no menu link is waiting (a prefetched page opens at once)', () => {
     renderShell();
 

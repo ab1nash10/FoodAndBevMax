@@ -289,7 +289,7 @@ describe('Admins', () => {
       const { user } = renderScreen(<UsersRolesPageClient />);
       await screen.findByText('Asha Rao');
 
-      await user.click(screen.getByRole('checkbox', { name: 'Select all users' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Select all users on this page' }));
 
       expect(screen.getByRole('checkbox', { name: 'Select Asha Rao' })).toBeChecked();
       expect(screen.getByRole('checkbox', { name: 'Select Meena Das' })).toBeChecked();

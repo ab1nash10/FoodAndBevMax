@@ -57,11 +57,19 @@ export async function refreshStoredSession(): Promise<string | null> {
     return refreshPromise;
   }
 
-  refreshPromise = (async () => {
+  const seen = getStoredRefreshToken();
+
+  refreshPromise = takeTurns(async () => {
     const refreshToken = getStoredRefreshToken();
 
     if (!refreshToken) {
       return null;
+    }
+
+    // The server takes a refresh token once. Another tab renewed while this one waited its
+    // turn: use the pair it stored, as sending the spent token again would be refused.
+    if (refreshToken !== seen) {
+      return getStoredAccessToken();
     }
 
     try {
@@ -79,13 +87,23 @@ export async function refreshStoredSession(): Promise<string | null> {
 
       throw error;
     }
-  })();
+  });
 
   try {
     return await refreshPromise;
   } finally {
     refreshPromise = null;
   }
+}
+
+/**
+ * One renewal at a time across every tab of this browser. ponytail: Web Locks exist only on
+ * https or localhost (UAT and prod are https-only, guards.yaml); elsewhere tabs renew unordered,
+ * and one that loses the race keeps its session only if the winner stored first.
+ */
+function takeTurns<T>(renew: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  return locks ? locks.request('fandb-auth-refresh', renew) : renew();
 }
 
 /**

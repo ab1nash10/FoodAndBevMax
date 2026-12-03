@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { UserDialog } from '@/components/access/user-dialog';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import {
   AppPageHeader,
   DateTimeCell,
@@ -19,7 +20,7 @@ import {
 import { FilterField, FiltersMenu, ListToolbar, RefreshButton } from '@/components/list-toolbar';
 import { useLocationContext } from '@/components/location-context';
 import { LoadError } from '@/components/location-empty-states';
-import { Badge, Panel, Select, Skeleton } from '@/components/ui';
+import { Badge, Panel, Select } from '@/components/ui';
 import { FilterSearch } from '@/components/ui-controls';
 import { userApi } from '@/lib/api';
 import { useListLimit } from '@/lib/list-limit';
@@ -30,19 +31,6 @@ import {
   useUrlParam,
   useUrlSearchParam,
 } from '@/lib/use-url-state';
-import { cn } from '@/lib/utils';
-
-const headers = [
-  'Name',
-  'Email',
-  'Mobile',
-  'Code',
-  'Type',
-  'Location',
-  'Status',
-  'Last login at',
-  'Actions',
-];
 
 /** The people holding an operator role (POS, kitchen, delivery, inventory); admins are on /users. */
 export function OperatorsPageClient() {
@@ -165,125 +153,133 @@ export function OperatorsPageClient() {
             </FilterField>
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'min-w-[1000px]')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                {headers.map((header) => (
-                  <th
-                    className={cn(tableStyles.th, header === 'Actions' && 'pr-3 text-right')}
-                    key={header}
-                  >
-                    {header}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {operatorsQuery.isLoading
-                ? Array.from({ length: 6 }, (_, index) => (
-                    <tr className="border-t border-ds-divider" key={`operator-skeleton-${index}`}>
-                      <td className="px-4 py-3" colSpan={headers.length}>
-                        <Skeleton className="h-8 w-full" />
-                      </td>
-                    </tr>
-                  ))
-                : null}
-              {operators.map((operator) => {
+        <DataTable
+          className="min-w-[1000px]"
+          columns={[
+            {
+              cell: (operator) => operator.name,
+              cellClassName: tableStyles.title,
+              header: 'Name',
+              key: 'name',
+            },
+            {
+              cell: (operator) => operator.email ?? '—',
+              cellClassName: 'text-ds-text-2',
+              header: 'Email',
+              key: 'email',
+            },
+            {
+              cell: (operator) => operator.mobile,
+              cellClassName: 'text-ds-text-2',
+              header: 'Mobile',
+              key: 'mobile',
+            },
+            {
+              cell: (operator) => operator.employeeCode,
+              cellClassName: tableStyles.code,
+              header: 'Code',
+              key: 'code',
+            },
+            {
+              cell: (operator) => operator.roles.map((role) => role.name).join(', '),
+              header: 'Type',
+              key: 'type',
+            },
+            {
+              cell: (operator) =>
+                operator.hospitals.length ? (
+                  operator.hospitals.map((hospital) => hospital.name).join(', ')
+                ) : (
+                  <Badge variant="warning">None assigned</Badge>
+                ),
+              cellClassName: 'text-ds-text-2',
+              header: 'Location',
+              key: 'location',
+            },
+            {
+              cell: (operator) => {
                 const active = operator.status === 'ACTIVE';
 
                 return (
-                  <tr className={tableStyles.row} data-record-id={operator.id} key={operator.id}>
-                    <td className={cn(tableStyles.td, tableStyles.title)}>{operator.name}</td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                      {operator.email ?? '—'}
-                    </td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>{operator.mobile}</td>
-                    <td className={cn(tableStyles.td, tableStyles.code)}>
-                      {operator.employeeCode}
-                    </td>
-                    <td className={tableStyles.td}>
-                      {operator.roles.map((role) => role.name).join(', ')}
-                    </td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                      {operator.hospitals.length ? (
-                        operator.hospitals.map((hospital) => hospital.name).join(', ')
-                      ) : (
-                        <Badge variant="warning">None assigned</Badge>
-                      )}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <span
-                        aria-label={active ? 'Active' : 'Disabled'}
-                        className="inline-flex"
-                        role="img"
-                        title={active ? 'Active' : 'Disabled'}
-                      >
-                        {active ? (
-                          <CheckCircle2
-                            aria-hidden="true"
-                            className="h-5 w-5 text-ds-status-ok-fg"
-                          />
-                        ) : (
-                          <XCircle aria-hidden="true" className="h-5 w-5 text-ds-status-bad-fg" />
-                        )}
-                      </span>
-                    </td>
-                    <td className={tableStyles.td}>
-                      {operator.lastLoginAt ? (
-                        <DateTimeCell value={operator.lastLoginAt} />
-                      ) : (
-                        <span className="text-ds-muted">Never</span>
-                      )}
-                    </td>
-                    <td className={cn(tableStyles.td, 'pr-3')}>
-                      {canEdit ? (
-                        <span className="flex justify-end">
-                          <RowAction
-                            icon={Pencil}
-                            label={`Edit ${operator.name}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setEditing(operator);
-                            }}
-                            title="Edit"
-                          />
-                        </span>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-              {!operatorsQuery.isLoading && operators.length === 0 ? (
-                <tr>
-                  <td className="p-4" colSpan={headers.length}>
-                    {operatorsQuery.isError ? (
-                      <div className="py-6">
-                        <LoadError error={operatorsQuery.error} />
-                      </div>
+                  <span
+                    aria-label={active ? 'Active' : 'Disabled'}
+                    className="inline-flex"
+                    role="img"
+                    title={active ? 'Active' : 'Disabled'}
+                  >
+                    {active ? (
+                      <CheckCircle2 aria-hidden="true" className="h-5 w-5 text-ds-status-ok-fg" />
                     ) : (
-                      <EmptyState
-                        action={
-                          hasFilters ? (
-                            <Button onClick={clearFilters} type="button" variant="outline">
-                              Clear filters
-                            </Button>
-                          ) : undefined
-                        }
-                        description={
-                          hasFilters
-                            ? 'Try another name or clear the filters.'
-                            : 'Add the first operator to give them access.'
-                        }
-                        title={hasFilters ? 'No operators match' : 'No operators found'}
-                      />
+                      <XCircle aria-hidden="true" className="h-5 w-5 text-ds-status-bad-fg" />
                     )}
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
+                  </span>
+                );
+              },
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (operator) =>
+                operator.lastLoginAt ? (
+                  <DateTimeCell value={operator.lastLoginAt} />
+                ) : (
+                  <span className="text-ds-muted">Never</span>
+                ),
+              header: 'Last login at',
+              key: 'lastLogin',
+            },
+            {
+              align: 'end',
+              cell: (operator) =>
+                canEdit ? (
+                  <span className="flex justify-end">
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${operator.name}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setEditing(operator);
+                      }}
+                      title="Edit"
+                    />
+                  </span>
+                ) : null,
+              className: 'pr-3',
+              header: 'Actions',
+              key: 'actions',
+            },
+          ]}
+          loading={operatorsQuery.isLoading}
+          placeholder={(colSpan) => (
+            <tr>
+              <td className="p-4" colSpan={colSpan}>
+                {operatorsQuery.isError ? (
+                  <div className="py-6">
+                    <LoadError error={operatorsQuery.error} />
+                  </div>
+                ) : (
+                  <EmptyState
+                    action={
+                      hasFilters ? (
+                        <Button onClick={clearFilters} type="button" variant="outline">
+                          Clear filters
+                        </Button>
+                      ) : undefined
+                    }
+                    description={
+                      hasFilters
+                        ? 'Try another name or clear the filters.'
+                        : 'Add the first operator to give them access.'
+                    }
+                    title={hasFilters ? 'No operators match' : 'No operators found'}
+                  />
+                )}
+              </td>
+            </tr>
+          )}
+          rowKey={(operator) => operator.id}
+          rows={operators}
+        />
         <ListPager
           limit={meta.limit}
           noun="operator"

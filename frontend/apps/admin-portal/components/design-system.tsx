@@ -530,10 +530,18 @@ export function EmptyState({ action, description, icon: Icon = Inbox, title }: E
 export function TableSkeletonRows({
   avatar = false,
   cells,
+  leading = false,
   rows = 6,
-}: Readonly<{ avatar?: boolean; cells: Array<string | undefined>; rows?: number }>) {
+}: Readonly<{
+  avatar?: boolean;
+  cells: Array<string | undefined>;
+  /** An empty first cell, under a select-all checkbox. */
+  leading?: boolean;
+  rows?: number;
+}>) {
   return Array.from({ length: rows }, (_, row) => (
     <tr aria-hidden="true" className="border-t border-ds-divider" key={`skeleton-${row}`}>
+      {leading ? <td className="w-12" /> : null}
       <td className="px-4 py-3">
         <span className="flex items-center gap-3">
           {avatar ? <Skeleton className="h-10 w-10 shrink-0 rounded-xl" /> : null}

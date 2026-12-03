@@ -154,6 +154,22 @@ describe('the signed-in session', () => {
     expect(router.replace).not.toHaveBeenCalled();
   });
 
+  // Opening the portal renews a session saved over a minute ago, once; moving between pages must
+  // not renew it again (an extra request and a new token on every click).
+  it('renews the session once, not again on each page change', async () => {
+    storeSession(asha(), new Date(Date.now() - 5 * 60_000).toISOString());
+    vi.mocked(refreshStoredSession).mockResolvedValue('new-token');
+    renderProvider();
+    await screen.findByText('signed in as Asha Rao');
+    await waitFor(() => expect(refreshStoredSession).toHaveBeenCalledOnce());
+
+    act(() => at('/masters/items'));
+    act(() => at('/inventory/erp-grns'));
+    await act(() => Promise.resolve());
+
+    expect(refreshStoredSession).toHaveBeenCalledOnce();
+  });
+
   it('takes the user to the sign-in page from the expiry notice', async () => {
     storeSession(asha(anHourAgo()));
     vi.mocked(refreshStoredSession).mockRejectedValue(

@@ -129,7 +129,15 @@ function ConfirmDialog({
 export function ConfirmProvider({ children }: Readonly<{ children: ReactNode }>) {
   const [request, setRequest] = useState<Request | null>(null);
   const confirm = useCallback<Confirm>(
-    (options) => new Promise((resolve) => setRequest({ ...options, resolve })),
+    (options) =>
+      new Promise((resolve) =>
+        // A question still open when another is asked is answered no, as if cancelled: replaced
+        // without an answer, whatever awaited it would wait forever.
+        setRequest((open) => {
+          open?.resolve(false);
+          return { ...options, resolve };
+        }),
+      ),
     [],
   );
   const close = (confirmed: boolean) => {
