@@ -814,9 +814,9 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       status: 'PLACED',
       subtotal: 99,
     });
-    // The location's invoice series with its financial year (PREFIX/26-27/00000042); the
+    // The location's invoice series with its financial year (PPG/26-27/000042); the
     // counter's first order of the day.
-    expect(created.data.billNumber).toMatch(/^[^/]+\/\d{2}-\d{2}\/\d{8}$/);
+    expect(created.data.billNumber).toMatch(/^[^/]+\/\d{2}-\d{2}\/\d{6}$/);
     expect(created.data.orderNumber).toBe('0001');
     const invoiceNo = (bill: Body) => Number(String(bill.billNumber).split('/').pop());
     expect(await counterQty()).toBe(3);
@@ -857,7 +857,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     // is an in-house consumption slip, numbered in its own IHC series (the user, 2026-12-03), so
     // it takes no tax invoice number.
     expect(comp.billNumber).toBe(
-      `IHC${String(created.data.billNumber).split('/').slice(0, 2).join('/')}/${String(invoiceNo(comp)).padStart(8, '0')}`,
+      `IHC${String(created.data.billNumber).split('/').slice(0, 2).join('/')}/${String(invoiceNo(comp)).padStart(6, '0')}`,
     );
     expect(invoiceNo(comp)).toBeGreaterThan(0);
     expect(comp.orderNumber).toBe('0002');

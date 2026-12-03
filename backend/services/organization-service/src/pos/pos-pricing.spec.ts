@@ -1,11 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'vitest';
-import { financialYear, isOnSale, priceBill } from './pos-pricing';
+import { financialYear, financialYearLabel, isOnSale, priceBill } from './pos-pricing';
 
-test('the financial year runs April to March', () => {
-  assert.equal(financialYear(new Date('2027-03-31T00:00:00Z')), '26-27');
-  assert.equal(financialYear(new Date('2027-04-01T00:00:00Z')), '27-28');
-  assert.equal(financialYear(new Date('2099-12-01T00:00:00Z')), '99-00');
+test('the financial year runs April to March, shown as bill numbers show it', () => {
+  assert.equal(financialYear(new Date('2027-03-31T00:00:00Z')), 2026);
+  assert.equal(financialYear(new Date('2027-04-01T00:00:00Z')), 2027);
+  assert.equal(financialYearLabel(2026), '26-27');
+  assert.equal(financialYearLabel(2099), '99-00');
 });
 
 test('an inclusive price is split into taxable value and GST that add back to it', () => {

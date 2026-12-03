@@ -31,7 +31,8 @@ const counter = {
   counterCode: 'C1',
   counterName: 'Till 1',
   hospital: {
-    billPrefix: 'SKT',
+    // Bill numbers show it without MAX, as the ERP unit does: SKT.
+    billPrefix: 'MAXSKT',
     gstApplicable: true,
     hospitalCode: 'MSSH',
     hospitalName: 'Max Saket',
@@ -148,6 +149,8 @@ function serviceWith(
   const events: string[] = [];
   let billSequence = 41;
   let ihcSequence = 945;
+  // The financial year the two counts belong to (2026 is 2026-27).
+  let sequenceYear: number | null = 2026;
   const closes = options.dayClosed ? [{ businessDate: day('2026-10-22'), id: 'close-1' }] : [];
   const employees = options.employees ?? [
     { eligibleForDiscount: true, employeeCode: 'E100', employmentType: 'ON_ROLL' },
@@ -236,10 +239,18 @@ function serviceWith(
       update: ({ data }: { data: Record<string, unknown> }) => {
         if (data.ihcSequence) {
           ihcSequence += 1;
-          return { ihcSequence };
+          return { ihcSequence, sequenceYear };
         }
         billSequence += 1;
-        return { billSequence };
+        return { billSequence, sequenceYear };
+      },
+      // A new financial year zeroes both counts; an older one never takes them back.
+      updateMany: ({ data }: { data: { sequenceYear: number } }) => {
+        if (sequenceYear !== null && sequenceYear >= data.sequenceYear) return { count: 0 };
+        billSequence = 0;
+        ihcSequence = 0;
+        sequenceYear = data.sequenceYear;
+        return { count: 1 };
       },
     },
     paymentMachine: {
@@ -506,6 +517,21 @@ test('a counter bills only while a shift is open there', async () => {
   );
 });
 
+test('each financial year counts from 1: the first bill from 1 April restarts the numbers', async () => {
+  const { service } = serviceWith();
+  try {
+    vi.setSystemTime(new Date('2027-03-31T18:30:00Z')); // 1 April 2027, midnight in India
+    const april = await service.createOrder(bill(), cashier);
+    assert.equal(april.billNumber, 'SKT/27-28/000001');
+    // A server clock a minute behind takes the new year's next number, never an old one again.
+    vi.setSystemTime(new Date('2027-03-31T18:29:00Z'));
+    const late = await service.createOrder(bill({ clientOrderId: 'till-2' }), cashier);
+    assert.equal(late.billNumber, 'SKT/27-28/000002');
+  } finally {
+    vi.setSystemTime(new Date('2026-10-22T07:30:00Z'));
+  }
+});
+
 test('a bill takes the location’s next invoice number and the counter’s next order number', async () => {
   const { audits, orders, service } = serviceWith();
 
@@ -520,8 +546,8 @@ test('a bill takes the location’s next invoice number and the counter’s next
   );
   const second = await service.createOrder(bill({ clientOrderId: 'till-2' }), cashier);
 
-  assert.equal(first.billNumber, 'SKT/26-27/00000042');
-  assert.equal(second.billNumber, 'SKT/26-27/00000043');
+  assert.equal(first.billNumber, 'SKT/26-27/000042');
+  assert.equal(second.billNumber, 'SKT/26-27/000043');
   assert.equal(first.orderNumber, '0001');
   assert.equal(second.orderNumber, '0002');
   assert.equal(first.kotNumber, 'C1/261022/0001');
@@ -649,11 +675,11 @@ test('a complimentary meal checks the employee but takes no discount and no paym
   assert.deepEqual(made.employee, { department: 'Human Resources', name: 'Neha' });
   assert.equal(made.isComplimentary, true);
   // In-house consumption runs its own series (the user, 2026-12-03): IHC + the location's prefix.
-  assert.equal(made.billNumber, 'IHCSKT/26-27/00000946');
+  assert.equal(made.billNumber, 'IHCSKT/26-27/000946');
   const next = await service.createOrder(bill({ clientOrderId: 'till-paid' }), cashier);
   assert.equal(
     next.billNumber,
-    'SKT/26-27/00000042',
+    'SKT/26-27/000042',
     'the tax invoices keep their own series unbroken',
   );
   assert.equal(made.complimentaryReason, 'Doctor on duty');

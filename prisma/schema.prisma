@@ -388,11 +388,14 @@ model Hospital {
   gstApplicable       Boolean             @default(true) @map("gst_applicable")
   billPrefix          String?             @map("bill_prefix")
   /// The last invoice number the location's counters issued: every bill takes the next, so the
-  /// location's invoices run in one unbroken series (MAXGGN/00230403, MAXGGN/00230404, ...).
+  /// location's invoices run in one unbroken series (GGN/26-27/030403, GGN/26-27/030404, ...).
   billSequence        Int                 @default(0) @map("bill_sequence")
   /// The last in-house consumption (complimentary) slip number: IHC bills run their own series,
-  /// IHC + the bill prefix (IHCMAXDWK/00000946), so the tax invoices above stay unbroken.
+  /// IHC + the location code (IHCDWK/26-27/000946), so the tax invoices above stay unbroken.
   ihcSequence         Int                 @default(0) @map("ihc_sequence")
+  /// The financial year both counts above belong to, by its start (2026 is 2026-27). They count
+  /// from 1 again each 1 April (the user, 2026-12-04). Empty until the location's first bill.
+  sequenceYear        Int?                @map("sequence_year")
   legalEntityId       String?             @map("legal_entity_id") @db.Uuid
   isActive            Boolean             @default(true) @map("is_active")
   createdAt           DateTime            @default(now()) @map("created_at")

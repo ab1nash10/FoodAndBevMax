@@ -49,7 +49,15 @@ import {
   plutusBaseUrl,
   providersAt,
 } from './online-payment-providers';
-import { financialYear, isOnSale, priceBill, sellableMenu, siteBusinessDate } from './pos-pricing';
+import {
+  financialYear,
+  financialYearLabel,
+  isOnSale,
+  priceBill,
+  sellableMenu,
+  siteBusinessDate,
+} from './pos-pricing';
+import { erpUnit } from '../reports/erp-journal';
 import { computerName } from './computer-name';
 import { countersWithTill, shiftStates, shiftsOn, tally, userNames } from './shifts';
 import { confirmStaffDiscount } from './staff-discount-confirm';
@@ -1121,33 +1129,35 @@ export class PosService {
     // Taking the location's next invoice number locks its row until the bill commits, so bills
     // at the location queue here: no two share a number, and the count below is exact. An
     // in-house consumption (complimentary) slip takes the next of its own series, IHC + prefix
-    // (the user, 2026-12-03), so the tax invoices run unbroken.
+    // (the user, 2026-12-03), so the tax invoices run unbroken. Both count from 1 each financial
+    // year (the user, 2026-12-04), by the day the bill is issued: the first bill from 1 April
+    // zeroes them. Their year only moves forward, so a server clock a moment behind takes the new
+    // year's next number instead of reissuing one of the old year's.
     const where = { id: counter.hospitalId };
-    const taken = isComplimentary
-      ? (
-          await tx.hospital.update({
-            data: { ihcSequence: { increment: 1 } },
-            select: { ihcSequence: true },
-            where,
-          })
-        ).ihcSequence
-      : (
-          await tx.hospital.update({
-            data: { billSequence: { increment: 1 } },
-            select: { billSequence: true },
-            where,
-          })
-        ).billSequence;
+    const year = financialYear(today);
+    await tx.hospital.updateMany({
+      data: { billSequence: 0, ihcSequence: 0, sequenceYear: year },
+      where: { ...where, OR: [{ sequenceYear: null }, { sequenceYear: { lt: year } }] },
+    });
+    const counts = await tx.hospital.update({
+      data: isComplimentary
+        ? { ihcSequence: { increment: 1 } }
+        : { billSequence: { increment: 1 } },
+      select: { billSequence: true, ihcSequence: true, sequenceYear: true },
+      where,
+    });
+    const taken = isComplimentary ? counts.ihcSequence : counts.billSequence;
     const ordersToday = await tx.restaurantOrder.count({
       where: { businessDate, counterId: counter.id, source: OrderSource.COUNTER },
     });
-    // The number names its financial year (the user, 2026-12-04): PREFIX/26-27/00000042.
-    const prefix = `${isComplimentary ? 'IHC' : ''}${counter.hospital.billPrefix?.trim() || counter.hospital.hospitalCode}/${financialYear(businessDate)}`;
+    // The short location code (the prefix without MAX, as the ERP unit), the financial year and
+    // six digits (the user, 2026-12-04): PPG/26-27/000042, 16 characters as GST allows.
+    const prefix = `${isComplimentary ? 'IHC' : ''}${erpUnit(counter.hospital)}/${financialYearLabel(counts.sequenceYear ?? year)}`;
 
     const order = await tx.restaurantOrder.create({
       data: {
         bedNumber: optionalText(dto.bedNumber),
-        billNumber: `${prefix}/${String(taken).padStart(8, '0')}`,
+        billNumber: `${prefix}/${String(taken).padStart(6, '0')}`,
         businessDate,
         channel: dto.channel,
         complimentaryReason: isComplimentary ? optionalText(dto.complimentaryReason) : null,

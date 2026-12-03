@@ -104,9 +104,13 @@ export function siteBusinessDate(now: Date): string {
   return siteClock(now).date;
 }
 
-/** The Indian financial year (April to March) of a business date, as in bill numbers: "26-27". */
-export function financialYear(businessDate: Date): string {
-  const start = businessDate.getUTCFullYear() - (businessDate.getUTCMonth() < 3 ? 1 : 0);
+/** The Indian financial year (April to March) a date falls in, by its start: 2026 for 2026-27. */
+export function financialYear(date: Date): number {
+  return date.getUTCFullYear() - (date.getUTCMonth() < 3 ? 1 : 0);
+}
+
+/** A financial year as bill numbers show it: 2026 is "26-27". */
+export function financialYearLabel(start: number): string {
   const yy = (year: number) => String(year % 100).padStart(2, '0');
   return `${yy(start)}-${yy(start + 1)}`;
 }
