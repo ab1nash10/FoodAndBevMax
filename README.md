@@ -1,465 +1,218 @@
-# AAHAR
+# F&B
 
-AAHAR is a full-stack food, cafeteria, kitchen, and inventory management platform. It provides an administrative web application, three domain-focused backend services, role-based access control, OTP authentication, stock workflows, and a shared PostgreSQL data model.
+Last updated: 4 December 2026. Checked against the code on branch dev-v1-1.1.
 
-This repository is a pnpm/Turborepo monorepo designed so a developer can run the complete platform locally, understand the major domains, and add new features without first reverse-engineering the project layout.
+F&B runs hospital food and beverage operations: master data for locations, stores, kitchens
+and restaurants; stock from ERP goods receipts through stores, kitchens and counters; point of
+sale at counter tills with UPI and card payments; self-service kiosks; QR ordering from a
+table, a bed or a pickup point; order boards on TVs; room deliveries by stewards; shift
+reconciliation with Supervisor approval; reports; and revenue posting to the ERP.
 
-## What is included
+The product was called AAHAR until November 2026. Code identifiers keep that name: the
+`@aahar/*` packages, the `aahar` database, environment variables, and the `/fandb` routing
+prefix.
 
-- OTP-based login, JWT access/refresh tokens, logout, session revocation, and audit logging
-- Users, roles, permissions, and role-based access control (RBAC)
-- Hospitals, locations, stores, kitchens, restaurants, counters, and employees
-- Item categories, items, prices, time slots, and location-specific item mappings
-- POS devices and payment-machine mappings
-- Goods receipt notes (GRNs), batches, stock balances, and stock ledgers
-- Kitchen production and kitchen stock
-- Store-to-restaurant and kitchen-to-restaurant transfer workflows
-- Restaurant menus and restaurant stock
-- Responsive Next.js administration portal with light/dark theme support
-- OpenAPI/Swagger documentation for every backend service
+## What is in the repository
 
-## Technology stack
+| Part                 | Path                                                                 | What it is                                                                               |
+| -------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Portal               | `frontend/apps/admin-portal`                                         | Next.js 16 app: staff screens, till, kiosk, TV board, guest QR pages                     |
+| auth-service         | `backend/services/auth-service`                                      | Sign-in codes by email or SMS, tokens, sign-out (port 4001)                              |
+| user-service         | `backend/services/user-service`                                      | Users, roles, permissions, own access and preferences (port 4002)                        |
+| organization-service | `backend/services/organization-service`                              | Masters, catalogue, stock, POS, orders, payments, ERP, reports, live updates (port 4003) |
+| Backend packages     | `backend/packages/{auth,config,logging}`                             | Guards, RBAC, Redis store, change feed, env schema, JSON logging                         |
+| Frontend packages    | `frontend/packages/{api-client,types,ui}`                            | Typed API client, shared types, UI primitives                                            |
+| Steward app          | `frontend/mobile/steward-app`                                        | Expo (React Native) phone app for deliveries; its own npm project                        |
+| Database             | `prisma/`                                                            | One Prisma schema, migrations, idempotent seed                                           |
+| Deployment           | `backend/Dockerfile`, `frontend/Dockerfile`, `Jenkinsfile`, `infra/` | Images, pipeline, Helm chart, manifests, runbook                                         |
+| Scripts              | `scripts/`                                                           | Pre-dev step, smoke test, image build helper, pre-deploy SQL check, load tests           |
 
-| Area                   | Technology                                                     |
-| ---------------------- | -------------------------------------------------------------- |
-| Web application        | Next.js 15, React 19, TypeScript, Tailwind CSS, TanStack Query |
-| Backend services       | NestJS 11, TypeScript, Passport, JWT, Swagger                  |
-| Database               | PostgreSQL 16, Prisma ORM                                      |
-| Cache and sessions     | Redis 7                                                        |
-| Monorepo tooling       | pnpm workspaces, Turborepo                                     |
-| Local infrastructure   | Docker and Docker Compose                                      |
-| Validation and quality | Zod, class-validator, ESLint, Prettier, Husky                  |
+## Technology
 
-## Architecture
-
-```text
-Browser
-  |
-  +-- Admin Portal (Next.js) ------------------------- :3000
-        |
-        +-- Auth Service ----------------------------- :4001
-        |     OTP, JWT, refresh tokens, logout
-        |
-        +-- User Service ----------------------------- :4002
-        |     users, roles, permissions
-        |
-        +-- Organization Service --------------------- :4003
-              hospitals, locations, masters, inventory,
-              kitchen, transfers, stock, and POS
-
-Backend services
-  +-- PostgreSQL ------------------------------------- :5432
-  +-- Redis ------------------------------------------ :6379
-```
-
-All APIs use the `/api/v1` prefix. The services share the canonical Prisma schema in `prisma/schema.prisma` and common authentication/security utilities from `backend/packages/auth`.
-
-## Repository layout
-
-The workspaces are grouped into `frontend/` and `backend/` sections. This is a folder grouping
-only — the repository stays a single pnpm workspace with one lockfile and one Turbo task graph.
+Node.js 24 (22.12 or newer), pnpm 10 workspaces, Turborepo 2, TypeScript 6. NestJS 12 with
+Passport JWT, Prisma 7 on PostgreSQL 16, Redis 7 (optional). Next.js 16 with React 19,
+TanStack Query 5, Tailwind CSS 4. Expo SDK 58 for the phone app. Vitest, React Testing
+Library and Playwright for tests. Docker, Helm and Jenkins for delivery.
 
 ```text
-frontend/
-  apps/
-    admin-portal/          Next.js administration frontend
-  packages/
-    api-client/            Shared API client utilities
-    types/                 Shared TypeScript types
-    ui/                    Shared UI components
-backend/
-  services/
-    auth-service/          OTP and token lifecycle APIs
-    user-service/          User, role, and permission APIs
-    organization-service/  Organization, master-data, and inventory APIs
-  packages/
-    auth/                  JWT guards, RBAC, middleware, and service bootstrap
-    config/                Environment validation and loading
-prisma/
-  schema.prisma            Canonical database schema
-  migrations/              Versioned database migrations
-  seed.ts                  Development seed data
-infra/docker/              Dockerfiles and Compose configuration
-docs/                      Product, architecture, API, security, and UX documents
+Browser ── /fandb ──────────────> portal (Next.js, :3000)
+        ── /fandb/api/v1/auth ──> auth-service (:4001)
+        ── /fandb/api/v1/users|roles|permissions ──> user-service (:4002)
+        ── /fandb/api/v1/* ─────> organization-service (:4003)
+                                   │
+                    PostgreSQL + Redis; SMS, mail, Razorpay, PayU, Pine Labs, ERP
 ```
+
+Locally each service is called on its own port without the prefix.
 
 ## Prerequisites
 
-Install the following tools before starting:
+- Node.js 24 (22.12 at least) and Corepack (`corepack enable` gives the pinned pnpm).
+- Docker Desktop, for PostgreSQL and Redis.
+- Git, and [gitleaks](https://github.com/gitleaks/gitleaks) on the PATH: the pre-commit hook
+  refuses to commit without it.
 
-- Node.js 24 LTS (the images run it; 22.12 is the minimum)
-- pnpm 10 or newer
-- Docker Desktop, or Docker Engine with Docker Compose
-- Git
+## Run it locally
 
-Check the installed versions:
+1. Install:
 
-```bash
-node --version
-pnpm --version
-docker --version
-docker compose version
-```
+   ```bash
+   pnpm install
+   ```
 
-If pnpm is unavailable, enable it through Corepack:
+2. Create the environment files:
 
-```bash
-corepack enable
-corepack prepare pnpm@10.0.0 --activate
-```
+   ```bash
+   cp .env.example .env
+   cp frontend/apps/admin-portal/.env.example frontend/apps/admin-portal/.env
+   ```
 
-## Quick start: local development
+   In `.env`, replace both JWT secrets (`openssl rand -base64 48`, two different values): the
+   services refuse the example placeholders. Keep `NODE_ENV=development` and
+   `ALLOW_DEV_OTP=true` so the code `000000` signs in without SMS or mail. Leave the SMS, mail,
+   payment and ERP settings empty unless you are testing them: filled in, they send real texts
+   and emails and call real gateways.
 
-This is the recommended workflow. PostgreSQL and Redis run in Docker while the frontend and backend services run locally with hot reload.
+3. Start PostgreSQL and Redis:
 
-### 1. Clone and install
+   ```bash
+   docker compose --env-file .env -f infra/docker/docker-compose.yml up -d postgres redis
+   ```
 
-```bash
-git clone https://github.com/knowsudhansh/aahar.git
-cd aahar
-pnpm install
-```
+   Postgres is published on `POSTGRES_PORT` (compose uses 5433 when it is unset); make
+   `DATABASE_URL` use the same port.
 
-### 2. Create the environment file
+4. Prepare the database:
 
-macOS or Linux:
+   ```bash
+   pnpm db:generate
+   pnpm db:deploy
+   pnpm db:seed
+   ```
 
-```bash
-cp .env.example .env
-```
+5. Start everything:
 
-Windows PowerShell:
+   ```bash
+   pnpm dev
+   ```
 
-```powershell
-Copy-Item .env.example .env
-```
+   This runs the portal, the three services (`nest start --watch`) and one TypeScript watcher
+   for the shared packages. `scripts/predev.mjs` runs first and applies missing migrations or
+   regenerates the Prisma client only when needed. Run one `pnpm dev` at a time: a second copy
+   fights over the ports.
 
-The defaults in `.env.example` are suitable for local development. Before any shared or production deployment, replace both JWT secrets with strong, unique values of at least 32 characters.
+6. Open <http://localhost:3000/fandb> and sign in as the seeded Super Admin (email and mobile
+   are in `prisma/seed.ts`) with the code `000000`.
 
-### 3. Start PostgreSQL and Redis
+| What    | URL                                                                               |
+| ------- | --------------------------------------------------------------------------------- |
+| Portal  | <http://localhost:3000/fandb>                                                     |
+| Health  | `http://localhost:4001/api/v1/health` (and 4002, 4003): database and Redis status |
+| Swagger | `http://localhost:4001/api/docs` (and 4002, 4003); off in production              |
 
-```bash
-docker compose --env-file .env -f infra/docker/docker-compose.yml up -d postgres redis
-```
+Without Redis the services keep sign-in codes and refresh tokens in memory, so every service
+restart (each backend save under `--watch`) signs everyone out. Check `checks.redis` in the
+health response if you are signed out unexpectedly.
 
-Confirm that both containers are healthy:
-
-```bash
-docker compose --env-file .env -f infra/docker/docker-compose.yml ps
-```
-
-### 4. Prepare the database
-
-```bash
-pnpm db:generate
-pnpm db:deploy
-pnpm db:seed
-```
-
-`db:generate` creates the Prisma client, `db:deploy` applies all committed migrations, and `db:seed` creates the development roles, permissions, organization data, and administrator account.
-
-### 5. Start the applications
+## Everyday commands
 
 ```bash
-pnpm dev
-```
-
-Turborepo starts the frontend, all three services, and the shared-package TypeScript watchers in the same terminal. Keep this terminal open while developing.
-
-### 6. Open the platform
-
-- Admin portal: http://localhost:3000/fandb
-- Auth health: http://localhost:4001/api/v1/health
-- User health: http://localhost:4002/api/v1/health
-- Organization health: http://localhost:4003/api/v1/health
-
-## Development login and OTP
-
-The seed creates this active super administrator:
-
-```text
-Email:    aahar@admin.local
-Mobile:   9999999999
-Password: set from ADMIN_PASSWORD (the Jenkins credential aahar-admin), email sign-in only
-```
-
-The password is never stored in the repository. The seed applies `ADMIN_PASSWORD` only while
-the account has none, so a password changed later survives every deploy; locally, put
-`ADMIN_PASSWORD=...` in `.env` before `pnpm db:seed`, or run `pnpm admin:password` at any time.
-
-Request an OTP from the login page. In development, the Auth Service prints the generated OTP to the terminal running `pnpm dev`:
-
-```json
-{
-  "channel": "email",
-  "event": "auth_otp_generated",
-  "otp": "482913",
-  "target": "aahar@admin.local"
-}
-```
-
-Enter the value from the `otp` field. The fixed development OTP `000000` is also accepted when `NODE_ENV=development`.
-
-To request an OTP without the browser, run this in a second terminal.
-
-macOS or Linux:
-
-```bash
-curl -X POST http://localhost:4001/api/v1/auth/send-otp \
-  -H "Content-Type: application/json" \
-  -d '{"email":"aahar@admin.local"}'
-```
-
-Windows PowerShell:
-
-```powershell
-Invoke-RestMethod `
-  -Method Post `
-  -Uri "http://localhost:4001/api/v1/auth/send-otp" `
-  -ContentType "application/json" `
-  -Body '{"email":"aahar@admin.local"}'
-```
-
-Never enable terminal OTP logging or the fixed OTP in production.
-
-## Service URLs
-
-| Service              | Base URL                       | Health           | Swagger                          |
-| -------------------- | ------------------------------ | ---------------- | -------------------------------- |
-| Admin Portal         | `http://localhost:3000/fandb`  | —                | —                                |
-| Auth Service         | `http://localhost:4001/api/v1` | `/api/v1/health` | `http://localhost:4001/api/docs` |
-| User Service         | `http://localhost:4002/api/v1` | `/api/v1/health` | `http://localhost:4002/api/docs` |
-| Organization Service | `http://localhost:4003/api/v1` | `/api/v1/health` | `http://localhost:4003/api/docs` |
-
-Swagger is served at `/api/docs`, while business APIs are served beneath `/api/v1`.
-
-## Running one workspace
-
-Use filters when working on a single application:
-
-```bash
-pnpm --filter @aahar/admin-portal dev
-pnpm --filter @aahar/auth-service dev
-pnpm --filter @aahar/user-service dev
-pnpm --filter @aahar/organization-service dev
-```
-
-PostgreSQL and Redis must still be running, and backend services must be able to read the root `.env` file.
-
-## Database commands
-
-```bash
-# Regenerate Prisma Client after schema changes
-pnpm db:generate
-
-# Create a migration while developing a schema change
-pnpm db:migrate --name describe_your_change
-
-# Apply committed migrations without creating a new one
-pnpm db:deploy
-
-# Re-run the idempotent development seed
-pnpm db:seed
-
-# Open Prisma Studio
-pnpm db:studio
-```
-
-The source of truth is `prisma/schema.prisma`. Do not create service-specific Prisma schemas. The Prisma CLI
-reads the database URL (from `.env` locally) and the migrations path from `prisma.config.mjs`.
-
-## Running the complete stack with Docker
-
-Create `.env`, start the database, and prepare it before launching all application containers:
-
-```bash
-docker compose --env-file .env -f infra/docker/docker-compose.yml up -d postgres redis
-pnpm db:generate
-pnpm db:deploy
-pnpm db:seed
-docker compose --env-file .env -f infra/docker/docker-compose.yml up --build -d
-```
-
-View logs:
-
-```bash
-docker compose --env-file .env -f infra/docker/docker-compose.yml logs -f
-```
-
-Stop the stack while preserving database data:
-
-```bash
-docker compose --env-file .env -f infra/docker/docker-compose.yml down
-```
-
-Remove the containers and local database/Redis volumes:
-
-```bash
-docker compose --env-file .env -f infra/docker/docker-compose.yml down -v
-```
-
-The `-v` command permanently deletes the local Docker database and Redis data.
-
-## Quality checks
-
-Run these before opening a pull request:
-
-```bash
-pnpm lint
+pnpm dev                 # whole stack with watch
+pnpm build               # build every workspace (turbo)
 pnpm typecheck
-pnpm test
-pnpm format:check
-pnpm build
+pnpm lint
+pnpm test                # unit and screen tests; integration suites skip without DATABASE_URL_TEST
+pnpm test:ui             # Playwright against the running local stack
+pnpm format              # Prettier
+pnpm db:migrate --name <change>   # create a migration while changing prisma/schema.prisma
+pnpm db:deploy           # apply committed migrations
+pnpm db:seed             # re-run the idempotent seed
+pnpm db:studio
+pnpm --filter @aahar/organization-service test   # one workspace
 ```
 
-Tests currently use workspace-level placeholders in areas where automated suites have not yet been added. Type checking, linting, formatting, and production builds remain required quality gates.
+Do not run `nest build` in a service while `pnpm dev` is running: both write the same `dist/`.
 
-## Adding a feature
+## Tests
 
-1. Update your local base branch and create a focused branch:
+Write the failing test first, then the code.
 
-   ```bash
-   git switch main
-   git pull --ff-only
-   git switch -c feature/short-feature-name
-   ```
+| Kind                | Where                                                                         | How to run                                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backend unit        | `*.spec.ts` next to the code                                                  | `pnpm --filter @aahar/<service> test`                                                                                                               |
+| Backend integration | `*.int.spec.ts` (HTTP against a real database)                                | set `DATABASE_URL_TEST` to a migrated, seeded **test** database (for example `aahar_test`, never the dev one), plus `REDIS_URL` for the Redis tests |
+| Portal logic        | `lib/**/*.test.ts`                                                            | `pnpm --filter @aahar/admin-portal test`                                                                                                            |
+| Portal screens      | `components/**/*.test.tsx` (React Testing Library, jsdom; helpers in `test/`) | same                                                                                                                                                |
+| Browser flows       | `frontend/apps/admin-portal/e2e/*.spec.ts`                                    | `E2E_MOBILE=<a local test Super Admin's mobile> pnpm test:ui`                                                                                       |
+| Steward app         | `frontend/mobile/steward-app/lib/*.test.ts`                                   | `npm test` in that folder                                                                                                                           |
 
-2. Read the relevant product and technical documentation in `docs/`.
-3. Place frontend routes in `frontend/apps/admin-portal/app` and reusable frontend components in `frontend/apps/admin-portal/components` or `frontend/packages/ui`.
-4. Put domain logic in the owning NestJS service; avoid importing private source files across services.
-5. Update `prisma/schema.prisma` and create a migration when persistent data changes.
-6. Protect new endpoints with the existing JWT/RBAC utilities and add appropriate permissions to the seed.
-7. Update API documentation, shared types, and this README when behavior or setup changes.
-8. Run the quality checks and manually verify the affected workflow.
+- Integration suites create their own records and never clean up, and they refuse calls to
+  anything but localhost so no real SMS or payment goes out.
+- Playwright uses one worker and the development code. Run one Playwright run at a time: a user
+  can be signed in on one browser only, and code checks are limited to 10 a minute.
+- Before a portal release also run `pnpm build` in `frontend/apps/admin-portal`; the image
+  build catches things the tests miss.
 
-Commit messages follow Conventional Commits, for example:
+Pull requests run install, `pnpm audit`, lint, typecheck, migrate, seed, test and build in
+GitHub Actions (`.github/workflows/ci.yml`) with Postgres and Redis.
 
-```text
-feat: add supplier master
-fix: prevent duplicate transfer acknowledgement
-docs: clarify local database setup
+## Steward phone app
+
+```bash
+cd frontend/mobile/steward-app
+npm install
+npm start          # scan the QR code with Expo Go on the same Wi-Fi
+npm run phone      # or over USB (adb reverse), see the app's README
 ```
 
-## UI
+It talks to the local services on ports 4001 and 4003. See
+`frontend/mobile/steward-app/README.md`.
 
-The admin portal follows the mockups in `design-reference/`. `notes/PROGRESS.md`
-records what each screen does, the decisions behind it, and what still needs an API.
+## Order board on a TV
 
-- **Colours are tokens.** Use the `ds-*` Tailwind colours (`bg-ds-surface`, `text-ds-muted`,
-  `bg-ds-status-pending-bg`, `bg-ds-tile-kitchens-bg`, `bg-ds-overlay`, …). They are RGB
-  variables in `app/globals.css` with dark values under `.dark`, so a page needs no `dark:`
-  classes and no raw hex or palette colours (`slate-500`, `red-50`). Add a token to both
-  blocks and `tailwind.config.ts` when a new colour is needed.
-- **Statuses come from `lib/status.ts`.** `<StatusChip status={…} />` renders any transfer,
-  GRN, production, acknowledgement or stock status with its label and tone.
-  `pnpm exec tsx lib/status.check.ts` fails if a Prisma status enum value has no chip.
-- **Shared pieces.** `components/design-system.tsx` has StatusChip, TypeTag, Stepper,
-  Timeline, KeyboardHint, SummaryCard, DetailSection and EmptyState.
-  `components/ui-controls.tsx` has SegmentedControl, SavedViewTabs, FilterBar / FilterSearch /
-  FilterSelect, BulkActionBar, DetailPanel, QuantityStepper, Toggle and Modal. Reuse them
-  before writing new controls.
-- **List + docked panel.** Transfers, GRNs, items and kitchen production open a record with
-  `?id=<uuid>` on the list route, so links from the dashboard and the command palette land
-  on it. Pages that read `useSearchParams` are wrapped in `<Suspense>` in their `page.tsx`.
-- **Keyboard.** Ctrl/Cmd+K opens the command palette. N then T / G / P creates a transfer,
-  GRN or production; G then D / T / I / P goes to the dashboard, transfers, items or
-  production. These are ignored while typing in a field. New transfer also takes Ctrl+S (save
-  draft) and Ctrl+Enter (submit). Every focusable element shows a focus ring, and the shell
-  starts with a "Skip to content" link.
-- **Permissions decide what renders.** Gate buttons and sections on the same codes the
-  backend's `@Permissions` checks (`hasPermission('GRN_POST')`), so a role never sees an action
-  that would return 403.
-- **Check both themes and four widths.** 1440, 1100, 768 and 390 px, in light and dark, with
-  no sideways page scroll (wide tables scroll inside their card).
+Restaurants → Activity → Copy link gives `https://<host>/fandb/board/<restaurantId>?token=<board token>`.
+No sign-in is needed; "New link" revokes old links. Add `&theme=dark` or `&sound=1` (chime when
+an order is ready). Run it full screen in Chrome or Edge kiosk mode
+(`--kiosk --autoplay-policy=no-user-gesture-required`) and turn off sleep. It refreshes every
+3 s and recovers on its own after a network drop.
 
-## Order status board (TV)
+## Conventions
 
-The TV above a collection counter shows which orders are being prepared and which are ready.
-Orders reach it from any channel: a POS (with its device's order key, under POS & Payment
-Machines) or a kiosk, QR ordering or another app (with the restaurant's order key, under
-Restaurants → Activity), all through `POST /api/v1/orders`. The kitchen moves them along in
-Restaurants → Activity. See `notes/BOARD-PROGRESS.md` for the design decisions.
+- Commits follow Conventional Commits (`feat:`, `fix:`, `docs:`...), checked by commitlint.
+- Branch names have no `/` (the deploy pipeline puts the branch in a Docker tag).
+- Releases are annotated `vX.Y.Z` tags.
+- Text on screen says "F&B", uses sentence case and never shows raw codes.
+- Protect every new endpoint with the existing JWT and permission guards and add new
+  permissions to the seed; hiding a button is not authorization.
+- A write area that changes often (bills, orders) goes into `busyAreas` in
+  `lib/live-changes.ts`, or every open screen reloads everything on each save.
 
-**Link.** Restaurants → Activity → Copy link gives
-`https://<host>/fandb/board/<restaurantId>?token=<board secret>`. No sign-in: the secret is the
-access, and "New link" there turns old links off. Add `&theme=dark` for the dark palette and
-`&sound=1` for a chime when an order is ready. `?demo=1` (no token) runs a simulated feed.
+## Documentation
 
-**Setting up a TV (Chrome or Edge in kiosk mode).**
+- [docs/TRD.md](docs/TRD.md): technical design as built.
+- [docs/DEPLOYMENT_ARCHITECTURE.md](docs/DEPLOYMENT_ARCHITECTURE.md): what runs where.
+- [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md): build, release, migrations, rollback,
+  environment variables.
+- [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md): what is done and what is open.
+- `infra/RELEASE_RUNBOOK.md`, `infra/helm/fandb/README.md`, `infra/aws/README.md`: runbooks
+  next to the infrastructure they describe.
 
-1. Use a PC or stick connected to the TV over HDMI, on the hospital network, with the TV
-   set to 1920×1080 (other sizes are letterboxed, never stretched).
-2. Start the browser full screen at the board, with autoplay allowed if the chime is on:
-
-   ```bash
-   chrome --kiosk --noerrdialogs --disable-session-crashed-bubble \
-     --autoplay-policy=no-user-gesture-required \
-     "https://<host>/fandb/board/<restaurantId>?token=<board secret>&sound=1"
-   ```
-
-   On Windows, put the same command in a shortcut in `shell:startup` so it opens after a
-   restart; Edge takes the same flags (`msedge --kiosk … --edge-kiosk-type=fullscreen`).
-
-3. Turn off the operating system's screen saver and sleep. The board also asks the browser
-   to keep the screen on (Wake Lock) where it is allowed.
-4. Leave it running: it refreshes every 3 s, keeps the last orders on screen with a
-   "Reconnecting…" badge if the network drops, and recovers on its own. To exit kiosk mode,
-   press Alt+F4.
-
-## Key documentation
-
-- `docs/AAHAR_BOOK.md` — consolidated project knowledge base
-- `docs/PRD.md` and `docs/BRD.md` — product and business requirements
-- `docs/TRD.md` and `docs/DEPLOYMENT_ARCHITECTURE.md` — technical architecture
-- `docs/API_SPEC.md` — API conventions and contracts
-- `docs/ERD.md` — data model overview
-- `docs/SECURITY_ARCHITECTURE.md` and `docs/THREAT_MODEL.md` — security controls and risks
-- `docs/UI_UX_GUIDELINES.md` — interface and interaction standards
-- `docs/REGRESSION_CHECKLIST.md` — manual verification checklist
-- `docs/DEPLOYMENT_GUIDE.md` — deployment and operations guidance
+The other files in `docs/` (BRD, PRD, FSD and the like) are older planning documents and do
+not describe the system as built.
 
 ## Troubleshooting
 
-### Port 5432 is already in use
-
-Choose another host port, for example `5433`, and update the local database URL:
-
-```text
-POSTGRES_PORT=5433
-DATABASE_URL=postgresql://aahar:aahar_password@localhost:5433/aahar?schema=public
-```
-
-Restart the PostgreSQL container after changing the port.
-
-### A backend service fails environment validation
-
-Confirm that `.env` exists in the repository root and contains `DATABASE_URL`, both JWT secrets, and the service port variables (`REDIS_URL` is optional). JWT secrets must contain at least 32 characters.
-
-### OTP is not visible
-
-OTP values are logged only when `NODE_ENV=development`. Make sure the Auth Service is running and watch the terminal after requesting an OTP. The development-only fallback is `000000`.
-
-### Prisma cannot connect
-
-Check container health and verify that `DATABASE_URL` uses the host port published by Docker:
-
-```bash
-docker compose --env-file .env -f infra/docker/docker-compose.yml ps
-pnpm exec prisma migrate status --schema prisma/schema.prisma
-```
-
-### Frontend cannot call an API
-
-Verify that all services are healthy and that the API URLs and `CORS_ORIGINS` in `.env` match the frontend origin. The default frontend origin is `http://localhost:3000`.
-
-## Security notes
-
-- Never commit `.env`, access tokens, database passwords, OTP values, or production secrets.
-- Replace the example JWT secrets before deploying outside a local machine.
-- OTPs must be delivered through an approved provider and must never be logged in production.
-- Keep authorization in backend guards and policies; hiding a frontend control is not authorization.
-- Review `docs/SECURITY_ARCHITECTURE.md`, `docs/THREAT_MODEL.md`, and `docs/PRODUCTION_READINESS.md` before deployment.
-
-## Current development status
-
-AAHAR contains working foundations and implemented workflows across authentication, administration, master data, inventory, kitchen production, transfers, and stock visibility. Some production integrations and automated test coverage remain project work. Consult `docs/IMPLEMENTATION_PLAN.md`, `docs/SPRINT_PLAN.md`, and `docs/PRODUCTION_READINESS.md` before treating the platform as production-ready.
+- **A service exits with "Invalid service environment configuration".** The message names
+  the variable. Usually the JWT secrets are still the example placeholders, shorter than 32
+  characters or equal to each other.
+- **Every integration test is "skipped".** `DATABASE_URL_TEST` is unset, or Postgres is down
+  (start Docker Desktop; `pnpm exec prisma migrate status --schema prisma/schema.prisma`
+  names the cause).
+- **The portal cannot reach an API.** Check the three `NEXT_PUBLIC_*_API_URL` values in
+  `frontend/apps/admin-portal/.env` and that `CORS_ORIGINS` (or the development defaults)
+  includes the portal's origin.
+- **Signed out after a backend change.** Redis was not connected, so sessions lived in memory;
+  see the health response.
+- **OTP never arrives locally.** Without gateway settings nothing is sent and only `000000`
+  works (development only). The code itself is never logged; the `auth_otp_generated` debug
+  line shows only the channel and the masked target.
