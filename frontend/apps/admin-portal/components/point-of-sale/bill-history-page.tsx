@@ -25,6 +25,7 @@ import {
   SortControl,
 } from '@/components/list-toolbar';
 import { useLocationContext } from '@/components/location-context';
+import { DataTable } from '@/components/data-table';
 import { QueryState } from '@/components/location-empty-states';
 import {
   PosBillPanel,
@@ -166,7 +167,6 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
     Boolean,
   ).length;
   const hasFilters = Boolean(searchInput || from !== today || to !== today || activeFilterCount);
-  const colSpan = 7;
 
   function clearFilters() {
     setSearch('');
@@ -333,174 +333,212 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
             value={isRange ? null : from}
           />
         </div>
-        <div className="overflow-x-auto">
-          {/* What a reviewer scans for; the rest (instructions, subtotal, GST, lines) is in the
-              bill's panel, which its number opens. Complimentary bills have no payment mode, so
-              their page shows the reason in that place. */}
-          <table className={cn(tableStyles.table, 'phone-cards min-w-208 table-fixed')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-40')}>Bill</th>
-                <th className={cn(tableStyles.th, 'w-32')}>Placed</th>
-                <th className={tableStyles.th}>Counter</th>
-                <th className={tableStyles.th}>Items</th>
-                <th className={cn(tableStyles.th, 'w-36 text-right')}>Total</th>
-                {complimentary ? (
-                  <th className={tableStyles.th}>Reason</th>
-                ) : (
-                  <th className={cn(tableStyles.th, 'w-28')}>Payment</th>
-                )}
-                <th className={cn(tableStyles.th, 'w-28')}>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {bills.length > 0 ? (
-                bills.map((bill) => {
-                  const isCancelled = bill.status === 'CANCELLED';
-                  const placedAt = new Date(bill.placedAt);
-                  const itemList = bill.items
-                    .map((item) => `${item.quantity} × ${item.name}`)
-                    .join(', ');
+        {/* What a reviewer scans for; the rest (instructions, subtotal, GST, lines) is in the
+            bill's panel, which its number opens. Complimentary bills have no payment mode, so
+            their page shows the reason in that place. */}
+        <DataTable
+          className="phone-cards min-w-208 table-fixed"
+          columns={[
+            {
+              cell: (bill) => (
+                <>
+                  <Link
+                    className={cn(
+                      tableStyles.num,
+                      'block truncate rounded-sm text-[13px] font-semibold text-ds-text hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary',
+                    )}
+                    href={hrefWith({ id: bill.id })}
+                    prefetch={false}
+                  >
+                    {bill.billNumber}
+                  </Link>
+                  <p className={cn('truncate', tableStyles.code)}>
+                    {[
+                      bill.orderNumber,
+                      bill.roomNumber ? `Room ${bill.roomNumber}` : null,
+                      bill.tableName ? `Table ${bill.tableName}` : null,
+                      bill.customerName,
+                      bill.customerMobile,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </>
+              ),
+              className: 'w-40',
+              header: 'Bill',
+              key: 'bill',
+              sort: 'billNumber',
+            },
+            {
+              cell: (bill) => {
+                const placedAt = new Date(bill.placedAt);
 
-                  return (
-                    <tr className={tableStyles.row} data-record-id={bill.id} key={bill.id}>
-                      <td className={tableStyles.td}>
-                        <Link
-                          className={cn(
-                            tableStyles.num,
-                            'block truncate rounded-sm text-[13px] font-semibold text-ds-text hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary',
-                          )}
-                          href={hrefWith({ id: bill.id })}
-                          prefetch={false}
-                        >
-                          {bill.billNumber}
-                        </Link>
-                        <p className={cn('truncate', tableStyles.code)}>
-                          {[
-                            bill.orderNumber,
-                            bill.roomNumber ? `Room ${bill.roomNumber}` : null,
-                            bill.tableName ? `Table ${bill.tableName}` : null,
-                            bill.customerName,
-                            bill.customerMobile,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <p className="whitespace-nowrap text-ds-text-2">
-                          {placedDate.format(placedAt)}
-                        </p>
-                        <p className="whitespace-nowrap text-[12px] text-ds-muted">
-                          {placedTime.format(placedAt)}
-                        </p>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <p className="truncate text-ds-text-2">{bill.restaurant.restaurantName}</p>
-                        <p className="truncate text-[12px] text-ds-muted">
-                          {bill.counter.counterName}
-                        </p>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <p className="text-ds-text">
-                          {bill.itemCount === 1 ? '1 item' : `${bill.itemCount} items`}
-                        </p>
+                return (
+                  <>
+                    <p className="whitespace-nowrap text-ds-text-2">
+                      {placedDate.format(placedAt)}
+                    </p>
+                    <p className="whitespace-nowrap text-[12px] text-ds-muted">
+                      {placedTime.format(placedAt)}
+                    </p>
+                  </>
+                );
+              },
+              className: 'w-32',
+              header: 'Placed',
+              key: 'placed',
+              sort: 'placedAt',
+            },
+            {
+              cell: (bill) => (
+                <>
+                  <p className="truncate text-ds-text-2">{bill.restaurant.restaurantName}</p>
+                  <p className="truncate text-[12px] text-ds-muted">{bill.counter.counterName}</p>
+                </>
+              ),
+              header: 'Counter',
+              key: 'counter',
+            },
+            {
+              cell: (bill) => {
+                const itemList = bill.items
+                  .map((item) => `${item.quantity} × ${item.name}`)
+                  .join(', ');
+
+                return (
+                  <>
+                    <p className="text-ds-text">
+                      {bill.itemCount === 1 ? '1 item' : `${bill.itemCount} items`}
+                    </p>
+                    <p className="truncate text-[12px] text-ds-muted" title={itemList || undefined}>
+                      {itemList || '–'}
+                    </p>
+                  </>
+                );
+              },
+              header: 'Items',
+              key: 'items',
+            },
+            {
+              align: 'end',
+              cell: (bill) => (
+                <>
+                  <p
+                    className={cn(
+                      tableStyles.num,
+                      bill.status === 'CANCELLED' ? 'text-ds-muted line-through' : 'text-ds-text',
+                    )}
+                  >
+                    {formatMoney(bill.grandTotal)}
+                  </p>
+                  {bill.discountTotal ? (
+                    <p className={cn('text-[12px] text-ds-muted', tableStyles.num)}>
+                      −{formatMoney(bill.discountTotal)}
+                      {bill.discountPercent ? ` · ${bill.discountPercent}%` : null}
+                    </p>
+                  ) : null}
+                </>
+              ),
+              className: 'w-36',
+              header: 'Total',
+              key: 'total',
+              sort: 'grandTotal',
+            },
+            complimentary
+              ? {
+                  cell: (bill) => (
+                    <p className="line-clamp-2" title={bill.complimentaryReason ?? undefined}>
+                      {bill.complimentaryReason || '–'}
+                    </p>
+                  ),
+                  cellClassName: 'text-ds-text-2',
+                  header: 'Reason',
+                  key: 'reason',
+                }
+              : {
+                  cell: (bill) => (
+                    <>
+                      <p className="truncate">
+                        {bill.isComplimentary
+                          ? 'Complimentary'
+                          : bill.paymentMode
+                            ? paymentModeLabels[bill.paymentMode]
+                            : '–'}
+                      </p>
+                      {bill.paymentReference ? (
                         <p
-                          className="truncate text-[12px] text-ds-muted"
-                          title={itemList || undefined}
+                          className={cn('truncate', tableStyles.code)}
+                          title={bill.paymentReference}
                         >
-                          {itemList || '–'}
+                          {bill.paymentReference}
                         </p>
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-right')}>
-                        <p
-                          className={cn(
-                            tableStyles.num,
-                            isCancelled ? 'text-ds-muted line-through' : 'text-ds-text',
-                          )}
-                        >
-                          {formatMoney(bill.grandTotal)}
-                        </p>
-                        {bill.discountTotal ? (
-                          <p className={cn('text-[12px] text-ds-muted', tableStyles.num)}>
-                            −{formatMoney(bill.discountTotal)}
-                            {bill.discountPercent ? ` · ${bill.discountPercent}%` : null}
+                      ) : null}
+                      {/* A Pay later room bill: due until a till collects it. */}
+                      {bill.paymentMode === 'PAY_LATER' && bill.status !== 'CANCELLED' ? (
+                        bill.collectedMode ? (
+                          <p className="truncate text-[12px] text-ds-status-ok-fg">
+                            Collected · {paymentModeLabels[bill.collectedMode]}
                           </p>
-                        ) : null}
-                      </td>
-                      {complimentary ? (
-                        <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                          <p className="line-clamp-2" title={bill.complimentaryReason ?? undefined}>
-                            {bill.complimentaryReason || '–'}
-                          </p>
-                        </td>
-                      ) : (
-                        <td className={cn(tableStyles.td, 'text-ds-text-3')}>
-                          <p className="truncate">
-                            {bill.isComplimentary
-                              ? 'Complimentary'
-                              : bill.paymentMode
-                                ? paymentModeLabels[bill.paymentMode]
-                                : '–'}
-                          </p>
-                          {bill.paymentReference ? (
-                            <p
-                              className={cn('truncate', tableStyles.code)}
-                              title={bill.paymentReference}
-                            >
-                              {bill.paymentReference}
+                        ) : (
+                          <>
+                            <p className="text-[12px] font-semibold text-ds-status-pending-fg">
+                              Due
                             </p>
-                          ) : null}
-                          {/* A Pay later room bill: due until a till collects it. */}
-                          {bill.paymentMode === 'PAY_LATER' && !isCancelled ? (
-                            bill.collectedMode ? (
-                              <p className="truncate text-[12px] text-ds-status-ok-fg">
-                                Collected · {paymentModeLabels[bill.collectedMode]}
-                              </p>
-                            ) : (
-                              <>
-                                <p className="text-[12px] font-semibold text-ds-status-pending-fg">
-                                  Due
-                                </p>
-                                {hasPermission('POS_ORDER_CREATE') ? (
-                                  <Button
-                                    className="mt-1"
-                                    onClick={() => setCollecting(bill)}
-                                    size="sm"
-                                    type="button"
-                                    variant="outline"
-                                  >
-                                    Collect payment
-                                  </Button>
-                                ) : null}
-                              </>
-                            )
-                          ) : null}
-                        </td>
-                      )}
-                      <td className={tableStyles.td}>
-                        <StatusChip status={bill.status} />
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <QueryState
-                  colSpan={colSpan}
-                  error={billsQuery.error}
-                  hint={
-                    complimentary
-                      ? 'Complimentary bills arrive when a till gives a meal free, or nothing matches the filters.'
-                      : 'Bills arrive as the counters bill, or nothing matches the filters.'
-                  }
-                  isError={billsQuery.isError}
-                  isLoading={billsQuery.isLoading}
-                  label={complimentary ? 'complimentary bills' : 'bills'}
-                />
-              )}
-            </tbody>
-          </table>
-        </div>
+                            {hasPermission('POS_ORDER_CREATE') ? (
+                              <Button
+                                className="mt-1"
+                                onClick={() => setCollecting(bill)}
+                                size="sm"
+                                type="button"
+                                variant="outline"
+                              >
+                                Collect payment
+                              </Button>
+                            ) : null}
+                          </>
+                        )
+                      ) : null}
+                    </>
+                  ),
+                  cellClassName: 'text-ds-text-3',
+                  className: 'w-28',
+                  header: 'Payment',
+                  key: 'payment',
+                },
+            {
+              cell: (bill) => <StatusChip status={bill.status} />,
+              className: 'w-28',
+              header: 'Status',
+              key: 'status',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <QueryState
+              colSpan={colSpan}
+              error={billsQuery.error}
+              hint={
+                complimentary
+                  ? 'Complimentary bills arrive when a till gives a meal free, or nothing matches the filters.'
+                  : 'Bills arrive as the counters bill, or nothing matches the filters.'
+              }
+              isError={billsQuery.isError}
+              isLoading={billsQuery.isLoading}
+              label={complimentary ? 'complimentary bills' : 'bills'}
+            />
+          )}
+          rowKey={(bill) => bill.id}
+          rows={bills}
+          sort={{
+            by: sortBy,
+            onChange: (by, order) => {
+              setSortBy(by as (typeof sortFields)[number]);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <ListPager
           onLimitChange={setLimit}
           limit={meta.limit}

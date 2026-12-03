@@ -43,6 +43,7 @@ const bill = { billNumber: 'PPG/00000042', grandTotal: 210, id: 'bill-1' };
 const paid = (patch: Partial<OnlinePayment> = {}): OnlinePayment => ({
   amount: 210,
   id: 'pay-1',
+  machineReference: null,
   paidReference: 'pay_X',
   paymentUrl: 'https://rzp.io/l/abc',
   provider: 'RAZORPAY',

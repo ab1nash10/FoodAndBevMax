@@ -6,8 +6,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, CircleX, Loader2, Plus, Printer } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useAuth } from '@/components/auth-provider';
+import { useConfirm } from '@/components/confirm-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
-import { AppPageHeader, ListPager, tableStyles } from '@/components/design-system';
+import { DataTable, type DataColumn } from '@/components/data-table';
+import { AppPageHeader, ListPager } from '@/components/design-system';
 import { ListToolbar, RefreshButton } from '@/components/list-toolbar';
 import { useLocationContext } from '@/components/location-context';
 import { QueryState } from '@/components/location-empty-states';
@@ -97,9 +99,22 @@ const paidAt = new Intl.DateTimeFormat('en-GB', {
  */
 function PaidNotBilled() {
   const { scopedHospitalId } = useLocationContext();
+  const { hasPermission } = useAuth();
+  const confirm = useConfirm();
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const queryKey = queryKeys.orderReports('paid-not-billed', scopedHospitalId ?? 'all');
   const query = useQuery({
     queryFn: async () => (await organizationApi.listPaidNotBilled(scopedHospitalId)).data.items,
-    queryKey: queryKeys.orderReports('paid-not-billed', scopedHospitalId ?? 'all'),
+    queryKey,
+  });
+  const refunded = useMutation({
+    mutationFn: (id: string) => organizationApi.markQrOrderRefunded(id),
+    onError: (error) =>
+      showToast({ description: getApiErrorMessage(error), title: 'Not marked', variant: 'error' }),
+    // Also when another admin marked it first (409): the list shows what is still owed.
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+    onSuccess: () => showToast({ title: 'Marked refunded.', variant: 'success' }),
   });
   const items = query.data ?? [];
 
@@ -116,38 +131,72 @@ function PaidNotBilled() {
           gateway, using its payment reference.
         </p>
       </div>
-      <div className="overflow-x-auto">
-        <table className={cn(tableStyles.table, 'min-w-200')}>
-          <thead className={tableStyles.head}>
-            <tr>
-              <th className={tableStyles.th}>Paid at</th>
-              <th className={tableStyles.th}>Restaurant</th>
-              <th className={tableStyles.th}>Room</th>
-              <th className={cn(tableStyles.th, 'text-right')}>Amount</th>
-              <th className={tableStyles.th}>Payment reference</th>
-              <th className={tableStyles.th}>Why it was not billed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => (
-              <tr className={tableStyles.row} key={item.id}>
-                <td className={cn(tableStyles.td, 'whitespace-nowrap')}>
-                  {paidAt.format(new Date(item.paidAt ?? item.createdAt))}
-                </td>
-                <td className={tableStyles.td}>{item.restaurantName}</td>
-                <td className={tableStyles.td}>{item.roomNumber ?? '–'}</td>
-                <td className={cn(tableStyles.td, 'text-right font-semibold tabular-nums')}>
-                  {formatMoney(item.amount)}
-                </td>
-                <td className={cn(tableStyles.td, 'font-mono text-[12px]')}>
-                  {providerLabels[item.provider] ?? item.provider} · {item.paymentReference ?? '–'}
-                </td>
-                <td className={tableStyles.td}>{item.reason ?? '–'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        className="min-w-200"
+        columns={[
+          {
+            cell: (item) => paidAt.format(new Date(item.paidAt ?? item.createdAt)),
+            cellClassName: 'whitespace-nowrap',
+            header: 'Paid at',
+            key: 'paidAt',
+            sortValue: (item) => item.paidAt ?? item.createdAt,
+          },
+          {
+            cell: (item) => item.restaurantName,
+            header: 'Restaurant',
+            key: 'restaurant',
+            sortValue: (item) => item.restaurantName,
+          },
+          { cell: (item) => item.roomNumber ?? '–', header: 'Room', key: 'room' },
+          {
+            align: 'end',
+            cell: (item) => formatMoney(item.amount),
+            cellClassName: 'font-semibold',
+            header: 'Amount',
+            key: 'amount',
+            sortValue: (item) => item.amount,
+          },
+          {
+            cell: (item) =>
+              `${providerLabels[item.provider] ?? item.provider} · ${item.paymentReference ?? '–'}`,
+            cellClassName: 'font-mono text-[12px]',
+            header: 'Payment reference',
+            key: 'reference',
+          },
+          { cell: (item) => item.reason ?? '–', header: 'Why it was not billed', key: 'reason' },
+          ...(hasPermission('ORDER_AMEND')
+            ? [
+                {
+                  cell: (item: (typeof items)[number]) => (
+                    <Button
+                      disabled={refunded.isPending}
+                      onClick={() =>
+                        void confirm({
+                          confirmLabel: 'Mark refunded',
+                          description:
+                            'Only once the gateway has refunded it, using its payment reference. It leaves this list.',
+                          title: `Mark ${formatMoney(item.amount)} refunded?`,
+                        }).then((ok) => {
+                          if (ok) refunded.mutate(item.id);
+                        })
+                      }
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      <CircleCheck className="h-3.5 w-3.5" />
+                      Mark refunded
+                    </Button>
+                  ),
+                  header: 'Actions',
+                  key: 'actions',
+                },
+              ]
+            : []),
+        ]}
+        rowKey={(item) => item.id}
+        rows={items}
+      />
     </Panel>
   );
 }
@@ -302,6 +351,16 @@ const columns: Column[] = [
     header: 'Transaction ID',
   },
 ];
+
+// The table's own columns: headers stay on one line; the first one is read out only.
+const reportColumns: Array<DataColumn<OrderReportRow>> = columns.map((column) => ({
+  ...column,
+  cellClassName: 'text-[13px]',
+  className: cn('whitespace-nowrap', column.className),
+  header: column.header || 'Completed',
+  hideHeader: !column.header,
+  key: column.header || 'completed',
+}));
 
 function OrdersTab({ complimentary }: Readonly<{ complimentary: boolean }>) {
   const { isLoadingLocations, scopedHospitalId } = useLocationContext();
@@ -498,64 +557,46 @@ function OrdersTab({ complimentary }: Readonly<{ complimentary: boolean }>) {
           </Field>
         )}
       </div>
-      <div className="overflow-x-auto">
-        <table className={cn(tableStyles.table, 'min-w-max')}>
-          <thead className={tableStyles.head}>
-            <tr>
-              {columns.map((column) => (
-                <th
-                  className={cn(tableStyles.th, 'whitespace-nowrap', column.className)}
-                  key={column.header || 'status'}
-                >
-                  {column.header ? column.header : <span className="sr-only">Completed</span>}
-                </th>
-              ))}
-              <th className={cn(tableStyles.th, 'sticky right-0 z-10 bg-ds-subtle')}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length > 0 ? (
-              rows.map((row) => (
-                <tr className={tableStyles.row} data-record-id={row.id} key={row.id}>
-                  {columns.map((column) => (
-                    <td
-                      className={cn(tableStyles.td, 'align-middle text-[13px]', column.className)}
-                      key={column.header || 'status'}
-                    >
-                      {column.cell(row)}
-                    </td>
-                  ))}
-                  <td className={cn(tableStyles.td, 'sticky right-0 bg-ds-surface')}>
-                    <Button
-                      disabled={printing === row.id}
-                      onClick={() => void printInvoice(row)}
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      {printing === row.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Printer className="h-3.5 w-3.5" />
-                      )}
-                      Invoice
-                    </Button>
-                  </td>
-                </tr>
-              ))
-            ) : (
-              <QueryState
-                colSpan={columns.length + 1}
-                error={ordersQuery.error}
-                hint="Bills arrive as the counters bill, or nothing matches the filters."
-                isError={ordersQuery.isError}
-                isLoading={ordersQuery.isLoading}
-                label={complimentary ? 'complimentary orders' : 'orders'}
-              />
-            )}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        className="min-w-max"
+        columns={[
+          ...reportColumns,
+          {
+            // Stays in view at the right edge while the wide report scrolls under it.
+            cell: (row) => (
+              <Button
+                disabled={printing === row.id}
+                onClick={() => void printInvoice(row)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {printing === row.id ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Printer className="h-3.5 w-3.5" />
+                )}
+                Invoice
+              </Button>
+            ),
+            className: 'sticky right-0 bg-ds-surface',
+            header: 'Actions',
+            key: 'actions',
+          },
+        ]}
+        placeholder={(colSpan) => (
+          <QueryState
+            colSpan={colSpan}
+            error={ordersQuery.error}
+            hint="Bills arrive as the counters bill, or nothing matches the filters."
+            isError={ordersQuery.isError}
+            isLoading={ordersQuery.isLoading}
+            label={complimentary ? 'complimentary orders' : 'orders'}
+          />
+        )}
+        rowKey={(row) => row.id}
+        rows={rows}
+      />
       <ListPager
         limit={meta.limit}
         noun="order"
@@ -613,52 +654,65 @@ function AmendmentsTab() {
           </Button>
         ) : null}
       </ListToolbar>
-      <div className="overflow-x-auto">
-        <table className={cn(tableStyles.table, 'min-w-200 table-fixed')}>
-          <thead className={tableStyles.head}>
-            <tr>
-              <th className={cn(tableStyles.th, 'w-28')}>Order ID</th>
-              <th className={cn(tableStyles.th, 'w-44')}>Invoice number</th>
-              <th className={cn(tableStyles.th, 'w-32')}>Type</th>
-              <th className={tableStyles.th}>Remarks</th>
-              <th className={cn(tableStyles.th, 'w-44')}>Amended by</th>
-              <th className={cn(tableStyles.th, 'w-44')}>Amended on</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length > 0 ? (
-              rows.map((row) => (
-                <tr className={tableStyles.row} key={row.id}>
-                  <td className={cn(tableStyles.td, 'font-semibold')}>{row.orderNumber}</td>
-                  <td className={cn(tableStyles.td, 'font-semibold')}>{row.billNumber}</td>
-                  <td className={tableStyles.td}>Payment mode</td>
-                  <td className={tableStyles.td}>
-                    <p className="font-semibold text-ds-text">{row.remarks}</p>
-                    <p className="text-[12px] text-ds-muted">
-                      {row.fromPaymentMode ? paymentModeNames[row.fromPaymentMode] : '–'} →{' '}
-                      {row.toPaymentMode ? paymentModeNames[row.toPaymentMode] : '–'}
-                      {row.toPaymentReference ? ` · ${row.toPaymentReference}` : ''}
-                    </p>
-                  </td>
-                  <td className={tableStyles.td}>{row.amendedByName ?? '–'}</td>
-                  <td className={cn(tableStyles.td, 'whitespace-nowrap')}>
-                    {amendedOn.format(new Date(row.amendedAt))}
-                  </td>
-                </tr>
-              ))
-            ) : (
-              <QueryState
-                colSpan={6}
-                error={amendmentsQuery.error}
-                hint="An admin amends a bill's payment mode with New amendment, within 48 hours of billing."
-                isError={amendmentsQuery.isError}
-                isLoading={amendmentsQuery.isLoading}
-                label="amendments"
-              />
-            )}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        className="min-w-200 table-fixed"
+        columns={[
+          {
+            cell: (row) => row.orderNumber,
+            cellClassName: 'font-semibold',
+            className: 'w-28',
+            header: 'Order ID',
+            key: 'order',
+          },
+          {
+            cell: (row) => row.billNumber,
+            cellClassName: 'font-semibold',
+            className: 'w-44',
+            header: 'Invoice number',
+            key: 'bill',
+          },
+          { cell: () => 'Payment mode', className: 'w-32', header: 'Type', key: 'type' },
+          {
+            cell: (row) => (
+              <>
+                <p className="font-semibold text-ds-text">{row.remarks}</p>
+                <p className="text-[12px] text-ds-muted">
+                  {row.fromPaymentMode ? paymentModeNames[row.fromPaymentMode] : '–'} →{' '}
+                  {row.toPaymentMode ? paymentModeNames[row.toPaymentMode] : '–'}
+                  {row.toPaymentReference ? ` · ${row.toPaymentReference}` : ''}
+                </p>
+              </>
+            ),
+            header: 'Remarks',
+            key: 'remarks',
+          },
+          {
+            cell: (row) => row.amendedByName ?? '–',
+            className: 'w-44',
+            header: 'Amended by',
+            key: 'by',
+          },
+          {
+            cell: (row) => amendedOn.format(new Date(row.amendedAt)),
+            cellClassName: 'whitespace-nowrap',
+            className: 'w-44',
+            header: 'Amended on',
+            key: 'on',
+          },
+        ]}
+        placeholder={(colSpan) => (
+          <QueryState
+            colSpan={colSpan}
+            error={amendmentsQuery.error}
+            hint="An admin amends a bill's payment mode with New amendment, within 48 hours of billing."
+            isError={amendmentsQuery.isError}
+            isLoading={amendmentsQuery.isLoading}
+            label="amendments"
+          />
+        )}
+        rowKey={(row) => row.id}
+        rows={rows}
+      />
       <ListPager
         limit={meta.limit}
         noun="amendment"

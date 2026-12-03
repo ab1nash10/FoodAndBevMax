@@ -187,6 +187,7 @@ const complete = (user: User) => user.click(screen.getByRole('button', { name: '
 const paidOnline: OnlinePayment = {
   amount: 210,
   id: 'pay-1',
+  machineReference: null,
   paidReference: 'pay_123',
   paymentUrl: 'https://rzp.io/l/abc',
   provider: 'RAZORPAY',

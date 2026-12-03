@@ -7,6 +7,7 @@ import { Loader2, LockKeyhole, PackageMinus } from 'lucide-react';
 import Link from 'next/link';
 import { useAuth } from '@/components/auth-provider';
 import { useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import { tableStyles } from '@/components/design-system';
 import { useToast } from '@/components/toast-provider';
 import { Panel } from '@/components/ui';
@@ -108,72 +109,89 @@ export function DayShiftsPanel({
           No shift was opened at this counter on this day.
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'min-w-[760px]')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={tableStyles.th}>Cashier</th>
-                <th className={tableStyles.th}>Time</th>
-                <th className={cn(tableStyles.th, 'text-right')}>Opening</th>
-                <th className={cn(tableStyles.th, 'text-right')}>Expected</th>
-                <th className={cn(tableStyles.th, 'text-right')}>Counted</th>
-                <th className={cn(tableStyles.th, 'text-right')}>Difference</th>
-                <th className={tableStyles.th}>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.shifts.map((shift) => {
+        <DataTable
+          className="min-w-[760px]"
+          columns={[
+            {
+              cell: (shift) => (
+                <>
+                  {shift.openedByName ?? '—'}
+                  {shift.name ? (
+                    <span className="block text-xs font-normal text-ds-muted">{shift.name}</span>
+                  ) : null}
+                </>
+              ),
+              cellClassName: tableStyles.title,
+              header: 'Cashier',
+              key: 'cashier',
+              sortValue: (shift) => shift.openedByName,
+            },
+            {
+              cell: (shift) =>
+                `${timeOf(shift.openedAt)} – ${shift.closedAt ? timeOf(shift.closedAt) : 'now'}`,
+              cellClassName: 'tabular-nums text-ds-text-2',
+              header: 'Time',
+              key: 'time',
+              sortValue: (shift) => shift.openedAt,
+            },
+            {
+              align: 'end',
+              cell: (shift) => formatMoney(shift.openingCash),
+              cellClassName: tableStyles.num,
+              header: 'Opening',
+              key: 'opening',
+            },
+            {
+              align: 'end',
+              cell: (shift) =>
+                shift.expectedCash === null ? '—' : formatMoney(shift.expectedCash),
+              cellClassName: tableStyles.num,
+              header: 'Expected',
+              key: 'expected',
+            },
+            {
+              align: 'end',
+              cell: (shift) => (shift.countedCash === null ? '—' : formatMoney(shift.countedCash)),
+              cellClassName: tableStyles.num,
+              header: 'Counted',
+              key: 'counted',
+            },
+            {
+              align: 'end',
+              cell: (shift) => {
                 const difference = cashDifference(shift);
 
                 return (
-                  <tr className="border-t border-ds-divider" key={shift.id}>
-                    <td className={cn(tableStyles.td, tableStyles.title)}>
-                      {shift.openedByName ?? '—'}
-                      {shift.name ? (
-                        <span className="block text-xs font-normal text-ds-muted">
-                          {shift.name}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className={cn(tableStyles.td, 'tabular-nums text-ds-text-2')}>
-                      {timeOf(shift.openedAt)} – {shift.closedAt ? timeOf(shift.closedAt) : 'now'}
-                    </td>
-                    <td className={cn(tableStyles.td, tableStyles.num, 'text-right')}>
-                      {formatMoney(shift.openingCash)}
-                    </td>
-                    <td className={cn(tableStyles.td, tableStyles.num, 'text-right')}>
-                      {shift.expectedCash === null ? '—' : formatMoney(shift.expectedCash)}
-                    </td>
-                    <td className={cn(tableStyles.td, tableStyles.num, 'text-right')}>
-                      {shift.countedCash === null ? '—' : formatMoney(shift.countedCash)}
-                    </td>
-                    <td
-                      className={cn(
-                        tableStyles.td,
-                        tableStyles.num,
-                        'text-right font-semibold',
-                        difference.tone,
-                      )}
-                    >
-                      {difference.label}
-                    </td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                      {statusLabels[shift.status]}
-                      {shift.note ? (
-                        <span
-                          className="block max-w-[200px] truncate text-xs text-ds-muted"
-                          title={shift.note}
-                        >
-                          {shift.note}
-                        </span>
-                      ) : null}
-                    </td>
-                  </tr>
+                  <span className={cn('font-semibold', difference.tone)}>{difference.label}</span>
                 );
-              })}
-            </tbody>
-          </table>
-        </div>
+              },
+              cellClassName: tableStyles.num,
+              header: 'Difference',
+              key: 'difference',
+            },
+            {
+              cell: (shift) => (
+                <>
+                  {statusLabels[shift.status]}
+                  {shift.note ? (
+                    <span
+                      className="block max-w-[200px] truncate text-xs text-ds-muted"
+                      title={shift.note}
+                    >
+                      {shift.note}
+                    </span>
+                  ) : null}
+                </>
+              ),
+              cellClassName: 'text-ds-text-2',
+              header: 'Status',
+              key: 'status',
+              sortValue: (shift) => statusLabels[shift.status],
+            },
+          ]}
+          rowKey={(shift) => shift.id}
+          rows={summary.shifts}
+        />
       )}
     </Panel>
   );

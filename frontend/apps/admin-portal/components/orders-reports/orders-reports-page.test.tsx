@@ -3,6 +3,7 @@ import {
   type AmendableBill,
   type OrderAmendment,
   type OrderReportRow,
+  type PaidNotBilled,
   type PosBill,
 } from '@aahar/api-client';
 import { screen, within } from '@testing-library/react';
@@ -34,6 +35,7 @@ const api = vi.hoisted(() => ({
   listOrderReportOperators: vi.fn<Client['listOrderReportOperators']>(),
   listOrderReports: vi.fn<Client['listOrderReports']>(),
   listPaidNotBilled: vi.fn<Client['listPaidNotBilled']>(),
+  markQrOrderRefunded: vi.fn<Client['markQrOrderRefunded']>(),
   listPosDevices: vi.fn<Client['listPosDevices']>(),
   listRestaurants: vi.fn<Client['listRestaurants']>(),
 }));
@@ -326,6 +328,41 @@ describe('Orders & reports', () => {
     expect(refund).toHaveTextContent('₹210.00');
     expect(refund).toHaveTextContent('Razorpay · pay_9');
     expect(api.listPaidNotBilled).toHaveBeenCalledWith(ppg.id);
+    // Seeing the list is not marking refunds: that is for those who amend bills.
+    expect(within(refund).queryByRole('button', { name: 'Mark refunded' })).toBeNull();
+  });
+
+  it('marks a refunded order, once confirmed, and it leaves the list', async () => {
+    signedIn(['ORDER_AMEND']);
+    let items: PaidNotBilled[] = [
+      {
+        amount: 210,
+        channel: 'ROOM',
+        createdAt: '2026-11-19T05:00:00.000Z',
+        id: 'q1',
+        paidAt: '2026-11-19T05:01:00.000Z',
+        paymentReference: 'pay_9',
+        provider: 'RAZORPAY',
+        reason: 'Paneer sold out',
+        restaurantName: 'Cafe Max',
+        roomNumber: '412',
+      },
+    ];
+    api.listPaidNotBilled.mockImplementation(() => reply({ items }));
+    api.markQrOrderRefunded.mockImplementation(() => {
+      items = [];
+      return reply({ refunded: true });
+    });
+    const { user } = renderScreen(<OrdersReportsPageClient />);
+
+    const refund = (await screen.findByText('Paneer sold out')).closest('tr')!;
+    await user.click(within(refund).getByRole('button', { name: 'Mark refunded' }));
+    const prompt = await screen.findByRole('dialog', { name: 'Mark ₹210.00 refunded?' });
+    await user.click(within(prompt).getByRole('button', { name: 'Mark refunded' }));
+
+    expect(api.markQrOrderRefunded).toHaveBeenCalledWith('q1');
+    await screen.findByText('Marked refunded.');
+    expect(screen.queryByText('Paneer sold out')).toBeNull();
   });
 });
 

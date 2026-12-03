@@ -53,6 +53,7 @@ export function isSettled(order: Pick<QrOrderView, 'kitchenStatus' | 'status'>):
   return (
     order.status === 'CLOSED' ||
     order.status === 'PAID_NOT_BILLED' ||
+    order.status === 'REFUNDED' ||
     order.kitchenStatus === 'COLLECTED' ||
     order.kitchenStatus === 'CANCELLED'
   );
@@ -63,6 +64,7 @@ export function orderStatus(order: Progress): string {
   if (order.status === 'AWAITING_PAYMENT') return 'Waiting for payment';
   if (order.status === 'CLOSED') return 'Not paid';
   if (order.status === 'PAID_NOT_BILLED') return 'Paid, not placed';
+  if (order.status === 'REFUNDED') return 'Refunded';
   if (order.kitchenStatus === 'CANCELLED') return 'Cancelled';
 
   return (
@@ -113,12 +115,22 @@ export function returnUrlFor(href: string): string {
   return url.toString();
 }
 
-const savedKey = (restaurantId: string) => `aahar:qr-order:${restaurantId}`;
+/** The QR scanned: a dine-in table, a bed, or the restaurant's own (pickup). */
+interface ScannedQr {
+  restaurantId: string;
+  roomId?: string;
+  tableId?: string;
+}
 
-/** The order this phone placed here last, so coming back from the payment page finds it. */
-export function savedOrder(restaurantId: string): { id: string; key: string } | null {
+// One per QR, so another table or bed of the same restaurant starts its own order. Keys from
+// before (the restaurant alone) are never read again.
+const savedKey = ({ restaurantId, roomId, tableId }: ScannedQr) =>
+  `aahar:qr-order:${restaurantId}:${tableId ? `table:${tableId}` : roomId ? `room:${roomId}` : 'pickup'}`;
+
+/** The order this phone placed from this QR last, so coming back from the payment page finds it. */
+export function savedOrder(qr: ScannedQr): { id: string; key: string } | null {
   try {
-    const saved = JSON.parse(window.localStorage.getItem(savedKey(restaurantId)) ?? 'null') as {
+    const saved = JSON.parse(window.localStorage.getItem(savedKey(qr)) ?? 'null') as {
       id?: unknown;
       key?: unknown;
     } | null;
@@ -131,10 +143,10 @@ export function savedOrder(restaurantId: string): { id: string; key: string } | 
   }
 }
 
-export function saveOrder(restaurantId: string, order: { id: string; key: string } | null) {
+export function saveOrder(qr: ScannedQr, order: { id: string; key: string } | null) {
   try {
-    if (order) window.localStorage.setItem(savedKey(restaurantId), JSON.stringify(order));
-    else window.localStorage.removeItem(savedKey(restaurantId));
+    if (order) window.localStorage.setItem(savedKey(qr), JSON.stringify(order));
+    else window.localStorage.removeItem(savedKey(qr));
   } catch {
     // Private browsing: the order link in the address still works.
   }

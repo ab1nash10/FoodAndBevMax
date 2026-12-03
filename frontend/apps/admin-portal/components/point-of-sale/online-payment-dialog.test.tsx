@@ -34,6 +34,7 @@ const request = (provider: OnlinePaymentInput['provider'] = 'RAZORPAY'): OnlineP
 const payment = (patch: Partial<OnlinePayment> = {}): OnlinePayment => ({
   amount: 210,
   id: 'pay-1',
+  machineReference: null,
   paidReference: null,
   paymentUrl: 'https://rzp.io/l/abc',
   provider: 'RAZORPAY',
@@ -45,6 +46,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.startOnlinePayment.mockImplementation(() => reply(payment()));
   api.checkOnlinePayment.mockImplementation(() => reply(payment()));
+  // A test that ends with the guest still to pay leaves the page: the payment is cancelled.
+  api.cancelOnlinePayment.mockImplementation(() => reply(payment({ status: 'CANCELLED' })));
 });
 
 const dialog = () => screen.getByRole('dialog', { name: 'Waiting for payment' });
@@ -69,7 +72,9 @@ describe('taking a payment online', () => {
   });
 
   it('asks the card machine to take a card payment', async () => {
-    api.startOnlinePayment.mockImplementation(() => reply(payment({ provider: 'PINELABS' })));
+    api.startOnlinePayment.mockImplementation(() =>
+      reply(payment({ machineReference: '1056982567', provider: 'PINELABS' })),
+    );
     renderScreen(
       <OnlinePaymentDialog onClose={vi.fn()} onPaid={vi.fn()} request={request('PINELABS')} />,
     );
@@ -78,6 +83,12 @@ describe('taking a payment online', () => {
       await within(dialog()).findByText(/The amount is on the card machine/),
     ).toBeInTheDocument();
     expect(dialog()).toHaveTextContent('₹210.00 by card on the Pine Labs machine');
+    // A machine set to fetch by hand shows it only once its PTRN is typed there, on Cloud Based
+    // Transaction → Fetch Transaction (the Mohali machine, 2026-12-03).
+    expect(dialog()).toHaveTextContent('PTRN 1056982567');
+    expect(dialog()).toHaveTextContent(
+      'Not showing? On the machine, open Cloud Based Transaction, type this PTRN and tap Fetch Transaction.',
+    );
   });
 
   it('hands the paid payment back once, so the bill is made', async () => {
@@ -209,6 +220,50 @@ describe('taking a payment online', () => {
     await vi.waitFor(() => expect(api.cancelOnlinePayment).toHaveBeenCalledWith('pay-1'));
     expect(api.checkOnlinePayment).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  // The cashier left Billing while the guest was still to pay: left live, a payment made later
+  // would never reach the till. It is cancelled as Cancel payment would.
+  it('cancels a pending payment when the till leaves the page', async () => {
+    api.cancelOnlinePayment.mockImplementation(() => reply(payment({ status: 'CANCELLED' })));
+    const onPaid = vi.fn();
+    const { unmount } = renderScreen(
+      <OnlinePaymentDialog onClose={vi.fn()} onPaid={onPaid} request={request()} />,
+    );
+    await within(dialog()).findByText(/The guest scans to pay/);
+
+    unmount();
+
+    await vi.waitFor(() => expect(api.cancelOnlinePayment).toHaveBeenCalledWith('pay-1'));
+    expect(onPaid).not.toHaveBeenCalled();
+  });
+
+  it('hands back a payment the guest paid just as the till left the page', async () => {
+    api.cancelOnlinePayment.mockImplementation(() =>
+      reply(payment({ paidReference: 'pay_9', status: 'PAID' })),
+    );
+    const onPaid = vi.fn();
+    const { unmount } = renderScreen(
+      <OnlinePaymentDialog onClose={vi.fn()} onPaid={onPaid} request={request()} />,
+    );
+    await within(dialog()).findByText(/The guest scans to pay/);
+
+    unmount();
+
+    await vi.waitFor(() =>
+      expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ paidReference: 'pay_9' })),
+    );
+  });
+
+  it('cancels nothing when the page is left with no payment waiting', async () => {
+    const { unmount } = renderScreen(
+      <OnlinePaymentDialog onClose={vi.fn()} onPaid={vi.fn()} request={null} />,
+    );
+
+    unmount();
+    await act(() => Promise.resolve());
+
+    expect(api.cancelOnlinePayment).not.toHaveBeenCalled();
   });
 
   it('shows why the payment could not start, and tries again', async () => {

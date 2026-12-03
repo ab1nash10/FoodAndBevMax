@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { PosDevice, PosDeviceInput } from '@aahar/api-client';
 import { useAuth } from '@/components/auth-provider';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import { RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
 import { useLocationContext } from '@/components/location-context';
 import { useToast } from '@/components/toast-provider';
@@ -650,154 +651,175 @@ export function PosDevicesTab() {
           searchLabel="Search POS devices"
           searchPlaceholder="Code, name, hostname or restaurant"
         />
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-250 table-fixed')}>
-            <thead className={cn(tableStyles.head, 'whitespace-nowrap')}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[15%]')}>Name</th>
-                <th className={cn(tableStyles.th, 'w-[13%]')}>Location</th>
-                <th className={cn(tableStyles.th, 'w-[14%]')}>Restaurants</th>
-                <th className={cn(tableStyles.th, 'w-[13%]')}>Entity</th>
-                <th className={cn(tableStyles.th, 'w-[11%]')}>Hostname</th>
-                <th className={cn(tableStyles.th, 'w-[12%]')}>Status</th>
-                <th className={cn(tableStyles.th, 'w-[8%]')}>KOT print</th>
-                <th className={cn(tableStyles.th, 'w-[9%]')}>Invoice print</th>
-                <th className={cn(tableStyles.th, 'w-36')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((device) => (
-                  <tr className={tableStyles.row} data-record-id={device.id} key={device.id}>
-                    {/* The code under the name, as the Locations list shows its codes. */}
-                    <td className={tableStyles.td}>
-                      <span className="flex min-w-0 items-center gap-3">
-                        <RecordAvatar name={device.name} />
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className={cn('truncate', tableStyles.title)}>{device.name}</span>
-                          <span className={cn('truncate', tableStyles.code)}>{device.code}</span>
-                          {device.hasActiveTillKey ? (
-                            <span className="flex items-center gap-1 text-[11px] font-semibold text-ds-status-ok-fg">
-                              <KeyRound aria-hidden="true" className="h-3 w-3" /> Browser enrolled
-                            </span>
-                          ) : null}
-                        </span>
+        {/* The switches and the order key's confirm and pop-up have their own clicks: they do
+            not open the device. */}
+        <DataTable
+          className="phone-cards min-w-250 table-fixed [&_thead]:whitespace-nowrap"
+          columns={[
+            {
+              // The code under the name, as the Locations list shows its codes.
+              cell: (device) => (
+                <span className="flex min-w-0 items-center gap-3">
+                  <RecordAvatar name={device.name} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className={cn('truncate', tableStyles.title)}>{device.name}</span>
+                    <span className={cn('truncate', tableStyles.code)}>{device.code}</span>
+                    {device.hasActiveTillKey ? (
+                      <span className="flex items-center gap-1 text-[11px] font-semibold text-ds-status-ok-fg">
+                        <KeyRound aria-hidden="true" className="h-3 w-3" /> Browser enrolled
                       </span>
-                    </td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                      {device.hospital.hospitalName}
-                    </td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                      {formatRestaurants(device.restaurants)}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <LegalEntityCell
-                        entity={
-                          device.legalEntityId
-                            ? entityNamesQuery.data?.get(device.legalEntityId)
-                            : undefined
-                        }
-                      />
-                    </td>
-                    <td
-                      className={cn(
-                        tableStyles.td,
-                        device.hostName && tableStyles.code,
-                        'truncate text-ds-text-2',
-                      )}
-                    >
-                      {device.hostName ?? 'Not set'}
-                      <span className="block font-sans text-xs text-ds-muted">
-                        {device.users.length === 1 ? '1 user' : `${device.users.length} users`}
-                      </span>
-                    </td>
-                    {/* The switches have their own clicks: they do not open the device. */}
-                    <td className={tableStyles.td}>
-                      <StatusToggleCell
-                        disabled={!canEdit || flagMutation.isPending}
-                        isActive={device.isActive}
-                        onToggle={() => void toggleDeviceStatus(device)}
-                      />
-                    </td>
-                    <td className={tableStyles.td}>
-                      <div className="flex items-center gap-2">
-                        <Toggle
-                          ariaLabel={`KOT print for ${device.name}`}
-                          checked={device.isKotPrintEnabled}
-                          disabled={!canEdit || flagMutation.isPending}
-                          onChange={(checked) =>
-                            flagMutation.mutate({
-                              body: { isKotPrintEnabled: checked },
-                              id: device.id,
-                            })
-                          }
-                        />
-                        <OnOffLabel on={device.isKotPrintEnabled} />
-                      </div>
-                    </td>
-                    <td className={tableStyles.td}>
-                      <div className="flex items-center gap-2">
-                        <Toggle
-                          ariaLabel={`Invoice print for ${device.name}`}
-                          checked={device.isInvoicePrintEnabled}
-                          disabled={!canEdit || flagMutation.isPending}
-                          onChange={(checked) =>
-                            flagMutation.mutate({
-                              body: { isInvoicePrintEnabled: checked },
-                              id: device.id,
-                            })
-                          }
-                        />
-                        <OnOffLabel on={device.isInvoicePrintEnabled} />
-                      </div>
-                    </td>
-                    {/* The order key's confirm and pop-up must not open the device either. */}
-                    <td className={cn(tableStyles.td, 'pr-3')}>
-                      {canEdit ? (
-                        <span className="flex items-center justify-end gap-0.5">
-                          <RowAction
-                            icon={Utensils}
-                            label={`Map restaurants to ${device.name}`}
-                            onClick={() => setAccessibilityDevice(device)}
-                          />
-                          <RowAction
-                            icon={Pencil}
-                            label={`Edit ${device.name}`}
-                            onClick={() => openEditForm(device)}
-                          />
-                          {device.hasActiveTillKey ? (
-                            <RowAction
-                              icon={KeyRound}
-                              label={`Revoke browser till access for ${device.name}`}
-                              onClick={() => void revokeTill(device)}
-                            />
-                          ) : null}
-                          <OrderKeyButton
-                            issue={async () =>
-                              (await organizationApi.issuePosDeviceKey(device.id)).data.apiKey
-                            }
-                            name={device.name}
-                            usage="lets this POS send orders to the kitchen screen and TV board"
-                          />
-                        </span>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <TableState
-                  colSpan={9}
-                  error={query.error}
-                  isError={query.isError}
-                  isLoading={query.isLoading}
-                  label="POS devices"
+                    ) : null}
+                  </span>
+                </span>
+              ),
+              className: 'w-[15%]',
+              header: 'Name',
+              key: 'name',
+            },
+            {
+              cell: (device) => device.hospital.hospitalName,
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[13%]',
+              header: 'Location',
+              key: 'location',
+            },
+            {
+              cell: (device) => formatRestaurants(device.restaurants),
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[14%]',
+              header: 'Restaurants',
+              key: 'restaurants',
+            },
+            {
+              cell: (device) => (
+                <LegalEntityCell
+                  entity={
+                    device.legalEntityId
+                      ? entityNamesQuery.data?.get(device.legalEntityId)
+                      : undefined
+                  }
                 />
-              )}
-            </tbody>
-          </table>
-        </div>
+              ),
+              className: 'w-[13%]',
+              header: 'Entity',
+              key: 'entity',
+            },
+            {
+              cell: (device) => (
+                <>
+                  <span className={cn(device.hostName && tableStyles.code)}>
+                    {device.hostName ?? 'Not set'}
+                  </span>
+                  <span className="block font-sans text-xs text-ds-muted">
+                    {device.users.length === 1 ? '1 user' : `${device.users.length} users`}
+                  </span>
+                </>
+              ),
+              cellClassName: 'truncate text-ds-text-2',
+              className: 'w-[11%]',
+              header: 'Hostname',
+              key: 'hostname',
+            },
+            {
+              cell: (device) => (
+                <StatusToggleCell
+                  disabled={!canEdit || flagMutation.isPending}
+                  isActive={device.isActive}
+                  onToggle={() => void toggleDeviceStatus(device)}
+                />
+              ),
+              className: 'w-[12%]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (device) => (
+                <div className="flex items-center gap-2">
+                  <Toggle
+                    ariaLabel={`KOT print for ${device.name}`}
+                    checked={device.isKotPrintEnabled}
+                    disabled={!canEdit || flagMutation.isPending}
+                    onChange={(checked) =>
+                      flagMutation.mutate({ body: { isKotPrintEnabled: checked }, id: device.id })
+                    }
+                  />
+                  <OnOffLabel on={device.isKotPrintEnabled} />
+                </div>
+              ),
+              className: 'w-[8%]',
+              header: 'KOT print',
+              key: 'kot',
+            },
+            {
+              cell: (device) => (
+                <div className="flex items-center gap-2">
+                  <Toggle
+                    ariaLabel={`Invoice print for ${device.name}`}
+                    checked={device.isInvoicePrintEnabled}
+                    disabled={!canEdit || flagMutation.isPending}
+                    onChange={(checked) =>
+                      flagMutation.mutate({
+                        body: { isInvoicePrintEnabled: checked },
+                        id: device.id,
+                      })
+                    }
+                  />
+                  <OnOffLabel on={device.isInvoicePrintEnabled} />
+                </div>
+              ),
+              className: 'w-[9%]',
+              header: 'Invoice print',
+              key: 'invoice',
+            },
+            {
+              cell: (device) =>
+                canEdit ? (
+                  <span className="flex items-center justify-end gap-0.5">
+                    <RowAction
+                      icon={Utensils}
+                      label={`Map restaurants to ${device.name}`}
+                      onClick={() => setAccessibilityDevice(device)}
+                    />
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${device.name}`}
+                      onClick={() => openEditForm(device)}
+                    />
+                    {device.hasActiveTillKey ? (
+                      <RowAction
+                        icon={KeyRound}
+                        label={`Revoke browser till access for ${device.name}`}
+                        onClick={() => void revokeTill(device)}
+                      />
+                    ) : null}
+                    <OrderKeyButton
+                      issue={async () =>
+                        (await organizationApi.issuePosDeviceKey(device.id)).data.apiKey
+                      }
+                      name={device.name}
+                      usage="lets this POS send orders to the kitchen screen and TV board"
+                    />
+                  </span>
+                ) : null,
+              cellClassName: 'pr-3',
+              className: 'w-36',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <TableState
+              colSpan={colSpan}
+              error={query.error}
+              isError={query.isError}
+              isLoading={query.isLoading}
+              label="POS devices"
+            />
+          )}
+          rowKey={(device) => device.id}
+          rows={items}
+        />
         <PaginationControls
           limit={meta.limit}
           onLimitChange={(value) => {

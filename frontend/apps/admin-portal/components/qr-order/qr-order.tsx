@@ -209,17 +209,19 @@ export function QrOrder({
   const [showOrders, setShowOrders] = useState(false);
   const back = roomId ? roomHref(roomId) : undefined;
   const openOrders = () => setShowOrders(true);
+  // The order is kept per QR: another table or bed of this restaurant starts its own.
+  const qr = { restaurantId, roomId, tableId };
 
-  // Back from the payment page (or the guest reopened the QR): the order this phone placed.
+  // Back from the payment page (or the guest reopened the QR): the order this phone placed here.
   useEffect(() => {
     if (active) {
-      saveOrder(restaurantId, active);
+      saveOrder(qr, active);
       rememberOrder(active);
-    } else setActive(savedOrder(restaurantId));
+    } else setActive(savedOrder(qr));
   }, []);
 
   function startOver() {
-    saveOrder(restaurantId, null);
+    saveOrder(qr, null);
     setActive(null);
     window.history.replaceState(null, '', returnUrlFor(window.location.href));
   }
@@ -239,7 +241,7 @@ export function QrOrder({
           back={back}
           onOrders={openOrders}
           onPlaced={(order) => {
-            saveOrder(restaurantId, order);
+            saveOrder(qr, order);
             rememberOrder(order);
             setActive(order);
           }}
@@ -1610,11 +1612,16 @@ function OrderProgress({
     );
   }
 
-  if (view.status === 'PAID_NOT_BILLED') {
+  if (view.status === 'PAID_NOT_BILLED' || view.status === 'REFUNDED') {
     return (
       <>
         {top}
-        <Notice tone="bad" title="Payment received, order not placed">
+        <Notice
+          tone="bad"
+          title={
+            view.status === 'REFUNDED' ? 'Payment refunded' : 'Payment received, order not placed'
+          }
+        >
           {view.message} Amount paid: {money(view.grandTotal)}. Reference: {view.id.slice(0, 8)}.
         </Notice>
         <Done label="Start again" onClick={onStartOver} />

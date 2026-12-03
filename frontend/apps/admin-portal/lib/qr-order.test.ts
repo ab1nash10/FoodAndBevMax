@@ -83,6 +83,7 @@ describe('QR order progress', () => {
     expect(isSettled(view({ kitchenStatus: 'CANCELLED' }))).toBe(true);
     expect(isSettled(view({ status: 'CLOSED' }))).toBe(true);
     expect(isSettled(view({ status: 'PAID_NOT_BILLED' }))).toBe(true);
+    expect(isSettled(view({ status: 'REFUNDED' }))).toBe(true);
   });
 
   it('comes back to this page with its link secret, without old order details', () => {
@@ -184,6 +185,7 @@ describe('my orders on this phone', () => {
     expect(orderStatus(view({ kitchenStatus: 'CANCELLED' }))).toBe('Cancelled');
     expect(orderStatus(view({ status: 'AWAITING_PAYMENT' }))).toBe('Waiting for payment');
     expect(orderStatus(view({ status: 'CLOSED' }))).toBe('Not paid');
+    expect(orderStatus(view({ status: 'REFUNDED' }))).toBe('Refunded');
     expect(orderStatus(view({ status: 'PAID_NOT_BILLED' }))).toBe('Paid, not placed');
   });
 });

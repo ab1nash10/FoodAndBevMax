@@ -677,11 +677,42 @@ describe('a placed QR order', () => {
 
   it('starts a new order, forgetting the one on this phone', async () => {
     const { user } = open();
+    const startOver = await screen.findByRole('button', { name: 'Order something else' });
+    expect(window.localStorage.getItem('aahar:qr-order:r1:pickup')).not.toBeNull();
 
-    await user.click(await screen.findByRole('button', { name: 'Order something else' }));
+    await user.click(startOver);
 
     expect(await screen.findByRole('heading', { name: 'Cafe Max' })).toBeInTheDocument();
-    expect(window.localStorage.getItem('aahar:qr-order:r1')).toBeNull();
+    expect(window.localStorage.getItem('aahar:qr-order:r1:pickup')).toBeNull();
+  });
+
+  // The order is kept per QR: another table, bed or the pickup QR of the same restaurant starts
+  // its own order; the same QR again finds its order.
+  it('reopens the order only from the QR it was placed from', async () => {
+    const placed = renderScreen(
+      <QrOrder orderId="order-1" orderKey="key-1" restaurantId="r1" tableId="t1" token="t" />,
+    );
+    await screen.findByRole('heading', { name: 'Order A-12' });
+    placed.unmount();
+
+    const again = renderScreen(<QrOrder restaurantId="r1" tableId="t1" token="t" />);
+    expect(await screen.findByRole('heading', { name: 'Order A-12' })).toBeInTheDocument();
+    again.unmount();
+
+    for (const qr of [{ tableId: 't2' }, { roomId: 'bed-12' }, {}]) {
+      const other = renderScreen(<QrOrder restaurantId="r1" token="t" {...qr} />);
+      expect(await screen.findByText('Paneer Tikka')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Order A-12' })).not.toBeInTheDocument();
+      other.unmount();
+    }
+  });
+
+  it('ignores an order saved by the restaurant alone, as the page did before', async () => {
+    window.localStorage.setItem('aahar:qr-order:r1', JSON.stringify({ id: 'old', key: 'k' }));
+    renderScreen(<QrOrder restaurantId="r1" tableId="t1" token="t" />);
+
+    expect(await screen.findByText('Paneer Tikka')).toBeInTheDocument();
+    expect(api.getQrOrder).not.toHaveBeenCalled();
   });
 
   it('says so when the order cannot be found', async () => {

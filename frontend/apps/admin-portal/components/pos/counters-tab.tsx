@@ -10,6 +10,7 @@ import type { Counter, CounterInput } from '@aahar/api-client';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import { RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
 import { FilterField, FiltersMenu, ListToolbar, RefreshButton } from '@/components/list-toolbar';
 import { useLocationContext } from '@/components/location-context';
@@ -564,92 +565,105 @@ export function CountersTab() {
             }}
           />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-240 table-fixed')}>
-            <thead className={cn(tableStyles.head, 'whitespace-nowrap')}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[20%]')}>Name</th>
-                <th className={cn(tableStyles.th, 'w-[14%]')}>Location</th>
-                <th className={cn(tableStyles.th, 'w-[15%]')}>Restaurant</th>
-                <th className={cn(tableStyles.th, 'w-[13%]')}>POS device</th>
-                <th className={cn(tableStyles.th, 'w-[20%]')}>Shift</th>
-                <th className={cn(tableStyles.th, 'w-[11%]')}>Status</th>
-                <th className={cn(tableStyles.th, 'w-14')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((counter) => (
-                  <tr className={tableStyles.row} data-record-id={counter.id} key={counter.id}>
-                    <td className={tableStyles.td}>
-                      <span className="flex min-w-0 items-center gap-3">
-                        <RecordAvatar name={counter.counterName} />
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className={cn('truncate', tableStyles.title)}>
-                            {counter.counterName}
-                          </span>
-                          <span className={cn('truncate', tableStyles.code)}>
-                            {counter.counterCode}
-                          </span>
-                        </span>
-                      </span>
-                    </td>
-                    <td className={cn(tableStyles.td, 'truncate text-ds-text-2')}>
-                      {counter.hospital.hospitalName}
-                    </td>
-                    <td className={cn(tableStyles.td, 'truncate text-ds-text-2')}>
-                      {counter.restaurant.restaurantName}
-                    </td>
-                    <td className={cn(tableStyles.td, 'truncate text-ds-text-2')}>
-                      {counter.posDeviceId
-                        ? (posDevicesQuery.data?.find((device) => device.id === counter.posDeviceId)
-                            ?.name ?? 'Linked')
-                        : 'Not set'}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <CounterShiftCell
-                        canEnd={canEndShifts}
-                        counter={counter}
-                        onEnd={() => setEndingShiftAt(counter)}
-                      />
-                    </td>
-                    <td className={tableStyles.td}>
-                      <StatusToggleCell
-                        disabled={!canEdit || statusMutation.isPending}
-                        isActive={counter.isActive}
-                        onToggle={() => void toggleCounterStatus(counter)}
-                      />
-                    </td>
-                    <td className={cn(tableStyles.td, 'pr-3')}>
-                      {canEdit ? (
-                        <span className="flex justify-end">
-                          <RowAction
-                            icon={Pencil}
-                            label={`Edit ${counter.counterName}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openEditForm(counter);
-                            }}
-                          />
-                        </span>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <TableState
-                  colSpan={7}
-                  error={query.error}
-                  isError={query.isError}
-                  isLoading={query.isLoading}
-                  label="counters"
+        <DataTable
+          className="phone-cards min-w-240 table-fixed [&_thead]:whitespace-nowrap"
+          columns={[
+            {
+              cell: (counter) => (
+                <span className="flex min-w-0 items-center gap-3">
+                  <RecordAvatar name={counter.counterName} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className={cn('truncate', tableStyles.title)}>{counter.counterName}</span>
+                    <span className={cn('truncate', tableStyles.code)}>{counter.counterCode}</span>
+                  </span>
+                </span>
+              ),
+              className: 'w-[20%]',
+              header: 'Name',
+              key: 'name',
+            },
+            {
+              cell: (counter) => counter.hospital.hospitalName,
+              cellClassName: 'truncate text-ds-text-2',
+              className: 'w-[14%]',
+              header: 'Location',
+              key: 'location',
+            },
+            {
+              cell: (counter) => counter.restaurant.restaurantName,
+              cellClassName: 'truncate text-ds-text-2',
+              className: 'w-[15%]',
+              header: 'Restaurant',
+              key: 'restaurant',
+            },
+            {
+              cell: (counter) =>
+                counter.posDeviceId
+                  ? (posDevicesQuery.data?.find((device) => device.id === counter.posDeviceId)
+                      ?.name ?? 'Linked')
+                  : 'Not set',
+              cellClassName: 'truncate text-ds-text-2',
+              className: 'w-[13%]',
+              header: 'POS device',
+              key: 'device',
+            },
+            {
+              cell: (counter) => (
+                <CounterShiftCell
+                  canEnd={canEndShifts}
+                  counter={counter}
+                  onEnd={() => setEndingShiftAt(counter)}
                 />
-              )}
-            </tbody>
-          </table>
-        </div>
+              ),
+              className: 'w-[20%]',
+              header: 'Shift',
+              key: 'shift',
+            },
+            {
+              cell: (counter) => (
+                <StatusToggleCell
+                  disabled={!canEdit || statusMutation.isPending}
+                  isActive={counter.isActive}
+                  onToggle={() => void toggleCounterStatus(counter)}
+                />
+              ),
+              className: 'w-[11%]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (counter) =>
+                canEdit ? (
+                  <span className="flex justify-end">
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${counter.counterName}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openEditForm(counter);
+                      }}
+                    />
+                  </span>
+                ) : null,
+              cellClassName: 'pr-3',
+              className: 'w-14',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <TableState
+              colSpan={colSpan}
+              error={query.error}
+              isError={query.isError}
+              isLoading={query.isLoading}
+              label="counters"
+            />
+          )}
+          rowKey={(counter) => counter.id}
+          rows={items}
+        />
         <PaginationControls
           limit={meta.limit}
           onLimitChange={(value) => {

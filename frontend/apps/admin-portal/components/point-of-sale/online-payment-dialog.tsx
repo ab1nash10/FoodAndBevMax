@@ -84,6 +84,27 @@ export function OnlinePaymentDialog({
     return () => window.clearTimeout(timer);
   }, [giveUp, waitingId]);
 
+  // The page left while the guest was still to pay (the cashier opened another screen): cancelled
+  // as Cancel payment does, since a payment made later would reach no till. A cancel that finds it
+  // paid hands it back, as Cancel payment does, so the bill is still made.
+  const leftWaiting = useRef({ id: waitingId, onPaid });
+  useEffect(() => {
+    leftWaiting.current = { id: waitingId, onPaid };
+  });
+  useEffect(
+    () => () => {
+      const { id, onPaid: handBack } = leftWaiting.current;
+      if (!id) return;
+      organizationApi.cancelOnlinePayment(id).then(
+        ({ data }) => {
+          if (data.status === 'PAID') handBack(data);
+        },
+        () => undefined,
+      );
+    },
+    [],
+  );
+
   // A new bill starts a new payment; closed, the last one is forgotten.
   useEffect(() => {
     openFor.current = request;
@@ -179,6 +200,18 @@ export function OnlinePaymentDialog({
               The amount is on the card machine. The guest taps, inserts or swipes the card there;
               the bill completes by itself once {provider} confirms it.
             </p>
+            {current.machineReference ? (
+              <>
+                {/* A machine set to fetch by hand shows the amount once this is typed there. */}
+                <p className="rounded-lg bg-ds-subtle px-3 py-1.5 font-mono text-lg font-bold tracking-wider text-ds-text">
+                  PTRN {current.machineReference}
+                </p>
+                <p className="text-sm font-semibold text-ds-text">
+                  Not showing? On the machine, open Cloud Based Transaction, type this PTRN and tap
+                  Fetch Transaction.
+                </p>
+              </>
+            ) : null}
           </>
         ) : current.status === 'PENDING' ? (
           <>

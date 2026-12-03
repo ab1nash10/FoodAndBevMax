@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { PaymentMachine, PaymentMachineInput, PrimaryUpiProvider } from '@aahar/api-client';
 import { useAuth } from '@/components/auth-provider';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import { RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
 import { useLocationContext } from '@/components/location-context';
 import { useToast } from '@/components/toast-provider';
@@ -487,11 +488,8 @@ export function PaymentMachinesTab() {
     setIsFormOpen(true);
   };
 
-  const numberCell = (value: string | null) => (
-    <td className={cn(tableStyles.td, value && tableStyles.num, 'truncate text-ds-text-2')}>
-      {value ?? 'Not set'}
-    </td>
-  );
+  const numberCell = (value: string | null) =>
+    value ? <span className={tableStyles.num}>{value}</span> : 'Not set';
 
   return (
     <div className="space-y-5">
@@ -525,89 +523,121 @@ export function PaymentMachinesTab() {
           searchLabel="Search payment machines"
           searchPlaceholder="Name, serial no., merchant ID or IMEI"
         />
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-240 table-fixed')}>
-            <thead className={cn(tableStyles.head, 'whitespace-nowrap')}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[15%]')}>Name</th>
-                <th className={cn(tableStyles.th, 'w-[12%]')}>Status</th>
-                <th className={cn(tableStyles.th, 'w-[8%]')}>Primary</th>
-                <th className={cn(tableStyles.th, 'w-[12%]')}>Serial number</th>
-                <th className={cn(tableStyles.th, 'w-[11%]')}>Merchant ID</th>
-                <th className={cn(tableStyles.th, 'w-[12%]')}>Store POS code</th>
-                <th className={cn(tableStyles.th, 'w-[15%]')}>POS device</th>
-                <th className={cn(tableStyles.th, 'w-[10%]')}>Primary UPI</th>
-                <th className={cn(tableStyles.th, 'w-14')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((machine) => (
-                  <tr className={tableStyles.row} data-record-id={machine.id} key={machine.id}>
-                    <td className={tableStyles.td}>
-                      <span className="flex min-w-0 items-center gap-3">
-                        <RecordAvatar name={machine.name} />
-                        <span className={cn('truncate', tableStyles.title)}>{machine.name}</span>
-                      </span>
-                    </td>
-                    {/* The switches have their own clicks: they do not open the machine. */}
-                    <td className={tableStyles.td}>
-                      <StatusToggleCell
-                        disabled={!canEdit || flagMutation.isPending}
-                        isActive={machine.isActive}
-                        onToggle={() => void toggleMachineStatus(machine)}
-                      />
-                    </td>
-                    <td className={tableStyles.td}>
-                      <Toggle
-                        ariaLabel={`Primary machine: ${machine.name}`}
-                        checked={machine.isDefault}
-                        disabled={!canEdit || flagMutation.isPending}
-                        onChange={(checked) =>
-                          flagMutation.mutate({ body: { isDefault: checked }, id: machine.id })
-                        }
-                      />
-                    </td>
-                    {numberCell(machine.serialNumber)}
-                    {numberCell(machine.pinelabMerchantId)}
-                    {numberCell(machine.pinelabMerchantStorePosCode)}
-                    <td className={tableStyles.td}>
-                      <p className="truncate text-ds-text-2">{machine.posDevice.name}</p>
-                      <p className={cn('truncate', tableStyles.code)}>{machine.posDevice.code}</p>
-                    </td>
-                    <td className={cn(tableStyles.td, 'truncate text-ds-text-2')}>
-                      {formatUpiProvider(machine.primaryUpi)}
-                    </td>
-                    <td className={cn(tableStyles.td, 'pr-3')}>
-                      <span className="flex justify-end">
-                        {canEdit ? (
-                          <RowAction
-                            icon={Pencil}
-                            label={`Edit ${machine.name}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openEditForm(machine);
-                            }}
-                          />
-                        ) : null}
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <TableState
-                  colSpan={9}
-                  error={query.error}
-                  isError={query.isError}
-                  isLoading={query.isLoading}
-                  label="payment machines"
+        {/* The switches have their own clicks: they do not open the machine. */}
+        <DataTable
+          className="phone-cards min-w-240 table-fixed [&_thead]:whitespace-nowrap"
+          columns={[
+            {
+              cell: (machine) => (
+                <span className="flex min-w-0 items-center gap-3">
+                  <RecordAvatar name={machine.name} />
+                  <span className={cn('truncate', tableStyles.title)}>{machine.name}</span>
+                </span>
+              ),
+              className: 'w-[15%]',
+              header: 'Name',
+              key: 'name',
+            },
+            {
+              cell: (machine) => (
+                <StatusToggleCell
+                  disabled={!canEdit || flagMutation.isPending}
+                  isActive={machine.isActive}
+                  onToggle={() => void toggleMachineStatus(machine)}
                 />
-              )}
-            </tbody>
-          </table>
-        </div>
+              ),
+              className: 'w-[12%]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (machine) => (
+                <Toggle
+                  ariaLabel={`Primary machine: ${machine.name}`}
+                  checked={machine.isDefault}
+                  disabled={!canEdit || flagMutation.isPending}
+                  onChange={(checked) =>
+                    flagMutation.mutate({ body: { isDefault: checked }, id: machine.id })
+                  }
+                />
+              ),
+              className: 'w-[8%]',
+              header: 'Primary',
+              key: 'primary',
+            },
+            {
+              cell: (machine) => numberCell(machine.serialNumber),
+              cellClassName: 'truncate text-ds-text-2',
+              className: 'w-[12%]',
+              header: 'Serial number',
+              key: 'serial',
+            },
+            {
+              cell: (machine) => numberCell(machine.pinelabMerchantId),
+              cellClassName: 'truncate text-ds-text-2',
+              className: 'w-[11%]',
+              header: 'Merchant ID',
+              key: 'merchant',
+            },
+            {
+              cell: (machine) => numberCell(machine.pinelabMerchantStorePosCode),
+              cellClassName: 'truncate text-ds-text-2',
+              className: 'w-[12%]',
+              header: 'Store POS code',
+              key: 'storePos',
+            },
+            {
+              cell: (machine) => (
+                <>
+                  <p className="truncate text-ds-text-2">{machine.posDevice.name}</p>
+                  <p className={cn('truncate', tableStyles.code)}>{machine.posDevice.code}</p>
+                </>
+              ),
+              className: 'w-[15%]',
+              header: 'POS device',
+              key: 'device',
+            },
+            {
+              cell: (machine) => formatUpiProvider(machine.primaryUpi),
+              cellClassName: 'truncate text-ds-text-2',
+              className: 'w-[10%]',
+              header: 'Primary UPI',
+              key: 'upi',
+            },
+            {
+              cell: (machine) => (
+                <span className="flex justify-end">
+                  {canEdit ? (
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${machine.name}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openEditForm(machine);
+                      }}
+                    />
+                  ) : null}
+                </span>
+              ),
+              cellClassName: 'pr-3',
+              className: 'w-14',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <TableState
+              colSpan={colSpan}
+              error={query.error}
+              isError={query.isError}
+              isLoading={query.isLoading}
+              label="payment machines"
+            />
+          )}
+          rowKey={(machine) => machine.id}
+          rows={items}
+        />
         <PaginationControls
           limit={meta.limit}
           onLimitChange={(value) => {

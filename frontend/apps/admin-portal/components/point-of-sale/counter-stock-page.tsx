@@ -28,6 +28,7 @@ import {
 import { Chip, levelChip } from '@/components/inventory/stock-levels/parts';
 import { sendFromStoreHref } from '@/components/inventory/transfers/transfer-prefill';
 import { FilterField, FiltersMenu, ListToolbar, RefreshButton } from '@/components/list-toolbar';
+import { DataTable } from '@/components/data-table';
 import { QueryState } from '@/components/location-empty-states';
 import {
   CounterPicker,
@@ -227,264 +228,259 @@ export function CounterStockPageClient() {
               </IfCanOpen>
             </div>
           ) : null}
-          <div className="overflow-x-auto">
-            {tab === 'summary' ? (
-              <table className={cn(tableStyles.table, 'phone-cards min-w-180 table-fixed')}>
-                <thead className={tableStyles.head}>
-                  <tr>
-                    <th className={cn(tableStyles.th, 'w-[40%]')}>Item</th>
-                    <th className={cn(tableStyles.th, 'w-[20%] text-right')}>Stock added</th>
-                    <th className={cn(tableStyles.th, 'w-[20%] text-right')}>Stock consumed</th>
-                    <th className={cn(tableStyles.th, 'w-[20%] text-right')}>Available stock</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {summaryRows.length ? (
-                    summaryRows.map((item) => {
-                      const low = lowByItem.get(item.itemId);
+          {tab === 'summary' ? (
+            // Every item of the day is loaded, so its headers sort here.
+            <DataTable
+              className="phone-cards min-w-180 table-fixed"
+              columns={[
+                {
+                  cell: (item) => {
+                    const low = lowByItem.get(item.itemId);
 
-                      return (
-                        <tr
-                          className="row-accent border-t border-ds-divider transition-colors hover:bg-ds-selected"
-                          data-record-id={item.itemId}
-                          key={item.itemId}
-                        >
-                          <td className={tableStyles.td}>
-                            <span className="flex items-start gap-3">
-                              <RecordAvatar name={item.itemName} />
-                              <span className="min-w-0 flex-1">
-                                <p className={cn('truncate', tableStyles.title)}>{item.itemName}</p>
-                                <p className={cn('truncate', tableStyles.code)}>{item.itemCode}</p>
-                                {low ? (
-                                  <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                                    <Chip className={levelChip[low.level].className}>
-                                      {levelChip[low.level].label}
-                                    </Chip>
-                                    <IfCanOpen href="/inventory/transfers/new">
-                                      <Link
-                                        className="text-xs font-semibold text-ds-link hover:underline"
-                                        href={sendFromStoreHref('COUNTER', [low], coverDays)}
-                                      >
-                                        Send from store
-                                      </Link>
-                                    </IfCanOpen>
-                                  </span>
-                                ) : null}
-                              </span>
+                    return (
+                      <span className="flex items-start gap-3">
+                        <RecordAvatar name={item.itemName} />
+                        <span className="min-w-0 flex-1">
+                          <p className={cn('truncate', tableStyles.title)}>{item.itemName}</p>
+                          <p className={cn('truncate', tableStyles.code)}>{item.itemCode}</p>
+                          {low ? (
+                            <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <Chip className={levelChip[low.level].className}>
+                                {levelChip[low.level].label}
+                              </Chip>
+                              <IfCanOpen href="/inventory/transfers/new">
+                                <Link
+                                  className="text-xs font-semibold text-ds-link hover:underline"
+                                  href={sendFromStoreHref('COUNTER', [low], coverDays)}
+                                >
+                                  Send from store
+                                </Link>
+                              </IfCanOpen>
                             </span>
-                          </td>
-                          <td
-                            className={cn(
-                              tableStyles.td,
-                              tableStyles.num,
-                              'text-right',
-                              item.received ? 'text-ds-status-ok-fg' : 'text-ds-muted',
-                            )}
-                          >
-                            {formatQuantity(item.received)}
-                          </td>
-                          <td
-                            className={cn(
-                              tableStyles.td,
-                              tableStyles.num,
-                              'text-right',
-                              item.consumed ? 'text-ds-text' : 'text-ds-muted',
-                            )}
-                          >
-                            {formatQuantity(item.consumed)}
-                          </td>
-                          {!item.isTracked && item.available === 0 ? (
-                            <td
-                              className={cn(
-                                tableStyles.td,
-                                'text-right text-[12.5px] text-ds-muted',
-                              )}
-                            >
-                              Not tracked
-                            </td>
-                          ) : (
-                            <td
-                              className={cn(
-                                tableStyles.td,
-                                tableStyles.num,
-                                'text-right font-semibold',
-                                item.available ? 'text-ds-text' : 'text-ds-status-bad-fg',
-                              )}
-                            >
-                              {formatQuantity(item.available)}
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })
-                  ) : (
-                    <QueryState
-                      atLocation={false}
-                      colSpan={4}
-                      error={summaryQuery.error}
-                      hint="Items reach a counter from Item & menu, or nothing matches the search."
-                      isError={summaryQuery.isError}
-                      isLoading={summaryQuery.isLoading}
-                      label="counter stock"
-                    />
-                  )}
-                </tbody>
-              </table>
-            ) : tab === 'stock' ? (
-              <table className={cn(tableStyles.table, 'phone-cards min-w-180 table-fixed')}>
-                <thead className={tableStyles.head}>
-                  <tr>
-                    <th className={cn(tableStyles.th, 'w-[34%]')}>Item</th>
-                    <th className={cn(tableStyles.th, 'w-[18%]')}>Batch</th>
-                    <th className={cn(tableStyles.th, 'w-[16%]')}>Expiry</th>
-                    <th className={cn(tableStyles.th, 'w-[14%] text-right')}>Available</th>
-                    <th className={cn(tableStyles.th, 'w-[18%]')}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {stockQuery.data?.items.length ? (
-                    stockQuery.data.items.map((stock) => (
-                      <tr
-                        className="row-accent border-t border-ds-divider transition-colors hover:bg-ds-selected"
-                        data-record-id={stock.id}
-                        key={stock.id}
+                          ) : null}
+                        </span>
+                      </span>
+                    );
+                  },
+                  className: 'w-[40%]',
+                  header: 'Item',
+                  key: 'item',
+                  sortValue: (item) => item.itemName,
+                },
+                {
+                  align: 'end',
+                  cell: (item) => (
+                    <span className={item.received ? 'text-ds-status-ok-fg' : 'text-ds-muted'}>
+                      {formatQuantity(item.received)}
+                    </span>
+                  ),
+                  cellClassName: tableStyles.num,
+                  className: 'w-[20%]',
+                  header: 'Stock added',
+                  key: 'received',
+                  sortValue: (item) => item.received,
+                },
+                {
+                  align: 'end',
+                  cell: (item) => (
+                    <span className={item.consumed ? 'text-ds-text' : 'text-ds-muted'}>
+                      {formatQuantity(item.consumed)}
+                    </span>
+                  ),
+                  cellClassName: tableStyles.num,
+                  className: 'w-[20%]',
+                  header: 'Stock consumed',
+                  key: 'consumed',
+                  sortValue: (item) => item.consumed,
+                },
+                {
+                  align: 'end',
+                  cell: (item) =>
+                    !item.isTracked && item.available === 0 ? (
+                      <span className="text-[12.5px] text-ds-muted">Not tracked</span>
+                    ) : (
+                      <span
+                        className={cn(
+                          tableStyles.num,
+                          'font-semibold',
+                          item.available ? 'text-ds-text' : 'text-ds-status-bad-fg',
+                        )}
                       >
-                        <td className={tableStyles.td}>
-                          <span className="flex items-start gap-3">
-                            <RecordAvatar foodType={stock.item.type} name={stock.item.itemName} />
-                            <span className="min-w-0 flex-1">
-                              <p className={cn('truncate', tableStyles.title)}>
-                                {stock.item.itemName}
-                              </p>
-                              <p className={cn('truncate', tableStyles.code)}>
-                                {stock.item.itemCode}
-                              </p>
-                            </span>
-                          </span>
-                        </td>
-                        <td className={cn(tableStyles.td, tableStyles.code, 'truncate')}>
-                          {stock.batchNumber ?? 'No batch'}
-                        </td>
-                        <td className={cn(tableStyles.td, 'whitespace-nowrap text-ds-muted')}>
-                          {formatDateOnly(stock.expiryDate)}
-                        </td>
-                        <td
-                          className={cn(
-                            tableStyles.td,
-                            tableStyles.num,
-                            'text-right font-semibold text-ds-text',
-                          )}
-                        >
-                          {stock.availableQty.toFixed(3)}
-                        </td>
-                        <td className={tableStyles.td}>
-                          <StatusChip status={stock.status} />
-                          <span className="mt-1 block">
-                            <DiscardBatchButton
-                              batch={{
-                                availableQty: stock.availableQty,
-                                batchNumber: stock.batchNumber,
-                                expiryDate: stock.expiryDate,
-                                itemName: stock.item.itemName,
-                                locationName: stock.location.name,
-                                stockBalanceId: stock.id,
-                              }}
-                              onDiscard={setDiscarding}
-                            />
-                          </span>
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <QueryState
-                      atLocation={false}
-                      colSpan={5}
-                      error={stockQuery.error}
-                      hint="Stock arrives when the counter receives a transfer, or nothing matches the filters."
-                      isError={stockQuery.isError}
-                      isLoading={stockQuery.isLoading}
-                      label="counter stock"
-                    />
-                  )}
-                </tbody>
-              </table>
-            ) : (
-              <table className={cn(tableStyles.table, 'phone-cards min-w-200 table-fixed')}>
-                <thead className={tableStyles.head}>
-                  <tr>
-                    <th className={cn(tableStyles.th, 'w-[19%]')}>When</th>
-                    <th className={cn(tableStyles.th, 'w-[29%]')}>Item</th>
-                    <th className={cn(tableStyles.th, 'w-[16%]')}>Movement</th>
-                    <th className={cn(tableStyles.th, 'w-[12%] text-right')}>In</th>
-                    <th className={cn(tableStyles.th, 'w-[12%] text-right')}>Out</th>
-                    <th className={cn(tableStyles.th, 'w-[12%] text-right')}>Balance</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ledgerQuery.data?.items.length ? (
-                    ledgerQuery.data.items.map((entry) => (
-                      <tr
-                        className="border-t border-ds-divider"
-                        data-record-id={entry.id}
-                        key={entry.id}
-                      >
-                        <td className={cn(tableStyles.td, 'text-ds-text-3')}>
-                          {formatDateTime(entry.transactionDateTime)}
-                        </td>
-                        <td className={tableStyles.td}>
-                          <p className={cn('truncate', tableStyles.title)}>{entry.item.itemName}</p>
-                          <p className={cn('truncate', tableStyles.code)}>
-                            {entry.batchNumber ?? entry.item.itemCode}
-                          </p>
-                        </td>
-                        <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                          {movementLabels[entry.transactionType] ??
-                            formatEnum(entry.transactionType)}
-                        </td>
-                        <td
-                          className={cn(
-                            tableStyles.td,
-                            tableStyles.num,
-                            'text-right text-ds-status-ok-fg',
-                          )}
-                        >
-                          {formatQty(entry.qtyIn)}
-                        </td>
-                        <td
-                          className={cn(
-                            tableStyles.td,
-                            tableStyles.num,
-                            'text-right text-ds-status-bad-fg',
-                          )}
-                        >
-                          {formatQty(entry.qtyOut)}
-                        </td>
-                        <td
-                          className={cn(
-                            tableStyles.td,
-                            tableStyles.num,
-                            'text-right font-semibold text-ds-text',
-                          )}
-                        >
-                          {entry.balanceAfter.toFixed(3)}
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <QueryState
-                      atLocation={false}
-                      colSpan={6}
-                      error={ledgerQuery.error}
-                      hint="Receiving a transfer, billing and cancelling a bill each record a movement."
-                      isError={ledgerQuery.isError}
-                      isLoading={ledgerQuery.isLoading}
-                      label="stock movements"
-                    />
-                  )}
-                </tbody>
-              </table>
-            )}
-          </div>
+                        {formatQuantity(item.available)}
+                      </span>
+                    ),
+                  className: 'w-[20%]',
+                  header: 'Available stock',
+                  key: 'available',
+                  // An item not tracked here sorts with the blanks.
+                  sortValue: (item) =>
+                    !item.isTracked && item.available === 0 ? null : item.available,
+                },
+              ]}
+              placeholder={(colSpan) => (
+                <QueryState
+                  atLocation={false}
+                  colSpan={colSpan}
+                  error={summaryQuery.error}
+                  hint="Items reach a counter from Item & menu, or nothing matches the search."
+                  isError={summaryQuery.isError}
+                  isLoading={summaryQuery.isLoading}
+                  label="counter stock"
+                />
+              )}
+              rowKey={(item) => item.itemId}
+              rows={summaryRows}
+            />
+          ) : tab === 'stock' ? (
+            <DataTable
+              className="phone-cards min-w-180 table-fixed"
+              columns={[
+                {
+                  cell: (stock) => (
+                    <span className="flex items-start gap-3">
+                      <RecordAvatar foodType={stock.item.type} name={stock.item.itemName} />
+                      <span className="min-w-0 flex-1">
+                        <p className={cn('truncate', tableStyles.title)}>{stock.item.itemName}</p>
+                        <p className={cn('truncate', tableStyles.code)}>{stock.item.itemCode}</p>
+                      </span>
+                    </span>
+                  ),
+                  className: 'w-[34%]',
+                  header: 'Item',
+                  key: 'item',
+                },
+                {
+                  cell: (stock) => stock.batchNumber ?? 'No batch',
+                  cellClassName: cn(tableStyles.code, 'truncate'),
+                  className: 'w-[18%]',
+                  header: 'Batch',
+                  key: 'batch',
+                },
+                {
+                  cell: (stock) => formatDateOnly(stock.expiryDate),
+                  cellClassName: 'whitespace-nowrap text-ds-muted',
+                  className: 'w-[16%]',
+                  header: 'Expiry',
+                  key: 'expiry',
+                },
+                {
+                  align: 'end',
+                  cell: (stock) => stock.availableQty.toFixed(3),
+                  cellClassName: cn(tableStyles.num, 'font-semibold text-ds-text'),
+                  className: 'w-[14%]',
+                  header: 'Available',
+                  key: 'available',
+                },
+                {
+                  cell: (stock) => (
+                    <>
+                      <StatusChip status={stock.status} />
+                      <span className="mt-1 block">
+                        <DiscardBatchButton
+                          batch={{
+                            availableQty: stock.availableQty,
+                            batchNumber: stock.batchNumber,
+                            expiryDate: stock.expiryDate,
+                            itemName: stock.item.itemName,
+                            locationName: stock.location.name,
+                            stockBalanceId: stock.id,
+                          }}
+                          onDiscard={setDiscarding}
+                        />
+                      </span>
+                    </>
+                  ),
+                  className: 'w-[18%]',
+                  header: 'Status',
+                  key: 'status',
+                },
+              ]}
+              placeholder={(colSpan) => (
+                <QueryState
+                  atLocation={false}
+                  colSpan={colSpan}
+                  error={stockQuery.error}
+                  hint="Stock arrives when the counter receives a transfer, or nothing matches the filters."
+                  isError={stockQuery.isError}
+                  isLoading={stockQuery.isLoading}
+                  label="counter stock"
+                />
+              )}
+              rowKey={(stock) => stock.id}
+              rows={stockQuery.data?.items ?? []}
+            />
+          ) : (
+            <DataTable
+              className="phone-cards min-w-200 table-fixed"
+              columns={[
+                {
+                  cell: (entry) => formatDateTime(entry.transactionDateTime),
+                  cellClassName: 'text-ds-text-3',
+                  className: 'w-[19%]',
+                  header: 'When',
+                  key: 'when',
+                },
+                {
+                  cell: (entry) => (
+                    <>
+                      <p className={cn('truncate', tableStyles.title)}>{entry.item.itemName}</p>
+                      <p className={cn('truncate', tableStyles.code)}>
+                        {entry.batchNumber ?? entry.item.itemCode}
+                      </p>
+                    </>
+                  ),
+                  className: 'w-[29%]',
+                  header: 'Item',
+                  key: 'item',
+                },
+                {
+                  cell: (entry) =>
+                    movementLabels[entry.transactionType] ?? formatEnum(entry.transactionType),
+                  cellClassName: 'text-ds-text-2',
+                  className: 'w-[16%]',
+                  header: 'Movement',
+                  key: 'movement',
+                },
+                {
+                  align: 'end',
+                  cell: (entry) => formatQty(entry.qtyIn),
+                  cellClassName: cn(tableStyles.num, 'text-ds-status-ok-fg'),
+                  className: 'w-[12%]',
+                  header: 'In',
+                  key: 'in',
+                },
+                {
+                  align: 'end',
+                  cell: (entry) => formatQty(entry.qtyOut),
+                  cellClassName: cn(tableStyles.num, 'text-ds-status-bad-fg'),
+                  className: 'w-[12%]',
+                  header: 'Out',
+                  key: 'out',
+                },
+                {
+                  align: 'end',
+                  cell: (entry) => entry.balanceAfter.toFixed(3),
+                  cellClassName: cn(tableStyles.num, 'font-semibold text-ds-text'),
+                  className: 'w-[12%]',
+                  header: 'Balance',
+                  key: 'balance',
+                },
+              ]}
+              placeholder={(colSpan) => (
+                <QueryState
+                  atLocation={false}
+                  colSpan={colSpan}
+                  error={ledgerQuery.error}
+                  hint="Receiving a transfer, billing and cancelling a bill each record a movement."
+                  isError={ledgerQuery.isError}
+                  isLoading={ledgerQuery.isLoading}
+                  label="stock movements"
+                />
+              )}
+              rowKey={(entry) => entry.id}
+              rows={ledgerQuery.data?.items ?? []}
+            />
+          )}
           {tab === 'summary' ? null : (
             <ListPager
               onLimitChange={setLimit}
