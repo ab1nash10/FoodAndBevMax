@@ -27,8 +27,10 @@ const MAX_FAILED_ATTEMPTS = 5;
 // Per number, not per IP: the IP throttle alone let anyone flood one phone from many addresses.
 const RESEND_COOLDOWN_SECONDS = 30;
 // The miss count above is per code, and every new code starts it afresh: a code every 30 seconds
-// bought five more guesses each time. These two are per number or email over a day, and a new
-// code does not reset them.
+// bought five more guesses each time. These two are counted over a day, and a new code does not
+// reset them. Sends are per number or email, so one number takes at most 10 x 5 = 50 guesses a
+// day from everywhere together. Wrong codes are per number AND address: counted per number alone,
+// a stranger could make 15 wrong guesses and lock the real person out for the day.
 const DAY_SECONDS = 24 * 60 * 60;
 const MAX_DAILY_FAILED_ATTEMPTS = 15;
 const MAX_DAILY_SENDS = 10;
@@ -140,7 +142,11 @@ export class OtpService {
     );
   }
 
-  async verify(input: { email?: string; mobile?: string; otp: string }): Promise<OtpTarget> {
+  /** `address` is the caller's IP: a day of wrong codes locks out that address, not the number. */
+  async verify(
+    input: { email?: string; mobile?: string; otp: string },
+    address?: string,
+  ): Promise<OtpTarget> {
     const target = this.getTarget(input);
 
     if (this.devOtpAllowed() && input.otp === DEV_OTP) {
@@ -150,7 +156,7 @@ export class OtpService {
     // Every guess takes its place in both counts before the code is looked at: checking first
     // and counting after let a burst of guesses all pass the check (security audit run 2).
     // Past the day's limit even the right code is refused until the window ends.
-    const dailyKey = this.getDailyFailuresKey(target);
+    const dailyKey = this.getDailyFailuresKey(target, address);
     if ((await this.redis.increment(dailyKey, DAY_SECONDS)) > MAX_DAILY_FAILED_ATTEMPTS) {
       throw new HttpException(
         'Too many wrong codes for this account. Please try again later.',
@@ -184,7 +190,7 @@ export class OtpService {
     }
 
     await this.redis.delete(this.getAttemptsKey(target));
-    await this.redis.delete(this.getDailyFailuresKey(target));
+    await this.redis.delete(dailyKey);
 
     return target;
   }
@@ -221,8 +227,8 @@ export class OtpService {
     return `auth:otp-attempts:${target.channel}:${target.value}`;
   }
 
-  private getDailyFailuresKey(target: OtpTarget): string {
-    return `auth:otp-daily-failures:${target.channel}:${target.value}`;
+  private getDailyFailuresKey(target: OtpTarget, address = 'unknown'): string {
+    return `auth:otp-daily-failures:${target.channel}:${target.value}:${address}`;
   }
 
   private getDailySendsKey(target: OtpTarget): string {

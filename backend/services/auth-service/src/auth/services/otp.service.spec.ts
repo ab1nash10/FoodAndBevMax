@@ -406,6 +406,35 @@ test('a new code does not reset the day: 15 wrong guesses lock the number until 
   assert.ok(await service.verify({ mobile: target.value, otp: smsSent.at(-1)?.otp ?? '' }));
 });
 
+test('wrong guesses from one address never lock the right person out from another', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { service, smsSent } = otpService();
+  const target = { channel: 'mobile', value: '9876543210' } as const;
+  const stranger = '203.0.113.9';
+
+  // A stranger burns three codes on someone else's number: their own address is locked...
+  for (let code = 0; code < 3; code += 1) {
+    await service.send(target);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await assert.rejects(
+        service.verify({ mobile: target.value, otp: 'abcdef' }, stranger),
+        invalid,
+      );
+    }
+    vi.advanceTimersByTime(30_001);
+  }
+  await service.send(target);
+  await assert.rejects(
+    service.verify({ mobile: target.value, otp: smsSent.at(-1)?.otp ?? '' }, stranger),
+    tooMany,
+  );
+  // ...but the number's owner, on their own network, still signs in with the code they got.
+  await service.send(target);
+  assert.ok(
+    await service.verify({ mobile: target.value, otp: smsSent.at(-1)?.otp ?? '' }, '10.20.30.40'),
+  );
+});
+
 test('a right code clears the day count of wrong guesses', async () => {
   const { service, smsSent } = otpService();
   const target = { channel: 'mobile', value: '9876543210' } as const;

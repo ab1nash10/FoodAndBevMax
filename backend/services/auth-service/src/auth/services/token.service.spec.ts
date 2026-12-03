@@ -29,6 +29,11 @@ function tokenService() {
   const redis = {
     delete: (key: string) => Promise.resolve(live(key) ? entries.delete(key) : false),
     get: (key: string) => Promise.resolve(live(key)?.value ?? null),
+    replaceIfEquals: (key: string, expected: string, value: string, ttlSeconds: number) => {
+      if (live(key)?.value !== expected) return Promise.resolve(false);
+      entries.set(key, { expiresAt: Date.now() + ttlSeconds * 1000, value });
+      return Promise.resolve(true);
+    },
     setWithExpiry: (key: string, value: string, ttlSeconds: number) => {
       entries.set(key, { expiresAt: Date.now() + ttlSeconds * 1000, value });
       return Promise.resolve();
@@ -54,7 +59,9 @@ test('a spent refresh token presented after a minute is reuse; within the minute
   const { refreshToken } = await tokens.issueTokens(user);
   const payload = await tokens.verifyRefreshToken(refreshToken);
 
-  await tokens.spendRefreshToken(payload);
+  assert.equal(await tokens.spendRefreshToken(payload), true);
+  // Spent once: a second spend of the same token (a racing refresh) does not win too.
+  assert.equal(await tokens.spendRefreshToken(payload), false);
 
   // Tabs waking together all refresh with the same token: a late one is refused, not punished.
   vi.advanceTimersByTime(59_000);

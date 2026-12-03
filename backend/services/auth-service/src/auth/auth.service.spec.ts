@@ -165,7 +165,7 @@ function authService(env: Record<string, unknown> = { NODE_ENV: 'test' }) {
       ) => Promise.resolve({ accessToken: 'access', refreshToken: 'refresh' }),
     ),
     revokeRefreshToken: vi.fn((_jti: string) => Promise.resolve(true)),
-    spendRefreshToken: vi.fn((_payload: RefreshTokenPayload) => Promise.resolve()),
+    spendRefreshToken: vi.fn((_payload: RefreshTokenPayload) => Promise.resolve(true)),
     verifyRefreshToken: vi.fn(() => Promise.resolve(refresh)),
   };
 
@@ -320,6 +320,18 @@ test('refresh is refused, and the token revoked, once an admin has changed the u
       error instanceof UnauthorizedException && /account was updated/.test(error.message),
   );
   assert.deepEqual(tokens.revokeRefreshToken.mock.calls, [['jti-old']]);
+  assert.equal(tokens.issueTokens.mock.calls.length, 0);
+});
+
+test('a refresh that loses the race to spend its token renews nothing', async () => {
+  const { service, tokens } = authService();
+  tokens.spendRefreshToken.mockResolvedValueOnce(false);
+
+  await assert.rejects(
+    service.refresh({ refreshToken: 'r' }, {}),
+    (error: unknown) =>
+      error instanceof UnauthorizedException && error.message === 'Invalid refresh token',
+  );
   assert.equal(tokens.issueTokens.mock.calls.length, 0);
 });
 

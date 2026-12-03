@@ -111,10 +111,14 @@ export class TokenService {
     return payload;
   }
 
-  /** Marks a token replaced by refresh as spent, for as long as it would have lived. */
-  async spendRefreshToken(payload: RefreshTokenPayload): Promise<void> {
-    await this.redis.setWithExpiry(
+  /**
+   * Marks a token replaced by refresh as spent, for as long as it would have lived. One swap, so
+   * of two refreshes racing on one token only one resolves true and renews the session.
+   */
+  spendRefreshToken(payload: RefreshTokenPayload): Promise<boolean> {
+    return this.redis.replaceIfEquals(
       this.getRefreshTokenKey(payload.jti),
+      payload.sub,
       `${SPENT_PREFIX}${Date.now()}`,
       payload.exp ? payload.exp - Date.now() / 1000 : this.getRefreshTokenTtlSeconds(),
     );

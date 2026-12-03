@@ -20,6 +20,15 @@ end
 return 0
 `;
 
+// Swap the value only while it is still the one the caller read, so of two racing callers one wins.
+const REPLACE_IF_EQUALS_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+  return 1
+end
+return 0
+`;
+
 /**
  * Key-value store for OTPs, their cooldowns and attempt counters, and the refresh tokens (the
  * portal's sign-in, and QR guests' sign-in codes).
@@ -118,6 +127,35 @@ export class RedisService implements OnModuleDestroy {
 
     this.entries.clear();
     await closeSharedRedis();
+  }
+
+  /**
+   * Writes value only while the key still holds expected (with a fresh expiry); resolves true for
+   * the one caller that did. A missing key is left missing.
+   */
+  async replaceIfEquals(
+    key: string,
+    expected: string,
+    value: string,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    if (this.client) {
+      return (
+        Number(
+          await this.reach(
+            this.client.eval(REPLACE_IF_EQUALS_SCRIPT, 1, key, expected, value, toMs(ttlSeconds)),
+          ),
+        ) === 1
+      );
+    }
+
+    if (this.live(key)?.value !== expected) {
+      return false;
+    }
+
+    this.entries.set(key, { expiresAtMs: Date.now() + toMs(ttlSeconds), value });
+
+    return true;
   }
 
   /** Sets the key only if it is absent; resolves true when this call set it. */

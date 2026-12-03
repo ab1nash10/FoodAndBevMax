@@ -517,5 +517,41 @@ describe.skipIf(!databaseUrl)(
         ]);
       });
     });
+
+    it('two refreshes at once with one token: only one of them renews the session', async () => {
+      const user = await portalUser('refresh-race');
+      const { otp } = await sendCode(user.email ?? '');
+      const signedIn = (await post('/auth/verify-otp', { email: user.email, otp })).data;
+
+      const both = await Promise.all(
+        [1, 2].map(() => post('/auth/refresh', { refreshToken: signedIn.refreshToken })),
+      );
+
+      expect(both.map((call) => call.status).sort()).toEqual([201, 401]);
+    });
+
+    it('a role that is switched off gives no permissions in the token', async () => {
+      const user = await portalUser('inactive-role');
+      const permission = await prisma.permission.findUniqueOrThrow({
+        where: { code: 'ROLE_VIEW' },
+      });
+      const off = await prisma.role.create({
+        data: {
+          name: `Characterisation off ${run}`,
+          permissions: { create: [{ permissionId: permission.id }] },
+          status: 'INACTIVE',
+          users: { create: [{ userId: user.id }] },
+        },
+      });
+
+      const { otp } = await sendCode(user.email ?? '');
+      const verified = await post('/auth/verify-otp', { email: user.email, otp });
+
+      expect(claimsOf(verified.data.accessToken)).toMatchObject({
+        permissions: ['PERMISSION_VIEW'],
+        roles: [roleName],
+      });
+      expect(off.status).toBe('INACTIVE');
+    });
   },
 );

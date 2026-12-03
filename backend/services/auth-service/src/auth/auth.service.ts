@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { isSessionCurrent } from '@aahar/auth';
 import { getRequestContext, logger, maskPhone, NO_ENTITY_ID } from '@aahar/logging';
-import { UserStatus } from '@prisma/client';
+import { RecordStatus, UserStatus } from '@prisma/client';
 import { AuthAuditLogService } from '../common/audit/auth-audit-log.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { AuthContext, AuthTokens } from './auth.types';
@@ -46,7 +46,8 @@ const authUserInclude = {
     },
     where: {
       deletedAt: null,
-      role: { deletedAt: null },
+      // A switched-off role grants nothing: the token must not show what the server refuses.
+      role: { deletedAt: null, status: RecordStatus.ACTIVE },
     },
   },
 } as const;
@@ -124,7 +125,7 @@ export class AuthService {
     let user: Awaited<ReturnType<AuthService['findLoginUser']>>;
 
     try {
-      await this.otp.verify(dto);
+      await this.otp.verify(dto, context.ipAddress);
       user = await this.findLoginUser(target);
     } catch (error) {
       this.recordFailure('LOGIN_FAILED', target, failureReason(error));
@@ -170,10 +171,11 @@ export class AuthService {
       throw new UnauthorizedException('Your session has expired. Please sign in again.');
     }
 
-    // ponytail: not an atomic spend. Several portal tabs waking together all refresh with the
-    // same token; a spent token is only called reuse after a minute's grace (TokenService).
-    // Make this atomic only once the portal serialises refresh across tabs.
-    await this.tokens.spendRefreshToken(payload);
+    // Spent in one swap: of two refreshes racing on one token, only one renews the session. Portal
+    // tabs take turns (lib/api.ts), so the others use the pair the first one stored.
+    if (!(await this.tokens.spendRefreshToken(payload))) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
 
     const tokens = await this.tokens.issueTokens(this.toTokenUser(user), authTime);
 

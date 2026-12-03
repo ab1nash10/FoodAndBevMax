@@ -1,9 +1,18 @@
 import 'reflect-metadata';
+import tls from 'node:tls';
 import { configureSecurityBaseline } from '@aahar/auth';
 import { installProcessHandlers } from '@aahar/logging';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
+
+// The OTP SMS (Airtel) and mail (Microsoft Graph) go out over HTTPS. Trust the computer's own
+// certificate store too, as organization-service does: on Max's network a proxy re-signs
+// iqsms.airtel.in (seen 2026-12-02) with Max's own root, which Windows trusts and Node alone does
+// not, so every OTP failed "Could not send the OTP".
+tls.setDefaultCACertificates([
+  ...new Set([...tls.getCACertificates('default'), ...tls.getCACertificates('system')]),
+]);
 
 // A crash is logged as one fatal JSON line before the process exits.
 installProcessHandlers();

@@ -55,7 +55,21 @@ test(`RedisService (${process.env.REDIS_URL ? 'redis' : 'in-memory'})`, async ()
   const consumed = await Promise.all([store.delete(key('race')), store.delete(key('race'))]);
   assert.equal(consumed.filter(Boolean).length, 1, 'a code is consumed exactly once');
 
-  for (const name of ['reset', 'slot', 'attempts']) {
+  // A refresh token is spent by one swap: only the caller that found it live wins.
+  await store.setWithExpiry(key('token'), 'user-3', 60);
+  const swaps = await Promise.all(
+    [1, 2, 3].map(() => store.replaceIfEquals(key('token'), 'user-3', 'spent:1', 60)),
+  );
+  assert.equal(swaps.filter(Boolean).length, 1, 'a live value is swapped exactly once');
+  assert.equal(await store.get(key('token')), 'spent:1', 'the swap wrote the new value');
+  assert.equal(
+    await store.replaceIfEquals(key('nothing'), 'user-3', 'spent:1', 60),
+    false,
+    'a missing key is not swapped',
+  );
+  assert.equal(await store.get(key('nothing')), null, 'nor created');
+
+  for (const name of ['reset', 'slot', 'attempts', 'token']) {
     await store.delete(key(name));
   }
 
