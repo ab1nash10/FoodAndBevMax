@@ -1,10 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
 // Its own file: PosService uses it, and StaffDiscountOtpService (which needs PosService) makes the
 // tokens, so either importing the other would be a cycle.
 export const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+
+/**
+ * A six-digit code's hash, keyed with the server's secret as the staff sign-in code is: a plain
+ * hash can be matched against all million codes by anyone who reads the row or Redis value.
+ */
+export const codeHash = (secret: string, value: string) =>
+  createHmac('sha256', secret).update(value).digest('hex');
 
 export const unconfirmedStaffDiscount =
   'The staff discount needs the code sent to the employee’s mobile. Send it, then enter it.';

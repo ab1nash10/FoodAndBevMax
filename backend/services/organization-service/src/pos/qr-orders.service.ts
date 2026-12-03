@@ -1,11 +1,4 @@
-import {
-  createHash,
-  createHmac,
-  randomBytes,
-  randomInt,
-  randomUUID,
-  timingSafeEqual,
-} from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { RedisService, SmsService } from '@aahar/auth';
 import { logger } from '@aahar/logging';
 import {
@@ -47,6 +40,7 @@ type PaymentProviderName = 'PAYU' | 'PINELABS' | 'RAZORPAY';
 import { OnlinePaymentsService, PAYMENT_WINDOW_MS } from './online-payments.service';
 import { sellableMenu, siteBusinessDate } from './pos-pricing';
 import { PosService, servedOn } from './pos.service';
+import { codeHash } from './staff-discount-confirm';
 
 /** The registered SMS says the code is "valid for 5 minutes". */
 const OTP_TTL_MS = 5 * 60_000;
@@ -82,8 +76,6 @@ const refunded = 'The order could not be placed, and your payment has been refun
 /** "MAX-PATPARGANJ, New Delhi, Delhi": what the location's own fields give, in order. */
 const addressOf = (place: { address: string | null; city: string | null; state: string | null }) =>
   [place.address, place.city, place.state].filter(Boolean).join(', ') || null;
-
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** A web address the payment provider may send the guest back to; anything else is dropped. */
 function returnAddress(base: string | undefined, id: string, key: string): string | undefined {
@@ -439,7 +431,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     await this.store.setWithExpiry(
       codeKey,
       JSON.stringify({
-        codeHash: sha256(`${nonce}:${otp}`),
+        codeHash: codeHash(this.secret, `${nonce}:${otp}`),
         name: dto.name.trim().replace(/\s+/g, ' '),
         nonce,
       }),
@@ -474,7 +466,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     }
 
     const sent = JSON.parse(saved) as { codeHash: string; name: string; nonce: string };
-    const right = Buffer.from(sha256(`${sent.nonce}:${dto.otp}`));
+    const right = Buffer.from(codeHash(this.secret, `${sent.nonce}:${dto.otp}`));
 
     if (!timingSafeEqual(right, Buffer.from(sent.codeHash))) {
       throw new BadRequestException('That OTP is not right.');

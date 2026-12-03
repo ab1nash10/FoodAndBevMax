@@ -1156,7 +1156,7 @@ export function owedReturnEmail(input: {
 <li>If it was sold, used or wasted, close the GRN with a reason on Inventory → ERP GRNs.</li>
 </ul>
 <p style="font-size:14px">Until then the batch cannot be sold at the location's counters.</p>
-<p style="font-size:13px;color:#667085">Max Healthcare · AAHAR</p>
+<p style="font-size:13px;color:#667085">Max Healthcare · F&amp;B</p>
 </div>`,
     subject: `GRN reverse ${input.grnNumber} at ${input.locationName}: ${owed} still owed to the vendor`,
   };

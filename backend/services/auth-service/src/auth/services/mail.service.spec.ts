@@ -54,7 +54,7 @@ test('MailService sends the code through Graph, reuses its token, and fails clos
   assert.deepEqual(message.message.toRecipients, [
     { emailAddress: { address: 'user@example.com' } },
   ]);
-  assert.match(message.message.subject, /^042917 is your AAHAR sign-in code$/);
+  assert.match(message.message.subject, /^042917 is your F&B sign-in code$/);
   assert.match(message.message.body.content, /valid for 5 minutes/);
   assert.equal(message.saveToSentItems, false);
 

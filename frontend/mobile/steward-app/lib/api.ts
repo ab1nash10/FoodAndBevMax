@@ -4,15 +4,16 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { sendHeld } from './held-delivery';
 import { timedFetch } from './timed-fetch';
-import { userOf } from './token';
+import { serviceUrls } from './server';
+import { refreshEndsSession, userOf } from './token';
 import type { Delivery, Tokens, UndeliveredReason } from './types';
 
-// ponytail: the dev stack on the PC that served this app, over plain http. The phone reached that
-// PC at this host (same Wi-Fi), or at localhost through `adb reverse` (USB). Point these at the
-// AWS address once it has a maxhealthcare.com name and its certificate.
-const host = Constants.expoConfig?.hostUri?.split(':')[0] ?? 'localhost';
-const AUTH_URL = `http://${host}:4001/api/v1`;
-const ORGANIZATION_URL = `http://${host}:4003/api/v1`;
+const urls = serviceUrls(
+  process.env.EXPO_PUBLIC_FANDB_URL,
+  Constants.expoConfig?.hostUri?.split(':')[0],
+);
+const AUTH_URL = urls.auth;
+const ORGANIZATION_URL = urls.organization;
 
 const SESSION_KEY = 'fandb.session';
 
@@ -154,8 +155,8 @@ async function authed<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     setTokens(await refreshing);
   } catch (error) {
-    // Signed in somewhere else, or the session ended: back to sign-in.
-    if (error instanceof ApiError && error.status !== 0) setTokens(null);
+    // Signed in somewhere else, or the session ended: back to sign-in. A server hiccup is not that.
+    if (error instanceof ApiError && refreshEndsSession(error.status)) setTokens(null);
     throw error;
   }
   return call<T>(url, init, tokens?.accessToken);

@@ -76,6 +76,55 @@ void test('a payment provider’s refusal (502 with our message) reaches the cas
   );
 });
 
+void test('a refusal says why: the server’s own words for 403 and 429, plain text otherwise', async () => {
+  const answer = (status: number, message: string) =>
+    createApiClient({
+      baseUrl: 'http://api',
+      fetcher: () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ message }), {
+            headers: { 'Content-Type': 'application/json' },
+            status,
+          }),
+        ),
+    })
+      .request('/auth/send-otp', { body: {}, method: 'POST' })
+      .then(
+        () => '',
+        (error: unknown) => (error instanceof ApiClientError ? error.message : String(error)),
+      );
+
+  assert.equal(
+    await answer(403, 'Only a Super Admin can change Super Admin access'),
+    'Only a Super Admin can change Super Admin access',
+  );
+  assert.equal(
+    await answer(429, 'Please wait 30 seconds before requesting another OTP'),
+    'Please wait 30 seconds before requesting another OTP',
+  );
+  // The framework's bare refusals mean nothing to a user.
+  assert.equal(
+    await answer(403, 'Forbidden resource'),
+    'You do not have permission to perform this action.',
+  );
+  assert.equal(
+    await answer(429, 'ThrottlerException: Too Many Requests'),
+    'Too many attempts. Please try again after some time.',
+  );
+  assert.match(
+    await createApiClient({
+      baseUrl: 'http://api',
+      fetcher: () => Promise.reject(new TypeError('Failed to fetch')),
+    })
+      .request('/x', { body: {}, method: 'POST' })
+      .then(
+        () => '',
+        (error: unknown) => (error instanceof ApiClientError ? error.message : String(error)),
+      ),
+    /^Unable to connect to F&B services/,
+  );
+});
+
 void test('other errors are not retried', async () => {
   const { calls, client } = backend(500, 200);
 

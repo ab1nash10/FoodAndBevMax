@@ -72,6 +72,20 @@ void test('scrubSecrets removes secrets at any depth and leaves the rest', () =>
   );
 });
 
+void test('a bank account number keeps only its last four digits, in audit rows and log lines', () => {
+  // Masked rather than removed, so the audit still shows that the account changed.
+  assert.deepEqual(scrubSecrets({ accountNumber: '123456789012', ifscCode: 'HDFC0001234' }), {
+    accountNumber: '********9012',
+    ifscCode: 'HDFC0001234',
+  });
+
+  const { lines, log } = capture();
+  log.info({ restaurant: { accountNumber: '123456789012' } }, 'saved');
+  const text = JSON.stringify(lines[0]);
+  assert.ok(!text.includes('123456789012'));
+  assert.match(text, /\*+9012/);
+});
+
 void test('the context follows the request across awaits and stays apart between requests', async () => {
   const seen: (string | undefined)[] = [];
   const handle = (id: string, delay: number) =>

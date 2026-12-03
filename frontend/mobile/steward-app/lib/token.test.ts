@@ -29,3 +29,12 @@ test('reads a name in any script, and nothing from a token it cannot read', () =
   );
   assert.equal(userOf('not-a-token'), null);
 });
+
+test('a refused renewal signs the steward out only when the session really ended', async () => {
+  const { refreshEndsSession } = await import('./token.ts');
+  // Signed in on another phone, signed out, or the access taken away.
+  assert.equal(refreshEndsSession(401), true);
+  assert.equal(refreshEndsSession(403), true);
+  // A server restarting or a busy moment: the sign-in stays and the next check tries again.
+  for (const status of [0, 429, 500, 502, 503]) assert.equal(refreshEndsSession(status), false);
+});

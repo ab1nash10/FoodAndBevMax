@@ -30,3 +30,10 @@ export function userOf(accessToken: string): { name: string | null; steward: boo
     return null;
   }
 }
+
+/**
+ * Whether a refused token renewal means the session is over (signed in on another phone, signed
+ * out, access taken away): only 401 and 403. A server restarting, a busy moment (429, 5xx) or no
+ * network keeps the sign-in, and the next check tries again.
+ */
+export const refreshEndsSession = (status: number) => status === 401 || status === 403;

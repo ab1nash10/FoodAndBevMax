@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -513,6 +513,19 @@ test('a guest signs in once with an OTP to their mobile; orders go under that na
   assert.equal(texts[0]?.mobile, '9811122233');
   const otp = texts[0].otp;
   assert.match(otp, /^\d{6}$/);
+  // Kept as a keyed hash: someone who can read Redis cannot try the million codes against it.
+  const saved = JSON.parse(store.keys.get('qr-guest:otp:9811122233') ?? '{}') as {
+    codeHash: string;
+    nonce: string;
+  };
+  assert.notEqual(
+    saved.codeHash,
+    createHash('sha256').update(`${saved.nonce}:${otp}`).digest('hex'),
+  );
+  assert.equal(
+    saved.codeHash,
+    createHmac('sha256', 'secret').update(`${saved.nonce}:${otp}`).digest('hex'),
+  );
 
   await assert.rejects(
     service.verifyGuestOtp('restaurant-1', 'token', {

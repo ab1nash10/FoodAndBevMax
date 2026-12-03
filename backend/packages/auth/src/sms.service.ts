@@ -1,4 +1,4 @@
-import { logger } from '@aahar/logging';
+import { logger, maskPhone } from '@aahar/logging';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -65,8 +65,15 @@ export class SmsService {
 
     // A number Airtel will not text still gets HTTP 200, listed in incorrectNum.
     if (status >= 400 || /"incorrectNum"\s*:\s*\[\s*"/.test(body)) {
-      // The reply may echo the message, so the code is masked before the body is logged.
-      this.logFailure({ body: body.replaceAll(otp, '******').slice(0, 500), status });
+      // The reply may echo the message and names the number, so the code is masked and every
+      // number (10 digits or more) cut to its last four before the body is logged.
+      this.logFailure({
+        body: body
+          .replaceAll(otp, '******')
+          .replace(/\d{10,}/g, (digits) => maskPhone(digits))
+          .slice(0, 500),
+        status,
+      });
       throw new ServiceUnavailableException('Could not send the OTP. Please try again.');
     }
   }

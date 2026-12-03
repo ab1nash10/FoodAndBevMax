@@ -205,7 +205,7 @@ function friendlyErrorMessage(status: number, message?: string, requestId?: stri
   const canUseBackendMessage = backendMessage && !isLikelyTechnicalMessage(backendMessage);
 
   if (status === 0) {
-    return 'Unable to connect to AAHAR services. Please check your network and try again.';
+    return 'Unable to connect to F&B services. Please check your network and try again.';
   }
 
   if (status === 400) {
@@ -219,7 +219,10 @@ function friendlyErrorMessage(status: number, message?: string, requestId?: stri
   }
 
   if (status === 403) {
-    return 'You do not have permission to perform this action.';
+    // The guards' bare refusal says nothing; the services' own refusals say why.
+    return canUseBackendMessage && backendMessage.toLowerCase() !== 'forbidden resource'
+      ? backendMessage
+      : 'You do not have permission to perform this action.';
   }
 
   if (status === 404) {
@@ -237,7 +240,10 @@ function friendlyErrorMessage(status: number, message?: string, requestId?: stri
   }
 
   if (status === 429) {
-    return 'Too many attempts. Please try again after some time.';
+    // "Please wait 30 seconds before requesting another OTP" tells them how long.
+    return canUseBackendMessage
+      ? backendMessage
+      : 'Too many attempts. Please try again after some time.';
   }
 
   if (status >= 500) {
@@ -389,7 +395,7 @@ export function createApiClient({
           if (isAbortError(error)) {
             throw new ApiClientError(
               0,
-              'Unable to connect to AAHAR services. Please check your network and try again.',
+              'Unable to connect to F&B services. Please check your network and try again.',
               undefined,
               undefined,
               undefined,
@@ -399,7 +405,7 @@ export function createApiClient({
 
           throw new ApiClientError(
             0,
-            'Unable to connect to AAHAR services. Please check your network and try again.',
+            'Unable to connect to F&B services. Please check your network and try again.',
             error,
             undefined,
             undefined,

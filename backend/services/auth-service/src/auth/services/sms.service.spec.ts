@@ -60,6 +60,12 @@ test('SmsService sends through Airtel IQ and fails closed', async () => {
   assert.ok(!JSON.stringify(logged.mock.calls).includes('042917'), 'the code is never logged');
   assert.match(JSON.stringify(logged.mock.calls), /401/);
 
+  // Nor the number: the gateway's reply names it, and only its last four digits are logged.
+  reply = { body: '{"incorrectNum":["918178201584"],"messageRequestId":"3"}', status: 200 };
+  await assert.rejects(sms.sendOtp('8178201584', '042917'), ServiceUnavailableException);
+  assert.ok(!JSON.stringify(logged.mock.calls).includes('8178201584'), 'the number is masked');
+  assert.match(JSON.stringify(logged.mock.calls), /\*+1584/);
+
   globalThis.fetch = () => Promise.reject(new Error('ECONNRESET'));
   await assert.rejects(sms.sendOtp('8178201584', '1'), ServiceUnavailableException);
 });

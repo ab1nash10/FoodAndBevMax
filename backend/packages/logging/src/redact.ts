@@ -35,6 +35,12 @@ export const PHONE_KEYS = [
   'phoneNumber',
 ] as const;
 
+/**
+ * Keys holding a bank account number: the last four digits only, in log lines AND audit rows. Masked
+ * rather than removed, so the audit still shows that the account changed.
+ */
+export const ACCOUNT_KEYS = ['accountNumber'] as const;
+
 export const REDACTED = '[REDACTED]';
 
 const HEADER_PATHS = [
@@ -49,7 +55,7 @@ const HEADER_PATHS = [
 
 export const REDACT_PATHS = [
   ...HEADER_PATHS,
-  ...[...SECRET_KEYS, ...PHONE_KEYS].flatMap((key) => [key, `*.${key}`]),
+  ...[...SECRET_KEYS, ...PHONE_KEYS, ...ACCOUNT_KEYS].flatMap((key) => [key, `*.${key}`]),
 ];
 
 /** `9815925566` → `******5566`; anything without four digits is hidden entirely. */
@@ -61,10 +67,11 @@ export function maskPhone(value: string | number | null | undefined): string {
     : REDACTED;
 }
 
-const phoneKeys = new Set<string>(PHONE_KEYS.map((key) => key.toLowerCase()));
+const phoneKeys = new Set<string>([...PHONE_KEYS, ...ACCOUNT_KEYS].map((key) => key.toLowerCase()));
+const accountKeys = new Set<string>(ACCOUNT_KEYS.map((key) => key.toLowerCase()));
 const secretKeys = new Set<string>(SECRET_KEYS.map((key) => key.toLowerCase()));
 
-/** pino's censor: phone numbers keep their last four digits, everything else is removed. */
+/** pino's censor: phone and account numbers keep their last four digits, the rest is removed. */
 export function censor(value: unknown, path: string[]): string {
   const key = path[path.length - 1]?.toLowerCase() ?? '';
 
@@ -77,7 +84,10 @@ export function isSecretKey(key: string): boolean {
   return secretKeys.has(key.toLowerCase());
 }
 
-/** A copy of `value` with every secret key removed at any depth; for audit values. */
+/**
+ * A copy of `value` for audit values: every secret key removed and every account number cut to its
+ * last four digits, at any depth.
+ */
 export function scrubSecrets(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(scrubSecrets);
@@ -90,7 +100,11 @@ export function scrubSecrets(value: unknown): unknown {
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [
       key,
-      isSecretKey(key) ? REDACTED : scrubSecrets(entry),
+      isSecretKey(key)
+        ? REDACTED
+        : accountKeys.has(key.toLowerCase()) && entry != null
+          ? maskPhone(entry as string)
+          : scrubSecrets(entry),
     ]),
   );
 }

@@ -11,7 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { SendStaffOtpDto, VerifyStaffOtpDto } from './dto/pos.dto';
 import { PosService } from './pos.service';
-import { sha256 } from './staff-discount-confirm';
+import { codeHash, sha256 } from './staff-discount-confirm';
 
 const CODE_TTL_MS = 5 * 60_000;
 // Long enough for a guest to pay a UPI or card payment the bill then takes.
@@ -34,6 +34,11 @@ export class StaffDiscountOtpService {
     private readonly prisma: PrismaService,
     private readonly sms: SmsService,
   ) {}
+
+  /** The key the codes are hashed with (the staff sign-in code's). */
+  private secret(): string {
+    return this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
+  }
 
   async send(dto: SendStaffOtpDto) {
     const counter = await this.pos.findCounter(dto.counterId);
@@ -95,7 +100,7 @@ export class StaffDiscountOtpService {
 
     await this.prisma.staffDiscountOtp.create({
       data: {
-        codeHash: sha256(`${id}:${code}`),
+        codeHash: codeHash(this.secret(), `${id}:${code}`),
         employeeCode,
         expiresAt: new Date(now + CODE_TTL_MS),
         id,
@@ -142,7 +147,10 @@ export class StaffDiscountOtpService {
     });
 
     if (
-      !timingSafeEqual(Buffer.from(sha256(`${dto.otpId}:${dto.code}`)), Buffer.from(row.codeHash))
+      !timingSafeEqual(
+        Buffer.from(codeHash(this.secret(), `${dto.otpId}:${dto.code}`)),
+        Buffer.from(row.codeHash),
+      )
     ) {
       throw new BadRequestException('That code is not right.');
     }
