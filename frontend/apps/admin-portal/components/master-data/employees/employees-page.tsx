@@ -8,6 +8,7 @@ import { useForm } from 'react-hook-form';
 import type { Employee, EmployeeInput, SortOrder } from '@aahar/api-client';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import { ImportButton } from '@/components/import/import-dialog';
 import { employeeExportColumns, employeeImport } from '@/components/import/import-definitions';
 import { CsvImportExport, fetchAllPages } from '@/components/csv-import-export';
@@ -351,113 +352,138 @@ export function EmployeesPageClient() {
           <RefreshButton onClick={() => void employeesQuery.refetch()} />
           <ClearFiltersButton active={hasFilters} onClear={clearFilters} />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          {/* The created date/time sits on two lines so the table stays narrow. */}
-          <table className={cn(tableStyles.table, 'phone-cards min-w-200')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={tableStyles.th}>Employee</th>
-                <th className={tableStyles.th}>Location</th>
-                <th className={tableStyles.th}>Department</th>
-                <th className={tableStyles.th}>Designation</th>
-                <th className={tableStyles.th}>Mobile</th>
-                <th className={tableStyles.th}>Discount</th>
-                <th className={tableStyles.th}>Status</th>
-                <th className={tableStyles.th}>Created</th>
-                <th className={cn(tableStyles.th, 'w-14')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {employees.length > 0 ? (
-                employees.map((employee) => {
-                  const editable = canUpdate && canEdit(employee);
-
-                  return (
-                    <tr className={tableStyles.row} data-record-id={employee.id} key={employee.id}>
-                      <td className={tableStyles.td}>
-                        <span className="flex min-w-0 items-center gap-3">
-                          <RecordAvatar name={employee.employeeName} />
-                          <span className="min-w-0">
-                            <p className={tableStyles.title}>{employee.employeeName}</p>
-                            <p className={tableStyles.code}>{employee.employeeCode}</p>
-                          </span>
-                        </span>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <MasterLocationCell hospital={employee.hospital} />
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                        {employee.department || 'Not set'}
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                        {employee.designation || 'Not set'}
-                      </td>
-                      <td
-                        className={cn(
-                          tableStyles.td,
-                          employee.mobile && tableStyles.num,
-                          'whitespace-nowrap text-ds-text-2',
-                        )}
-                      >
-                        {employee.mobile || 'Not set'}
-                      </td>
-                      <td className={tableStyles.td}>
-                        <Badge variant={employee.eligibleForDiscount ? 'success' : 'neutral'}>
-                          {employee.eligibleForDiscount ? 'Eligible' : 'Not eligible'}
-                        </Badge>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <span className="flex items-center gap-2">
-                          <Toggle
-                            ariaLabel={`${employee.employeeName} active`}
-                            checked={employee.isActive}
-                            disabled={toggleEmployeeStatusMutation.isPending || !editable}
-                            onChange={() => void toggleEmployeeStatus(employee)}
-                          />
-                          <span
-                            className={cn(
-                              'text-xs font-bold',
-                              employee.isActive ? 'text-ds-status-ok-fg' : 'text-ds-muted',
-                            )}
-                          >
-                            {employee.isActive ? 'Active' : 'Inactive'}
-                          </span>
-                        </span>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <DateTimeCell value={employee.createdAt} />
-                      </td>
-                      <td className={cn(tableStyles.td, 'pr-3')}>
-                        <span className="flex justify-end">
-                          {editable ? (
-                            <RowAction
-                              icon={Pencil}
-                              label={`Edit ${employee.employeeName}`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                openEdit(employee);
-                              }}
-                            />
-                          ) : null}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <QueryState
-                  colSpan={9}
-                  error={employeesQuery.error}
-                  isError={employeesQuery.isError}
-                  isLoading={employeesQuery.isLoading}
-                  label="employees"
-                />
-              )}
-            </tbody>
-          </table>
-        </div>
+        {/* The created date/time sits on two lines so the table stays narrow. */}
+        <DataTable
+          className="phone-cards min-w-200"
+          columns={[
+            {
+              cell: (employee) => (
+                <span className="flex min-w-0 items-center gap-3">
+                  <RecordAvatar name={employee.employeeName} />
+                  <span className="min-w-0">
+                    <p className={tableStyles.title}>{employee.employeeName}</p>
+                    <p className={tableStyles.code}>{employee.employeeCode}</p>
+                  </span>
+                </span>
+              ),
+              header: 'Employee',
+              key: 'employee',
+              sort: 'employeeName',
+            },
+            {
+              cell: (employee) => <MasterLocationCell hospital={employee.hospital} />,
+              header: 'Location',
+              key: 'location',
+            },
+            {
+              cell: (employee) => employee.department || 'Not set',
+              cellClassName: 'text-ds-text-2',
+              header: 'Department',
+              key: 'department',
+              sort: 'department',
+            },
+            {
+              cell: (employee) => employee.designation || 'Not set',
+              cellClassName: 'text-ds-text-2',
+              header: 'Designation',
+              key: 'designation',
+              sort: 'designation',
+            },
+            {
+              cell: (employee) => (
+                <span className={employee.mobile ? tableStyles.num : undefined}>
+                  {employee.mobile || 'Not set'}
+                </span>
+              ),
+              cellClassName: 'whitespace-nowrap text-ds-text-2',
+              header: 'Mobile',
+              key: 'mobile',
+              sort: 'mobile',
+            },
+            {
+              cell: (employee) => (
+                <Badge variant={employee.eligibleForDiscount ? 'success' : 'neutral'}>
+                  {employee.eligibleForDiscount ? 'Eligible' : 'Not eligible'}
+                </Badge>
+              ),
+              header: 'Discount',
+              key: 'discount',
+              sort: 'eligibleForDiscount',
+            },
+            {
+              cell: (employee) => (
+                <span className="flex items-center gap-2">
+                  <Toggle
+                    ariaLabel={`${employee.employeeName} active`}
+                    checked={employee.isActive}
+                    disabled={
+                      toggleEmployeeStatusMutation.isPending || !(canUpdate && canEdit(employee))
+                    }
+                    onChange={() => void toggleEmployeeStatus(employee)}
+                  />
+                  <span
+                    className={cn(
+                      'text-xs font-bold',
+                      employee.isActive ? 'text-ds-status-ok-fg' : 'text-ds-muted',
+                    )}
+                  >
+                    {employee.isActive ? 'Active' : 'Inactive'}
+                  </span>
+                </span>
+              ),
+              header: 'Status',
+              key: 'status',
+              sort: 'isActive',
+            },
+            {
+              cell: (employee) => <DateTimeCell value={employee.createdAt} />,
+              header: 'Created',
+              key: 'created',
+              sort: 'createdAt',
+            },
+            {
+              cell: (employee) => (
+                <span className="flex justify-end">
+                  {canUpdate && canEdit(employee) ? (
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${employee.employeeName}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openEdit(employee);
+                      }}
+                    />
+                  ) : null}
+                </span>
+              ),
+              cellClassName: 'pr-3',
+              className: 'w-14',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <QueryState
+              colSpan={colSpan}
+              error={employeesQuery.error}
+              isError={employeesQuery.isError}
+              isLoading={employeesQuery.isLoading}
+              label="employees"
+            />
+          )}
+          rowKey={(employee) => employee.id}
+          rows={employees}
+          sort={{
+            by: sortBy,
+            onChange: (field, order) => {
+              setSortBy(field);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}

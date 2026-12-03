@@ -10,6 +10,7 @@ import { useForm } from 'react-hook-form';
 import type { Item, ItemInput, ItemType, SortOrder } from '@aahar/api-client';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import { ImportButton } from '@/components/import/import-dialog';
 import { itemImport } from '@/components/import/import-definitions';
 import { CsvImportExport, fetchAllPages, type CsvColumn } from '@/components/csv-import-export';
@@ -295,19 +296,6 @@ export function ItemsPageClient() {
   const canEditItems = hasPermission('ITEM_UPDATE');
 
   const checkedOnPage = items.filter((each) => checkedIds.has(each.id));
-  const allChecked = items.length > 0 && checkedOnPage.length === items.length;
-
-  function toggleChecked(id: string) {
-    setCheckedIds((current) => {
-      const next = new Set(current);
-
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-
-      return next;
-    });
-  }
-
   async function setPickedStatus(isActive: boolean) {
     const picked = checkedOnPage;
     const noun = picked.length === 1 ? 'item' : 'items';
@@ -525,96 +513,86 @@ export function ItemsPageClient() {
               />
             </div>
           ) : view === 'list' ? (
-            <div className="overflow-x-auto">
-              <table className={cn(tableStyles.table, 'min-w-[760px]')}>
-                <thead className={tableStyles.head}>
-                  <tr>
-                    <th className={cn(tableStyles.th, 'w-12 pr-0')}>
-                      <input
-                        aria-label="Select all items on this page"
-                        checked={allChecked}
-                        className="h-4 w-4 accent-ds-primary"
-                        onChange={() =>
-                          setCheckedIds(
-                            allChecked ? new Set() : new Set(items.map((each) => each.id)),
-                          )
-                        }
-                        ref={(input) => {
-                          if (input) {
-                            input.indeterminate = checkedOnPage.length > 0 && !allChecked;
-                          }
-                        }}
-                        type="checkbox"
+            <DataTable
+              className="min-w-[760px]"
+              columns={[
+                {
+                  cell: (item) => (
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <FoodArt
+                        categoryId={item.itemName}
+                        className="h-11 w-11 shrink-0 rounded-[14px]"
+                        name={item.itemName}
                       />
-                    </th>
-                    <th className={cn(tableStyles.th, 'min-w-56')}>Item</th>
-                    <th className={cn(tableStyles.th, 'whitespace-nowrap')}>HSN</th>
-                    <th className={cn(tableStyles.th, 'whitespace-nowrap text-right')}>
-                      Prep time
-                    </th>
-                    <th className={cn(tableStyles.th, 'whitespace-nowrap')}>Status</th>
-                    <th className={cn(tableStyles.th, 'whitespace-nowrap')}>Updated</th>
-                    <th className={cn(tableStyles.th, 'w-px')}>
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <tr
-                      className={cn(tableStyles.row, checkedIds.has(item.id) && 'bg-ds-selected')}
-                      data-record-id={item.id}
-                      key={item.id}
-                    >
-                      <td className={cn(tableStyles.td, 'pr-0')}>
-                        <input
-                          aria-label={`Select ${item.itemName}`}
-                          checked={checkedIds.has(item.id)}
-                          className="h-4 w-4 accent-ds-primary"
-                          onChange={() => toggleChecked(item.id)}
-                          type="checkbox"
-                        />
-                      </td>
-                      <td className={tableStyles.td}>
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <FoodArt
-                            categoryId={item.itemName}
-                            className="h-11 w-11 shrink-0 rounded-[14px]"
-                            name={item.itemName}
-                          />
-                          <span className="min-w-0">
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              {item.type ? <FoodTypeMarker type={item.type} /> : null}
-                              <span className="truncate text-[14.5px] font-semibold text-ds-text">
-                                {item.itemName}
-                              </span>
-                            </span>
-                            <p className={cn('mt-0.5 truncate', tableStyles.code)}>
-                              {item.itemCode}
-                            </p>
+                      <span className="min-w-0">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          {item.type ? <FoodTypeMarker type={item.type} /> : null}
+                          <span className="truncate text-[14.5px] font-semibold text-ds-text">
+                            {item.itemName}
                           </span>
                         </span>
-                      </td>
-                      <td className={cn(tableStyles.td, tableStyles.code)}>
-                        {item.hsnCode ?? '–'}
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-right text-ds-text-2 tabular-nums')}>
-                        {item.preparationTimeMinutes ? `${item.preparationTimeMinutes} min` : '–'}
-                      </td>
-                      <td className={tableStyles.td}>
-                        <ItemStatus isActive={item.isActive} />
-                      </td>
-                      <td className={cn(tableStyles.td, 'whitespace-nowrap text-ds-text-2')}>
-                        {formatDateOnly(item.updatedAt)}
-                      </td>
-                      <td className={cn(tableStyles.td, 'pr-5 text-right')}>
-                        {itemEditAction(item)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                        <p className={cn('mt-0.5 truncate', tableStyles.code)}>{item.itemCode}</p>
+                      </span>
+                    </span>
+                  ),
+                  className: 'min-w-56',
+                  header: 'Item',
+                  key: 'item',
+                  sort: 'itemName',
+                },
+                {
+                  cell: (item) => item.hsnCode ?? '–',
+                  cellClassName: tableStyles.code,
+                  className: 'whitespace-nowrap',
+                  header: 'HSN',
+                  key: 'hsn',
+                },
+                {
+                  align: 'end',
+                  cell: (item) =>
+                    item.preparationTimeMinutes ? `${item.preparationTimeMinutes} min` : '–',
+                  cellClassName: 'text-ds-text-2',
+                  className: 'whitespace-nowrap',
+                  header: 'Prep time',
+                  key: 'prep',
+                },
+                {
+                  cell: (item) => <ItemStatus isActive={item.isActive} />,
+                  className: 'whitespace-nowrap',
+                  header: 'Status',
+                  key: 'status',
+                },
+                {
+                  cell: (item) => formatDateOnly(item.updatedAt),
+                  cellClassName: 'text-ds-text-2',
+                  className: 'whitespace-nowrap',
+                  header: 'Updated',
+                  key: 'updated',
+                  sort: 'updatedAt',
+                },
+                {
+                  cell: itemEditAction,
+                  cellClassName: 'pr-5 text-right',
+                  className: 'w-px',
+                  header: 'Actions',
+                  hideHeader: true,
+                  key: 'actions',
+                },
+              ]}
+              rowKey={(item) => item.id}
+              rows={items}
+              selection={{
+                checked: checkedIds,
+                label: (item) => item.itemName,
+                noun: 'items',
+                onChange: setCheckedIds,
+              }}
+              sort={{
+                by: sortBy,
+                onChange: (field, order) => changeFilter(() => setSort(`${field}:${order}`)),
+                order: sortOrder,
+              }}
+            />
           ) : (
             <RecordCardGrid>
               {items.map((item) => (

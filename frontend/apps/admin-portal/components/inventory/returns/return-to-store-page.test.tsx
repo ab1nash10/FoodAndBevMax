@@ -17,6 +17,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   organizationApi: {
     createTransfer: vi.fn(),
     dispatchTransfer: vi.fn(),
+    listCounters: vi.fn(),
+    listCounterStock: vi.fn(),
     listRestaurants: vi.fn(),
     listRestaurantStock: vi.fn(),
     listStores: vi.fn(),
@@ -157,6 +159,51 @@ describe('returning stock to the store', () => {
         'TR-101 is saved as a draft and the stock is still at the restaurant. Stock changed, try again',
       ),
     ).toBeInTheDocument();
+  });
+
+  it('sends a counter’s batch back too, chosen under its restaurant', async () => {
+    signedIn([
+      'COUNTER_STOCK_VIEW',
+      'COUNTER_VIEW',
+      'RESTAURANT_TRANSFER_SEND',
+      'RESTAURANT_STOCK_VIEW',
+      'RESTAURANT_VIEW',
+      'STORE_VIEW',
+    ]);
+    api.listCounters.mockReturnValue(page([{ counterName: 'Counter 1', id: 'ctr-1' }]) as never);
+    api.listCounterStock.mockReturnValue(page([batch({ id: 'sb-c', locationId: 'ctr-1' })]));
+    const { user } = renderScreen(<ReturnToStorePageClient />);
+
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'From' }),
+      await screen.findByRole('option', { name: 'Counter 1' }),
+    );
+    const stock = within(
+      await screen.findByRole('region', { name: 'Stock at Cafeteria · Counter 1' }),
+    );
+    expect(await stock.findByText('Water bottle')).toBeInTheDocument();
+    expect(api.listCounters).toHaveBeenCalledWith(
+      expect.objectContaining({ restaurantId: 'rest-1' }),
+    );
+    expect(api.listCounterStock).toHaveBeenCalledWith(
+      expect.objectContaining({ itemType: 'MRP', locationId: 'ctr-1' }),
+    );
+
+    await user.type(qty('Water bottle, batch W-1'), '2');
+    await user.click(screen.getByRole('button', { name: 'Return to Main Store' }));
+
+    await waitFor(() => expect(api.dispatchTransfer).toHaveBeenCalledWith('tr-r1'));
+    expect(api.createTransfer).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceId: 'ctr-1', sourceType: 'COUNTER' }),
+    );
+  });
+
+  it('offers no counters to someone who cannot see counter stock', async () => {
+    renderScreen(<ReturnToStorePageClient />);
+    await screen.findByText('Water bottle');
+
+    expect(screen.queryByRole('combobox', { name: 'From' })).toBeNull();
+    expect(api.listCounters).not.toHaveBeenCalled();
   });
 
   it('says so when the location has no Main Store to return to', async () => {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import type { Hospital, Item, ItemCategory, ItemType } from '@aahar/api-client';
 import { AppPageHeader } from '@/components/design-system';
@@ -104,13 +104,6 @@ export function RowSwitch({
       </span>
     </span>
   );
-}
-
-/** For a cell holding a record link inside a row that opens on click: the link wins. */
-export function keepLinkClicks(event: MouseEvent) {
-  if (event.target instanceof Element && event.target.closest('a')) {
-    event.stopPropagation();
-  }
 }
 
 export { QueryState } from '@/components/location-empty-states';

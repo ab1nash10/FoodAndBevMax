@@ -277,6 +277,38 @@ describe('Rooms & tables', () => {
     expect(within(dialog).getByRole('button', { name: /Print QR/ })).toBeInTheDocument();
   });
 
+  it("asks for the site's address again each time, since this PC's changes with its network", async () => {
+    listOf([bed()]);
+    const { user } = renderScreen(<RoomsPageClient />);
+    const openQr = async () => {
+      await user.click(await screen.findByRole('button', { name: 'QR code for PG-ECO-06 (EWS)' }));
+      return screen.getByRole('dialog', { name: 'PG-ECO-06 (EWS) · R-000001' });
+    };
+
+    expect(
+      await within(await openQr()).findByRole('textbox', { name: 'Ordering link' }),
+    ).toHaveValue('https://aahar.test/fandb/order/room/r1');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          json: () => Promise.resolve({ origin: 'http://10.70.11.47:3000' }),
+          ok: true,
+        }),
+      ),
+    );
+    const dialog = await openQr();
+
+    await waitFor(() =>
+      expect(within(dialog).getByRole('textbox', { name: 'Ordering link' })).toHaveValue(
+        'http://10.70.11.47:3000/fandb/order/room/r1',
+      ),
+    );
+  });
+
   it('says so when the QR address cannot be worked out', async () => {
     listOf([bed()]);
     vi.stubGlobal(

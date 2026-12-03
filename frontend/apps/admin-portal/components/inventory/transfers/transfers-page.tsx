@@ -28,6 +28,7 @@ import { statusPresentation, type StatusTone } from '@/lib/status';
 import { useLocationContext } from '@/components/location-context';
 import { useToast } from '@/components/toast-provider';
 import { useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import { Panel, Select, Skeleton } from '@/components/ui';
 import { BulkActionBar, FilterSearch } from '@/components/ui-controls';
 import { useBreadcrumbLabel } from '@/components/breadcrumbs';
@@ -362,7 +363,6 @@ export function TransfersPageClient() {
 
   const visibleIds = transfers.map((transfer) => transfer.id);
   const checkedOnPage = visibleIds.filter((id) => checkedIds.has(id));
-  const allChecked = visibleIds.length > 0 && checkedOnPage.length === visibleIds.length;
 
   function toggleChecked(id: string) {
     setCheckedIds((current) => {
@@ -788,144 +788,145 @@ export function TransfersPageClient() {
               })}
             </ul>
           ) : null}
-          <div className={cn('overflow-x-auto', transfers.length > 0 && 'hidden sm:block')}>
-            <table className={cn(tableStyles.table, 'min-w-[760px] table-fixed')}>
-              <thead className={tableStyles.head}>
-                <tr>
-                  <th className={cn(tableStyles.th, 'w-10 pr-0')}>
-                    <input
-                      aria-label="Select all transfers on this page"
-                      checked={allChecked}
-                      className="h-4 w-4 accent-ds-primary"
-                      disabled={visibleIds.length === 0}
-                      onChange={() => setCheckedIds(allChecked ? new Set() : new Set(visibleIds))}
-                      ref={(input) => {
-                        if (input) {
-                          input.indeterminate = checkedOnPage.length > 0 && !allChecked;
-                        }
-                      }}
-                      type="checkbox"
-                    />
-                  </th>
-                  <th className={cn(tableStyles.th, 'w-[140px]')}>Transfer</th>
-                  <th className={tableStyles.th}>Route</th>
-                  <th className={cn(tableStyles.th, 'w-16 text-right')}>Lines</th>
-                  <th className={cn(tableStyles.th, 'w-[180px]')}>Status</th>
-                  <th className={cn(tableStyles.th, 'w-[132px]')}>
-                    <span className="sr-only">Next step</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {transfers.length > 0 ? (
-                  transfers.map((transfer) => {
-                    const isSelected = transfer.id === selectedTransfer?.id;
-                    const isChecked = checkedIds.has(transfer.id);
+          <div className={transfers.length > 0 ? 'hidden sm:block' : undefined}>
+            <DataTable
+              className="min-w-[760px] table-fixed"
+              columns={[
+                {
+                  cell: (transfer) => (
+                    <>
+                      <Link
+                        aria-current={transfer.id === selectedTransfer?.id ? 'true' : undefined}
+                        className={cn(
+                          tableStyles.num,
+                          'rounded-sm text-[13px] font-semibold text-ds-text hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary',
+                        )}
+                        href={hrefWith({ id: transfer.id })}
+                        id={`transfer-open-${transfer.id}`}
+                        prefetch={false}
+                        scroll={false}
+                      >
+                        {transfer.transferNumber}
+                      </Link>
+                      <span className="block text-[12px] text-ds-muted">
+                        {formatWhen(transfer.transferDate)}
+                      </span>
+                    </>
+                  ),
+                  className: 'w-[140px]',
+                  header: 'Transfer',
+                  key: 'transfer',
+                  sort: 'createdAt',
+                },
+                {
+                  cell: (transfer) => (
+                    <>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <TypeTag type={transfer.sourceType} />
+                        <RecordLink
+                          className={cn('truncate', tableStyles.title)}
+                          href={locationLink(transfer.sourceType, transfer.sourceId)}
+                        >
+                          {sourceName(transfer)}
+                        </RecordLink>
+                      </span>
+                      <span className="mt-1 flex min-w-0 items-center gap-1.5">
+                        <TypeTag type={transfer.destinationType} />
+                        <RecordLink
+                          className="truncate text-ds-text-2"
+                          href={locationLink(transfer.destinationType, transfer.destinationId)}
+                        >
+                          {restaurantName(transfer)}
+                        </RecordLink>
+                      </span>
+                    </>
+                  ),
+                  header: 'Route',
+                  key: 'route',
+                },
+                {
+                  align: 'end',
+                  cell: (transfer) => transfer.lines.length,
+                  cellClassName: cn(tableStyles.num, 'text-ds-text'),
+                  className: 'w-16',
+                  header: 'Lines',
+                  key: 'lines',
+                },
+                {
+                  cell: (transfer) => {
                     const subtext = transferSubtext(transfer);
                     const receipt = transferReceipt(transfer);
 
                     return (
-                      <tr
-                        className={cn(
-                          tableStyles.row,
-                          isSelected ? 'bg-ds-selected' : isChecked && 'bg-ds-primary-soft',
-                        )}
-                        data-record-id={transfer.id}
-                        key={transfer.id}
-                      >
-                        <td className={cn(tableStyles.td, 'pr-0')}>
-                          <input
-                            aria-label={`Select ${transfer.transferNumber}`}
-                            checked={isChecked}
-                            className="h-4 w-4 accent-ds-primary"
-                            onChange={() => toggleChecked(transfer.id)}
-                            type="checkbox"
-                          />
-                        </td>
-                        <td className={tableStyles.td}>
-                          <Link
-                            aria-current={isSelected ? 'true' : undefined}
+                      <>
+                        <StatusChip status={transfer.status} />
+                        {receipt ? <InlineProgress {...receipt} /> : null}
+                        {subtext ? (
+                          <span
                             className={cn(
-                              tableStyles.num,
-                              'rounded-sm text-[13px] font-semibold text-ds-text hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary',
+                              'mt-1 block truncate text-[12px] font-medium',
+                              subtext.className,
                             )}
-                            href={hrefWith({ id: transfer.id })}
-                            id={`transfer-open-${transfer.id}`}
-                            prefetch={false}
-                            scroll={false}
+                            title={subtext.text}
                           >
-                            {transfer.transferNumber}
-                          </Link>
-                          <span className="block text-[12px] text-ds-muted">
-                            {formatWhen(transfer.transferDate)}
+                            {subtext.text}
                           </span>
-                        </td>
-                        <td className={tableStyles.td}>
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <TypeTag type={transfer.sourceType} />
-                            <RecordLink
-                              className={cn('truncate', tableStyles.title)}
-                              href={locationLink(transfer.sourceType, transfer.sourceId)}
-                            >
-                              {sourceName(transfer)}
-                            </RecordLink>
-                          </span>
-                          <span className="mt-1 flex min-w-0 items-center gap-1.5">
-                            <TypeTag type={transfer.destinationType} />
-                            <RecordLink
-                              className="truncate text-ds-text-2"
-                              href={locationLink(transfer.destinationType, transfer.destinationId)}
-                            >
-                              {restaurantName(transfer)}
-                            </RecordLink>
-                          </span>
-                        </td>
-                        <td
-                          className={cn(tableStyles.td, tableStyles.num, 'text-right text-ds-text')}
-                        >
-                          {transfer.lines.length}
-                        </td>
-                        <td className={tableStyles.td}>
-                          <StatusChip status={transfer.status} />
-                          {receipt ? <InlineProgress {...receipt} /> : null}
-                          {subtext ? (
-                            <span
-                              className={cn(
-                                'mt-1 block truncate text-[12px] font-medium',
-                                subtext.className,
-                              )}
-                              title={subtext.text}
-                            >
-                              {subtext.text}
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className={cn(tableStyles.td, 'pr-3 text-right')}>
-                          {/* What the row waits on, in plain view: the receiver acknowledges it. */}
-                          {transfer.status === 'PENDING_ACKNOWLEDGEMENT' && canAcknowledge ? (
-                            <Link
-                              aria-label={`Acknowledge ${transfer.transferNumber}`}
-                              className="inline-flex h-8 items-center rounded-full bg-ds-primary-soft px-3 text-[12.5px] font-semibold whitespace-nowrap text-ds-link transition-colors duration-150 hover:bg-ds-primary hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
-                              href={`/inventory/transfers/${transfer.id}/acknowledge`}
-                            >
-                              Acknowledge
-                            </Link>
-                          ) : null}
-                        </td>
-                      </tr>
+                        ) : null}
+                      </>
                     );
-                  })
-                ) : (
-                  <QueryState
-                    colSpan={6}
-                    error={transfersQuery.error}
-                    isError={transfersQuery.isError}
-                    isLoading={transfersQuery.isLoading}
-                    label="transfers"
-                  />
-                )}
-              </tbody>
-            </table>
+                  },
+                  className: 'w-[180px]',
+                  header: 'Status',
+                  key: 'status',
+                },
+                {
+                  // What the row waits on, in plain view: the receiver acknowledges it.
+                  cell: (transfer) =>
+                    transfer.status === 'PENDING_ACKNOWLEDGEMENT' && canAcknowledge ? (
+                      <Link
+                        aria-label={`Acknowledge ${transfer.transferNumber}`}
+                        className="inline-flex h-8 items-center rounded-full bg-ds-primary-soft px-3 text-[12.5px] font-semibold whitespace-nowrap text-ds-link transition-colors duration-150 hover:bg-ds-primary hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
+                        href={`/inventory/transfers/${transfer.id}/acknowledge`}
+                      >
+                        Acknowledge
+                      </Link>
+                    ) : null,
+                  cellClassName: 'pr-3 text-right',
+                  className: 'w-[132px]',
+                  header: 'Next step',
+                  hideHeader: true,
+                  key: 'next',
+                },
+              ]}
+              placeholder={(colSpan) => (
+                <QueryState
+                  colSpan={colSpan}
+                  error={transfersQuery.error}
+                  isError={transfersQuery.isError}
+                  isLoading={transfersQuery.isLoading}
+                  label="transfers"
+                />
+              )}
+              // The open transfer stands out from ticked ones, as on phones.
+              rowClassName={(transfer) =>
+                transfer.id === selectedTransfer?.id
+                  ? 'bg-ds-selected'
+                  : checkedIds.has(transfer.id) && 'bg-ds-primary-soft'
+              }
+              rowKey={(transfer) => transfer.id}
+              rows={transfers}
+              selection={{
+                checked: checkedIds,
+                label: (transfer) => transfer.transferNumber,
+                noun: 'transfers',
+                onChange: setCheckedIds,
+              }}
+              sort={{
+                by: 'createdAt',
+                onChange: (_by, order) => changeFilter(() => setSortOrder(order)),
+                order: sortOrder,
+              }}
+            />
           </div>
           <ListPager
             onLimitChange={setLimit}

@@ -14,12 +14,12 @@ import { useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import {
   AppPageHeader,
   DateTimeCell,
   EmptyState,
   ListPager,
-  TableSkeletonRows,
   tableStyles,
 } from '@/components/design-system';
 import { useRestaurants } from '@/components/inventory/shared/utils';
@@ -267,143 +267,157 @@ export function ErpPostingPageClient() {
             }}
           />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'table-fixed')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[132px]')}>Sent</th>
-                <th className={tableStyles.th}>Restaurant</th>
-                <th className={cn(tableStyles.th, 'w-[120px]')}>Business day</th>
-                <th className={cn(tableStyles.th, 'w-[132px]')}>Status</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[110px]')}>Bills</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[15%]')}>By</th>
-                <th className={cn(tableStyles.th, 'w-[230px] text-right')}>Files</th>
-              </tr>
-            </thead>
-            <tbody>
-              {query.isPending ? (
-                <TableSkeletonRows
-                  cells={[
-                    undefined,
-                    undefined,
-                    undefined,
-                    tableStyles.phoneHidden,
-                    tableStyles.phoneHidden,
-                    undefined,
-                  ]}
-                />
-              ) : query.isError ? (
-                <tr>
-                  <td className="p-6 text-sm text-ds-status-bad-fg" colSpan={7} role="alert">
-                    {getApiErrorMessage(query.error)}
-                  </td>
-                </tr>
-              ) : rows.length === 0 ? (
-                <tr>
-                  <td className="p-4" colSpan={7}>
-                    <EmptyState
-                      description={
-                        activeFilters
-                          ? 'Try other filters.'
-                          : 'Each day sent to the ERP is listed here.'
-                      }
-                      icon={Send}
-                      title="Nothing sent yet"
-                    />
-                  </td>
-                </tr>
-              ) : (
-                rows.map((posting) => {
-                  const shown = erpStatus(posting.status);
-                  const busy = (kind: string) => downloading === `${posting.id}:${kind}`;
+        <DataTable
+          className="table-fixed"
+          columns={[
+            {
+              cell: (posting) => <DateTimeCell value={posting.createdAt} />,
+              className: 'w-[132px]',
+              header: 'Sent',
+              key: 'sent',
+            },
+            {
+              cell: (posting) => (
+                <>
+                  <span className="block truncate font-semibold text-ds-text">
+                    {posting.restaurantName ?? '—'}
+                  </span>
+                  {posting.error ? (
+                    <span
+                      className="line-clamp-2 text-[12px] text-ds-status-bad-fg"
+                      title={posting.error}
+                    >
+                      {posting.error}
+                    </span>
+                  ) : null}
+                </>
+              ),
+              header: 'Restaurant',
+              key: 'restaurant',
+            },
+            {
+              cell: (posting) => dayFormat.format(new Date(`${posting.businessDate}T00:00:00Z`)),
+              className: 'w-[120px]',
+              header: 'Business day',
+              key: 'day',
+            },
+            {
+              cell: (posting) => {
+                const shown = erpStatus(posting.status);
 
-                  return (
-                    <tr className="border-t border-ds-divider align-top" key={posting.id}>
-                      <td className={tableStyles.td}>
-                        <DateTimeCell value={posting.createdAt} />
-                      </td>
-                      <td className={tableStyles.td}>
-                        <span className="block truncate font-semibold text-ds-text">
-                          {posting.restaurantName ?? '—'}
-                        </span>
-                        {posting.error ? (
-                          <span
-                            className="line-clamp-2 text-[12px] text-ds-status-bad-fg"
-                            title={posting.error}
-                          >
-                            {posting.error}
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className={tableStyles.td}>
-                        {dayFormat.format(new Date(`${posting.businessDate}T00:00:00Z`))}
-                      </td>
-                      <td className={tableStyles.td}>
-                        <Badge className="normal-case" variant={shown.tone}>
-                          {shown.label}
-                        </Badge>
-                      </td>
-                      <td className={cn(tableStyles.td, tableStyles.phoneHidden, 'tabular-nums')}>
-                        {posting.billCount} bills
-                        <span className="block text-[12px] text-ds-muted">
-                          {posting.rowCount} lines
-                        </span>
-                      </td>
-                      <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                        <span className="block truncate">{posting.sentByName ?? '—'}</span>
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-right')}>
-                        <div className="flex flex-wrap justify-end gap-1.5">
-                          <Button
-                            aria-label={`Log file for ${posting.restaurantName ?? 'this send'}`}
-                            disabled={busy('log')}
-                            onClick={() => void download(posting, 'log')}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                          >
-                            <FileText aria-hidden="true" className="h-4 w-4" />
-                            Log
-                          </Button>
-                          {posting.rowCount > 0 ? (
-                            <Button
-                              aria-label={`Excel data for ${posting.restaurantName ?? 'this send'}`}
-                              disabled={busy('excel')}
-                              onClick={() => void download(posting, 'excel')}
-                              size="sm"
-                              type="button"
-                              variant="outline"
-                            >
-                              <FileSpreadsheet aria-hidden="true" className="h-4 w-4" />
-                              Excel
-                            </Button>
-                          ) : null}
-                          {canSend && enabled && posting.status === 'FAILED' ? (
-                            <Button
-                              disabled={send.isPending}
-                              onClick={() =>
-                                void sendDay({
-                                  businessDate: posting.businessDate,
-                                  hospitalId: posting.hospitalId,
-                                  restaurantId: posting.restaurantId,
-                                })
-                              }
-                              size="sm"
-                              type="button"
-                              variant="outline"
-                            >
-                              Retry
-                            </Button>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                return (
+                  <Badge className="normal-case" variant={shown.tone}>
+                    {shown.label}
+                  </Badge>
+                );
+              },
+              className: 'w-[132px]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (posting) => (
+                <>
+                  {posting.billCount} bills
+                  <span className="block text-[12px] text-ds-muted">{posting.rowCount} lines</span>
+                </>
+              ),
+              cellClassName: 'tabular-nums',
+              className: cn(tableStyles.phoneHidden, 'w-[110px]'),
+              header: 'Bills',
+              key: 'bills',
+            },
+            {
+              cell: (posting) => (
+                <span className="block truncate">{posting.sentByName ?? '—'}</span>
+              ),
+              className: cn(tableStyles.phoneHidden, 'w-[15%]'),
+              header: 'By',
+              key: 'by',
+            },
+            {
+              align: 'end',
+              cell: (posting) => {
+                const busy = (kind: string) => downloading === `${posting.id}:${kind}`;
+
+                return (
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    <Button
+                      aria-label={`Log file for ${posting.restaurantName ?? 'this send'}`}
+                      disabled={busy('log')}
+                      onClick={() => void download(posting, 'log')}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      <FileText aria-hidden="true" className="h-4 w-4" />
+                      Log
+                    </Button>
+                    {posting.rowCount > 0 ? (
+                      <Button
+                        aria-label={`Excel data for ${posting.restaurantName ?? 'this send'}`}
+                        disabled={busy('excel')}
+                        onClick={() => void download(posting, 'excel')}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <FileSpreadsheet aria-hidden="true" className="h-4 w-4" />
+                        Excel
+                      </Button>
+                    ) : null}
+                    {canSend && enabled && posting.status === 'FAILED' ? (
+                      <Button
+                        disabled={send.isPending}
+                        onClick={() =>
+                          void sendDay({
+                            businessDate: posting.businessDate,
+                            hospitalId: posting.hospitalId,
+                            restaurantId: posting.restaurantId,
+                          })
+                        }
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        Retry
+                      </Button>
+                    ) : null}
+                  </div>
+                );
+              },
+              className: 'w-[230px]',
+              header: 'Files',
+              key: 'files',
+            },
+          ]}
+          loading={query.isPending}
+          placeholder={(colSpan) =>
+            query.isError ? (
+              <tr>
+                <td className="p-6 text-sm text-ds-status-bad-fg" colSpan={colSpan} role="alert">
+                  {getApiErrorMessage(query.error)}
+                </td>
+              </tr>
+            ) : (
+              <tr>
+                <td className="p-4" colSpan={colSpan}>
+                  <EmptyState
+                    description={
+                      activeFilters
+                        ? 'Try other filters.'
+                        : 'Each day sent to the ERP is listed here.'
+                    }
+                    icon={Send}
+                    title="Nothing sent yet"
+                  />
+                </td>
+              </tr>
+            )
+          }
+          rowKey={(posting) => posting.id}
+          rows={rows}
+        />
         {query.data ? (
           <ListPager
             limit={limit}

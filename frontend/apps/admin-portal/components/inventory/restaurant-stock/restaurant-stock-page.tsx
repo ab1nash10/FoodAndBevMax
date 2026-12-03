@@ -17,6 +17,7 @@ import type {
   StockBalanceStatus,
 } from '@aahar/api-client';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import {
   FilterField,
   FiltersMenu,
@@ -362,148 +363,154 @@ export function RestaurantStockPageClient() {
             </IfCanOpen>
           </div>
         ) : null}
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'table-fixed sm:min-w-[900px]')}>
-            <thead className={tableStyles.head}>
-              {/* Phones: only item, available and status; the item names its batch and restaurant. */}
-              <tr>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[19%]')}>
-                  Restaurant
-                </th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[10%]')}>Source</th>
-                <th className={cn(tableStyles.th, 'sm:w-[23%]')}>Item</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[14%]')}>Batch</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[12%]')}>
-                  Expiry / date
-                </th>
-                <th className={cn(tableStyles.th, 'w-24 text-right sm:w-[10%]')}>Available</th>
-                <th className={cn(tableStyles.th, 'w-[120px] sm:w-[12%]')}>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((stock) => {
-                  const low = lowByKey.get(`${stock.locationId}:${stock.itemId}`);
+        {/* Phones: only item, available and status; the item names its batch and restaurant. */}
+        <DataTable
+          className="table-fixed sm:min-w-[900px]"
+          columns={[
+            {
+              cell: (stock) => (
+                <>
+                  <RecordLink
+                    className={cn('block truncate', tableStyles.title)}
+                    href={locationHref(
+                      stock.location.type,
+                      stock.location.code || stock.location.name,
+                    )}
+                  >
+                    {stock.location.name}
+                  </RecordLink>
+                  <p className={cn('truncate', tableStyles.code)}>{stock.location.code}</p>
+                </>
+              ),
+              className: cn(tableStyles.phoneHidden, 'w-[19%]'),
+              header: 'Restaurant',
+              key: 'restaurant',
+            },
+            {
+              cell: (stock) => (
+                <span className="inline-flex h-6 items-center rounded-full bg-ds-status-info-bg px-2.5 text-xs font-medium text-ds-status-info-fg">
+                  {stock.itemType === 'READYMADE' ? 'Kitchen' : 'Store'}
+                </span>
+              ),
+              className: cn(tableStyles.phoneHidden, 'w-[10%]'),
+              header: 'Source',
+              key: 'source',
+            },
+            {
+              cell: (stock) => {
+                const low = lowByKey.get(`${stock.locationId}:${stock.itemId}`);
 
-                  return (
-                    <tr
-                      className="row-accent border-t border-ds-divider transition-colors hover:bg-ds-selected"
-                      data-record-id={stock.id}
-                      key={stock.id}
-                    >
-                      <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                        <RecordLink
-                          className={cn('block truncate', tableStyles.title)}
-                          href={locationHref(
-                            stock.location.type,
-                            stock.location.code || stock.location.name,
-                          )}
-                        >
-                          {stock.location.name}
-                        </RecordLink>
-                        <p className={cn('truncate', tableStyles.code)}>{stock.location.code}</p>
-                      </td>
-                      <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                        <span className="inline-flex h-6 items-center rounded-full bg-ds-status-info-bg px-2.5 text-xs font-medium text-ds-status-info-fg">
-                          {stock.itemType === 'READYMADE' ? 'Kitchen' : 'Store'}
-                        </span>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <span className="flex items-start gap-3">
-                          <RecordAvatar foodType={stock.item.type} name={stock.item.itemName} />
-                          <span className="min-w-0 flex-1">
-                            <RecordLink
-                              className={cn('block break-words sm:truncate', tableStyles.title)}
-                              href={recordHref('/masters/items', { id: stock.item.id })}
+                return (
+                  <span className="flex items-start gap-3">
+                    <RecordAvatar foodType={stock.item.type} name={stock.item.itemName} />
+                    <span className="min-w-0 flex-1">
+                      <RecordLink
+                        className={cn('block break-words sm:truncate', tableStyles.title)}
+                        href={recordHref('/masters/items', { id: stock.item.id })}
+                      >
+                        {stock.item.itemName}
+                      </RecordLink>
+                      <p className={cn('truncate', tableStyles.code)}>{stock.item.itemCode}</p>
+                      <p className="truncate text-[12px] text-ds-muted sm:hidden">
+                        {stock.batchNumber ?? 'No batch'} · {stock.location.name}
+                      </p>
+                      {low ? (
+                        <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <Chip className={levelChip[low.level].className}>
+                            {levelChip[low.level].label}
+                          </Chip>
+                          <IfCanOpen href="/inventory/transfers/new">
+                            <Link
+                              className="text-xs font-semibold text-ds-link hover:underline"
+                              href={sendFromStoreHref('RESTAURANT', [low], coverDays)}
                             >
-                              {stock.item.itemName}
-                            </RecordLink>
-                            <p className={cn('truncate', tableStyles.code)}>
-                              {stock.item.itemCode}
-                            </p>
-                            <p className="truncate text-[12px] text-ds-muted sm:hidden">
-                              {stock.batchNumber ?? 'No batch'} · {stock.location.name}
-                            </p>
-                            {low ? (
-                              <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <Chip className={levelChip[low.level].className}>
-                                  {levelChip[low.level].label}
-                                </Chip>
-                                <IfCanOpen href="/inventory/transfers/new">
-                                  <Link
-                                    className="text-xs font-semibold text-ds-link hover:underline"
-                                    href={sendFromStoreHref('RESTAURANT', [low], coverDays)}
-                                  >
-                                    Send from store
-                                  </Link>
-                                </IfCanOpen>
-                              </span>
-                            ) : null}
-                          </span>
+                              Send from store
+                            </Link>
+                          </IfCanOpen>
                         </span>
-                      </td>
-                      <td
-                        className={cn(
-                          tableStyles.td,
-                          tableStyles.code,
-                          tableStyles.phoneHidden,
-                          'truncate',
-                        )}
-                      >
-                        {stock.batchNumber ?? 'No batch'}
-                      </td>
-                      <td
-                        className={cn(
-                          tableStyles.td,
-                          tableStyles.phoneHidden,
-                          'whitespace-nowrap text-ds-muted',
-                        )}
-                      >
-                        {stock.itemType === 'READYMADE'
-                          ? formatDateOnly(stock.businessDate)
-                          : formatDateOnly(stock.expiryDate)}
-                      </td>
-                      <td
-                        className={cn(
-                          tableStyles.td,
-                          tableStyles.num,
-                          'text-right font-semibold text-ds-text',
-                        )}
-                      >
-                        {stock.availableQty.toFixed(3)}
-                      </td>
-                      <td className={tableStyles.td}>
-                        <StatusChip status={stock.status} />
-                        <span className="mt-1 block">
-                          <DiscardBatchButton
-                            batch={{
-                              availableQty: stock.availableQty,
-                              batchNumber: stock.batchNumber,
-                              expiryDate: stock.expiryDate,
-                              itemName: stock.item.itemName,
-                              locationName: stock.location.name,
-                              stockBalanceId: stock.id,
-                            }}
-                            onDiscard={setDiscarding}
-                          />
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <QueryState
-                  colSpan={columns}
-                  error={stockQuery.error}
-                  isError={stockQuery.isError}
-                  isLoading={stockQuery.isLoading}
-                  hint="Stock arrives when a restaurant acknowledges a transfer, or nothing matches the filters."
-                  label="restaurant stock"
-                />
-              )}
-            </tbody>
-          </table>
-        </div>
+                      ) : null}
+                    </span>
+                  </span>
+                );
+              },
+              className: 'sm:w-[23%]',
+              header: 'Item',
+              key: 'item',
+            },
+            {
+              cell: (stock) => stock.batchNumber ?? 'No batch',
+              cellClassName: cn(tableStyles.code, 'truncate'),
+              className: cn(tableStyles.phoneHidden, 'w-[14%]'),
+              header: 'Batch',
+              key: 'batch',
+            },
+            {
+              cell: (stock) =>
+                stock.itemType === 'READYMADE'
+                  ? formatDateOnly(stock.businessDate)
+                  : formatDateOnly(stock.expiryDate),
+              cellClassName: 'whitespace-nowrap text-ds-muted',
+              className: cn(tableStyles.phoneHidden, 'w-[12%]'),
+              header: 'Expiry / date',
+              key: 'expiry',
+              sort: 'expiryDate',
+            },
+            {
+              align: 'end',
+              cell: (stock) => stock.availableQty.toFixed(3),
+              cellClassName: cn(tableStyles.num, 'font-semibold text-ds-text'),
+              className: 'w-24 sm:w-[10%]',
+              header: 'Available',
+              key: 'available',
+              sort: 'availableQty',
+            },
+            {
+              cell: (stock) => (
+                <>
+                  <StatusChip status={stock.status} />
+                  <span className="mt-1 block">
+                    <DiscardBatchButton
+                      batch={{
+                        availableQty: stock.availableQty,
+                        batchNumber: stock.batchNumber,
+                        expiryDate: stock.expiryDate,
+                        itemName: stock.item.itemName,
+                        locationName: stock.location.name,
+                        stockBalanceId: stock.id,
+                      }}
+                      onDiscard={setDiscarding}
+                    />
+                  </span>
+                </>
+              ),
+              className: 'w-[120px] sm:w-[12%]',
+              header: 'Status',
+              key: 'status',
+            },
+          ]}
+          // The visible column count, not the slot's: phones hide four of the seven.
+          placeholder={() => (
+            <QueryState
+              colSpan={columns}
+              error={stockQuery.error}
+              isError={stockQuery.isError}
+              isLoading={stockQuery.isLoading}
+              hint="Stock arrives when a restaurant acknowledges a transfer, or nothing matches the filters."
+              label="restaurant stock"
+            />
+          )}
+          rowKey={(stock) => stock.id}
+          rows={items}
+          sort={{
+            by: sortBy,
+            onChange: (field, order) => {
+              setSortBy(field);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}

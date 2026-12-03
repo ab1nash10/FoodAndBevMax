@@ -14,6 +14,7 @@ import type {
 } from '@aahar/api-client';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import {
   FilterChips,
   FilterField,
@@ -38,7 +39,6 @@ import { locationHref, recordHref } from '@/lib/navigation';
 import {
   ActiveFilterSelect,
   HospitalFilterSelect,
-  keepLinkClicks,
   MappingFormFields,
   PageHeader,
   PaginationControls,
@@ -644,115 +644,145 @@ export function KitchenItemsPageClient({
             ))}
           </RecordCardGrid>
         ) : (
-          <div className="overflow-x-auto">
-            <table className={cn(tableStyles.table, 'phone-cards min-w-[900px] table-fixed')}>
-              <thead className={tableStyles.head}>
-                <tr>
-                  <th className={cn(tableStyles.th, 'w-[21%]')}>Item</th>
-                  <th className={cn(tableStyles.th, 'w-[10%]')}>Type</th>
-                  <th className={cn(tableStyles.th, 'w-[16%]')}>Kitchen</th>
-                  <th className={cn(tableStyles.th, 'w-[14%]')}>Location</th>
-                  <th className={cn(tableStyles.th, 'w-[11%]')}>Category</th>
-                  <th className={cn(tableStyles.th, 'w-[11%]')}>Updated</th>
-                  <th className={cn(tableStyles.th, 'w-[12%]')}>Status</th>
-                  <th className={cn(tableStyles.th, 'w-[5%]')}>
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {mappings.length > 0 ? (
-                  mappings.map((mapping) => (
-                    <tr className={tableStyles.row} data-record-id={mapping.id} key={mapping.id}>
-                      <td className={tableStyles.td} onClick={keepLinkClicks}>
-                        <span className="flex min-w-0 items-center gap-3">
-                          <RecordAvatar foodType={mapping.item.type} name={mapping.item.itemName} />
-                          <span className="flex min-w-0 flex-col gap-0.5">
-                            <RecordLink
-                              className={cn('truncate', tableStyles.title)}
-                              href={recordHref('/masters/items', { id: mapping.item.id })}
-                            >
-                              {mapping.item.itemName}
-                            </RecordLink>
-                            <span className={cn('truncate', tableStyles.code)}>
-                              {mapping.item.itemCode}
-                            </span>
-                          </span>
-                        </span>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <KitchenTypeBadge type={mapping.item.itemType} />
-                      </td>
-                      <td className={tableStyles.td} onClick={keepLinkClicks}>
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <RecordLink
-                            className="truncate font-medium text-ds-text-2"
-                            href={locationHref(
-                              'KITCHEN',
-                              mapping.kitchen.kitchenCode || mapping.kitchen.kitchenName,
-                            )}
-                          >
-                            {mapping.kitchen.kitchenName}
-                          </RecordLink>
-                          <span className={cn('truncate', tableStyles.code)}>
-                            {mapping.kitchen.kitchenCode}
-                          </span>
-                        </span>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className="truncate text-ds-text-2">
-                            {mapping.kitchen.hospital.hospitalName}
-                          </span>
-                          <span className={cn('truncate', tableStyles.code)}>
-                            {mapping.kitchen.hospital.hospitalCode}
-                          </span>
-                        </span>
-                      </td>
-                      <td className={cn(tableStyles.td, 'truncate text-ds-text-2')}>
-                        {mapping.category?.categoryName ?? '—'}
-                      </td>
-                      <td className={tableStyles.td}>
-                        <DateTimeCell value={mapping.updatedAt} />
-                      </td>
-                      <td className={tableStyles.td}>
-                        <RowSwitch
-                          ariaLabel={`${mapping.item.itemName} in ${mapping.kitchen.kitchenName} active`}
-                          checked={mapping.isActive}
-                          disabled={toggleMappingStatusMutation.isPending || !canEdit}
-                          offLabel="Inactive"
-                          onChange={() => void toggleMappingStatus(mapping)}
-                          onLabel="Active"
-                        />
-                      </td>
-                      <td className={cn(tableStyles.td, 'pr-3')}>
-                        <span className="flex justify-end">
-                          {canEdit ? (
-                            <RowAction
-                              icon={Pencil}
-                              label={`Edit ${mapping.item.itemName} in ${mapping.kitchen.kitchenName}`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                startEditingMapping(mapping);
-                              }}
-                            />
-                          ) : null}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <QueryState
-                    colSpan={7}
-                    error={mappingsQuery.error}
-                    isError={mappingsQuery.isError}
-                    isLoading={mappingsQuery.isLoading}
-                    label="kitchen item mappings"
+          <DataTable
+            className="phone-cards min-w-[900px] table-fixed"
+            columns={[
+              {
+                cell: (mapping) => (
+                  <span className="flex min-w-0 items-center gap-3">
+                    <RecordAvatar foodType={mapping.item.type} name={mapping.item.itemName} />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <RecordLink
+                        className={cn('truncate', tableStyles.title)}
+                        href={recordHref('/masters/items', { id: mapping.item.id })}
+                      >
+                        {mapping.item.itemName}
+                      </RecordLink>
+                      <span className={cn('truncate', tableStyles.code)}>
+                        {mapping.item.itemCode}
+                      </span>
+                    </span>
+                  </span>
+                ),
+                className: 'w-[21%]',
+                header: 'Item',
+                key: 'item',
+              },
+              {
+                cell: (mapping) => <KitchenTypeBadge type={mapping.item.itemType} />,
+                className: 'w-[10%]',
+                header: 'Type',
+                key: 'type',
+              },
+              {
+                cell: (mapping) => (
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <RecordLink
+                      className="truncate font-medium text-ds-text-2"
+                      href={locationHref(
+                        'KITCHEN',
+                        mapping.kitchen.kitchenCode || mapping.kitchen.kitchenName,
+                      )}
+                    >
+                      {mapping.kitchen.kitchenName}
+                    </RecordLink>
+                    <span className={cn('truncate', tableStyles.code)}>
+                      {mapping.kitchen.kitchenCode}
+                    </span>
+                  </span>
+                ),
+                className: 'w-[16%]',
+                header: 'Kitchen',
+                key: 'kitchen',
+              },
+              {
+                cell: (mapping) => (
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-ds-text-2">
+                      {mapping.kitchen.hospital.hospitalName}
+                    </span>
+                    <span className={cn('truncate', tableStyles.code)}>
+                      {mapping.kitchen.hospital.hospitalCode}
+                    </span>
+                  </span>
+                ),
+                className: 'w-[14%]',
+                header: 'Location',
+                key: 'location',
+              },
+              {
+                cell: (mapping) => mapping.category?.categoryName ?? '—',
+                cellClassName: 'truncate text-ds-text-2',
+                className: 'w-[11%]',
+                header: 'Category',
+                key: 'category',
+              },
+              {
+                cell: (mapping) => <DateTimeCell value={mapping.updatedAt} />,
+                className: 'w-[11%]',
+                header: 'Updated',
+                key: 'updated',
+                sort: 'updatedAt',
+              },
+              {
+                cell: (mapping) => (
+                  <RowSwitch
+                    ariaLabel={`${mapping.item.itemName} in ${mapping.kitchen.kitchenName} active`}
+                    checked={mapping.isActive}
+                    disabled={toggleMappingStatusMutation.isPending || !canEdit}
+                    offLabel="Inactive"
+                    onChange={() => void toggleMappingStatus(mapping)}
+                    onLabel="Active"
                   />
-                )}
-              </tbody>
-            </table>
-          </div>
+                ),
+                className: 'w-[12%]',
+                header: 'Status',
+                key: 'status',
+                sort: 'isActive',
+              },
+              {
+                cell: (mapping) => (
+                  <span className="flex justify-end">
+                    {canEdit ? (
+                      <RowAction
+                        icon={Pencil}
+                        label={`Edit ${mapping.item.itemName} in ${mapping.kitchen.kitchenName}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          startEditingMapping(mapping);
+                        }}
+                      />
+                    ) : null}
+                  </span>
+                ),
+                cellClassName: 'pr-3',
+                className: 'w-[5%]',
+                header: 'Actions',
+                hideHeader: true,
+                key: 'actions',
+              },
+            ]}
+            placeholder={(colSpan) => (
+              <QueryState
+                colSpan={colSpan}
+                error={mappingsQuery.error}
+                isError={mappingsQuery.isError}
+                isLoading={mappingsQuery.isLoading}
+                label="kitchen item mappings"
+              />
+            )}
+            rowKey={(mapping) => mapping.id}
+            rows={mappings}
+            sort={{
+              by: sortBy,
+              onChange: (field, order) => {
+                setSortBy(field);
+                setSortOrder(order);
+                setPage(1);
+              },
+              order: sortOrder,
+            }}
+          />
         )}
         <PaginationControls
           onLimitChange={setLimit}

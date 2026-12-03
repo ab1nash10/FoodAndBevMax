@@ -17,6 +17,7 @@ import {
   RefreshButton,
   SortControl,
 } from '@/components/list-toolbar';
+import { DataTable } from '@/components/data-table';
 import { DateTimeCell, tableStyles } from '@/components/design-system';
 import { useLocationContext } from '@/components/location-context';
 import { Input, Panel, Select } from '@/components/ui';
@@ -462,127 +463,159 @@ export function StockLedgersPageClient() {
           <RefreshButton onClick={() => void ledgersQuery.refetch()} />
           <ClearFiltersButton active={hasFilters} onClear={clearFilters} />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-[1040px] table-fixed')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[16%]')}>Location</th>
-                <th className={cn(tableStyles.th, 'w-[16%]')}>Item</th>
-                <th className={cn(tableStyles.th, 'w-[13%]')}>Transaction</th>
-                <th className={cn(tableStyles.th, 'w-[11%]')}>Reference</th>
-                <th className={cn(tableStyles.th, 'w-[8%] text-right')}>Qty in</th>
-                <th className={cn(tableStyles.th, 'w-[8%] text-right')}>Qty out</th>
-                <th className={cn(tableStyles.th, 'w-[8%] text-right')}>Balance</th>
-                <th className={cn(tableStyles.th, 'w-[8%]')}>Batch</th>
-                <th className={cn(tableStyles.th, 'w-[12%]')}>Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ledgers.length > 0 ? (
-                ledgers.map((ledger: StockLedger) => (
-                  <tr
-                    className="border-t border-ds-divider transition-colors hover:bg-ds-selected"
-                    data-record-id={ledger.id}
-                    key={ledger.id}
+        <DataTable
+          className="phone-cards min-w-[1040px] table-fixed"
+          columns={[
+            {
+              cell: (ledger) => (
+                <>
+                  <RecordLink
+                    className={cn('block truncate', tableStyles.title)}
+                    href={locationHref(
+                      ledger.locationType,
+                      ledger.location.code || ledger.location.name,
+                    )}
                   >
-                    <td className={tableStyles.td}>
-                      <RecordLink
-                        className={cn('block truncate', tableStyles.title)}
-                        href={locationHref(
-                          ledger.locationType,
-                          ledger.location.code || ledger.location.name,
-                        )}
-                      >
-                        {ledger.location.name}
-                      </RecordLink>
-                      <p className="truncate text-[12px] text-ds-muted">
-                        {formatEnum(ledger.locationType)} ·{' '}
-                        <span className="font-mono">{ledger.location.code ?? '—'}</span>
-                      </p>
-                    </td>
-                    <td className={tableStyles.td}>
-                      <RecordLink
-                        className={cn('block truncate', tableStyles.title)}
-                        href={recordHref('/masters/items', { id: ledger.item.id })}
-                      >
-                        {ledger.item.itemName}
-                      </RecordLink>
-                      <p className={cn('truncate', tableStyles.code)}>{ledger.item.itemCode}</p>
-                    </td>
-                    <td className={tableStyles.td}>
-                      <span
-                        className="inline-flex min-h-6 max-w-full items-center rounded-full bg-ds-status-info-bg px-2.5 py-0.5 text-xs font-medium text-ds-status-info-fg"
-                        title={transactionLabel(ledger.transactionType)}
-                      >
-                        <span className="truncate">
-                          {shortTransactionLabels[ledger.transactionType] ??
-                            transactionLabel(ledger.transactionType)}
-                        </span>
-                      </span>
-                    </td>
-                    <td className={cn(tableStyles.td, 'truncate text-ds-text-2')}>
-                      <ReferenceCell ledger={ledger} />
-                    </td>
-                    <td
-                      className={cn(
-                        tableStyles.td,
-                        tableStyles.num,
-                        'text-right',
-                        ledger.qtyIn > 0 ? 'font-semibold text-ds-status-ok-fg' : 'text-ds-muted',
-                      )}
-                    >
-                      {ledger.qtyIn.toFixed(3)}
-                    </td>
-                    <td
-                      className={cn(
-                        tableStyles.td,
-                        tableStyles.num,
-                        'text-right',
-                        ledger.qtyOut > 0 ? 'font-semibold text-ds-status-bad-fg' : 'text-ds-muted',
-                      )}
-                    >
-                      {ledger.qtyOut.toFixed(3)}
-                    </td>
-                    <td
-                      className={cn(
-                        tableStyles.td,
-                        tableStyles.num,
-                        'text-right font-semibold text-ds-text',
-                      )}
-                    >
-                      {ledger.balanceAfter.toFixed(3)}
-                    </td>
-                    <td className={cn(tableStyles.td, tableStyles.code, 'truncate')}>
-                      {ledger.batchNumber ?? '—'}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <DateTimeCell
-                        // Only when it is not the transaction's own day, e.g. a backdated entry.
-                        note={
-                          formatDateOnly(ledger.businessDate) !==
-                          formatDateOnly(ledger.transactionDateTime)
-                            ? `business date ${formatDateOnly(ledger.businessDate)}`
-                            : undefined
-                        }
-                        title={`Business date ${formatDateOnly(ledger.businessDate)}`}
-                        value={ledger.transactionDateTime}
-                      />
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <QueryState
-                  colSpan={9}
-                  error={ledgersQuery.error}
-                  isError={ledgersQuery.isError}
-                  isLoading={ledgersQuery.isLoading}
-                  hint="Every GRN, transfer and production posted here is recorded, or nothing matches the filters."
-                  label="stock ledgers"
+                    {ledger.location.name}
+                  </RecordLink>
+                  <p className="truncate text-[12px] text-ds-muted">
+                    {formatEnum(ledger.locationType)} ·{' '}
+                    <span className="font-mono">{ledger.location.code ?? '—'}</span>
+                  </p>
+                </>
+              ),
+              className: 'w-[16%]',
+              header: 'Location',
+              key: 'location',
+            },
+            {
+              cell: (ledger) => (
+                <>
+                  <RecordLink
+                    className={cn('block truncate', tableStyles.title)}
+                    href={recordHref('/masters/items', { id: ledger.item.id })}
+                  >
+                    {ledger.item.itemName}
+                  </RecordLink>
+                  <p className={cn('truncate', tableStyles.code)}>{ledger.item.itemCode}</p>
+                </>
+              ),
+              className: 'w-[16%]',
+              header: 'Item',
+              key: 'item',
+            },
+            {
+              cell: (ledger) => (
+                <span
+                  className="inline-flex min-h-6 max-w-full items-center rounded-full bg-ds-status-info-bg px-2.5 py-0.5 text-xs font-medium text-ds-status-info-fg"
+                  title={transactionLabel(ledger.transactionType)}
+                >
+                  <span className="truncate">
+                    {shortTransactionLabels[ledger.transactionType] ??
+                      transactionLabel(ledger.transactionType)}
+                  </span>
+                </span>
+              ),
+              className: 'w-[13%]',
+              header: 'Transaction',
+              key: 'transaction',
+            },
+            {
+              cell: (ledger) => <ReferenceCell ledger={ledger} />,
+              cellClassName: 'truncate text-ds-text-2',
+              className: 'w-[11%]',
+              header: 'Reference',
+              key: 'reference',
+            },
+            {
+              align: 'end',
+              cell: (ledger) => (
+                <span
+                  className={
+                    ledger.qtyIn > 0 ? 'font-semibold text-ds-status-ok-fg' : 'text-ds-muted'
+                  }
+                >
+                  {ledger.qtyIn.toFixed(3)}
+                </span>
+              ),
+              cellClassName: tableStyles.num,
+              className: 'w-[8%]',
+              header: 'Qty in',
+              key: 'qtyIn',
+            },
+            {
+              align: 'end',
+              cell: (ledger) => (
+                <span
+                  className={
+                    ledger.qtyOut > 0 ? 'font-semibold text-ds-status-bad-fg' : 'text-ds-muted'
+                  }
+                >
+                  {ledger.qtyOut.toFixed(3)}
+                </span>
+              ),
+              cellClassName: tableStyles.num,
+              className: 'w-[8%]',
+              header: 'Qty out',
+              key: 'qtyOut',
+            },
+            {
+              align: 'end',
+              cell: (ledger) => ledger.balanceAfter.toFixed(3),
+              cellClassName: cn(tableStyles.num, 'font-semibold text-ds-text'),
+              className: 'w-[8%]',
+              header: 'Balance',
+              key: 'balance',
+            },
+            {
+              cell: (ledger) => ledger.batchNumber ?? '—',
+              cellClassName: cn(tableStyles.code, 'truncate'),
+              className: 'w-[8%]',
+              header: 'Batch',
+              key: 'batch',
+            },
+            {
+              cell: (ledger) => (
+                <DateTimeCell
+                  // Only when it is not the transaction's own day, e.g. a backdated entry.
+                  note={
+                    formatDateOnly(ledger.businessDate) !==
+                    formatDateOnly(ledger.transactionDateTime)
+                      ? `business date ${formatDateOnly(ledger.businessDate)}`
+                      : undefined
+                  }
+                  title={`Business date ${formatDateOnly(ledger.businessDate)}`}
+                  value={ledger.transactionDateTime}
                 />
-              )}
-            </tbody>
-          </table>
-        </div>
+              ),
+              className: 'w-[12%]',
+              header: 'Date',
+              key: 'date',
+              sort: 'transactionDateTime',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <QueryState
+              colSpan={colSpan}
+              error={ledgersQuery.error}
+              isError={ledgersQuery.isError}
+              isLoading={ledgersQuery.isLoading}
+              hint="Every GRN, transfer and production posted here is recorded, or nothing matches the filters."
+              label="stock ledgers"
+            />
+          )}
+          rowKey={(ledger: StockLedger) => ledger.id}
+          rows={ledgers}
+          sort={{
+            by: sortBy,
+            onChange: (by, order) => {
+              setSortBy(by);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}

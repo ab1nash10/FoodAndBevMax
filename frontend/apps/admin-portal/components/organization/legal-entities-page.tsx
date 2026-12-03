@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import {
   FilterField,
@@ -360,84 +361,108 @@ export function LegalEntitiesPageClient() {
           <RefreshButton onClick={() => void entitiesQuery.refetch()} />
           <ClearFiltersButton active={hasFilters} onClear={clearFilters} />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-190 table-fixed')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[14%]')}>Location</th>
-                <th className={cn(tableStyles.th, 'w-[24%]')}>Entity name</th>
-                <th className={cn(tableStyles.th, 'w-[29%]')}>Entity address</th>
-                <th className={cn(tableStyles.th, 'w-[16%]')}>GST no.</th>
-                <th className={cn(tableStyles.th, 'w-[12%]')}>Status</th>
-                <th className={cn(tableStyles.th, 'w-14')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((entity) => (
-                  <tr className={tableStyles.row} data-record-id={entity.id} key={entity.id}>
-                    <td className={cn(tableStyles.td, tableStyles.title)}>
-                      {entity.locationName ?? '—'}
-                    </td>
-                    <td className={cn(tableStyles.td, 'font-medium text-ds-text')}>
-                      {entity.entityName}
-                    </td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>{entity.entityAddress}</td>
-                    <td
-                      className={cn(tableStyles.td, tableStyles.num, 'text-[12.5px] text-ds-text')}
-                    >
-                      {entity.gstNumber}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <span className="flex items-center gap-2">
-                        <Toggle
-                          ariaLabel={`${entity.entityName} active`}
-                          checked={entity.isActive}
-                          disabled={!canEdit || toggleMutation.isPending}
-                          onChange={() => void toggleEntity(entity)}
-                        />
-                        <span
-                          className={cn(
-                            'text-xs font-bold',
-                            entity.isActive ? 'text-ds-status-ok-fg' : 'text-ds-muted',
-                          )}
-                        >
-                          {entity.isActive ? 'Active' : 'Inactive'}
-                        </span>
-                      </span>
-                    </td>
-                    <td className={cn(tableStyles.td, 'pr-3')}>
-                      <span className="flex justify-end">
-                        {canEdit ? (
-                          <RowAction
-                            icon={Pencil}
-                            label={`Edit ${entity.locationName ?? entity.entityName}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openDialog(entity);
-                            }}
-                          />
-                        ) : null}
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <QueryState
-                  atLocation={false}
-                  colSpan={6}
-                  error={entitiesQuery.error}
-                  hint="Add the legal entities your locations and restaurants bill under."
-                  isError={entitiesQuery.isError}
-                  isLoading={entitiesQuery.isLoading}
-                  label="entities"
-                />
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          className="phone-cards min-w-190 table-fixed"
+          columns={[
+            {
+              cell: (entity) => entity.locationName ?? '—',
+              cellClassName: tableStyles.title,
+              className: 'w-[14%]',
+              header: 'Location',
+              key: 'location',
+              sort: 'locationName',
+            },
+            {
+              cell: (entity) => entity.entityName,
+              cellClassName: 'font-medium text-ds-text',
+              className: 'w-[24%]',
+              header: 'Entity name',
+              key: 'entityName',
+              sort: 'entityName',
+            },
+            {
+              cell: (entity) => entity.entityAddress,
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[29%]',
+              header: 'Entity address',
+              key: 'address',
+            },
+            {
+              cell: (entity) => entity.gstNumber,
+              cellClassName: cn(tableStyles.num, 'text-[12.5px] text-ds-text'),
+              className: 'w-[16%]',
+              header: 'GST no.',
+              key: 'gst',
+              sort: 'gstNumber',
+            },
+            {
+              cell: (entity) => (
+                <span className="flex items-center gap-2">
+                  <Toggle
+                    ariaLabel={`${entity.entityName} active`}
+                    checked={entity.isActive}
+                    disabled={!canEdit || toggleMutation.isPending}
+                    onChange={() => void toggleEntity(entity)}
+                  />
+                  <span
+                    className={cn(
+                      'text-xs font-bold',
+                      entity.isActive ? 'text-ds-status-ok-fg' : 'text-ds-muted',
+                    )}
+                  >
+                    {entity.isActive ? 'Active' : 'Inactive'}
+                  </span>
+                </span>
+              ),
+              className: 'w-[12%]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (entity) => (
+                <span className="flex justify-end">
+                  {canEdit ? (
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${entity.locationName ?? entity.entityName}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openDialog(entity);
+                      }}
+                    />
+                  ) : null}
+                </span>
+              ),
+              cellClassName: 'pr-3',
+              className: 'w-14',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <QueryState
+              atLocation={false}
+              colSpan={colSpan}
+              error={entitiesQuery.error}
+              hint="Add the legal entities your locations and restaurants bill under."
+              isError={entitiesQuery.isError}
+              isLoading={entitiesQuery.isLoading}
+              label="entities"
+            />
+          )}
+          rowKey={(entity) => entity.id}
+          rows={items}
+          sort={{
+            by: sortBy,
+            onChange: (field, order) => {
+              setSortBy(field);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}

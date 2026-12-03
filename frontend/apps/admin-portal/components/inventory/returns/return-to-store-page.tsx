@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Loader2, PackageMinus } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import type { TransferInput } from '@aahar/api-client';
+import { useAuth } from '@/components/auth-provider';
 import { AppPageHeader, tableStyles } from '@/components/design-system';
 import { useLocationContext } from '@/components/location-context';
 import { useToast } from '@/components/toast-provider';
@@ -27,9 +28,10 @@ import { useUrlParam } from '@/lib/use-url-state';
 import { cn } from '@/lib/utils';
 
 /**
- * A restaurant sends MRP stock back to its location's Main Store (at shift end, day end or any
- * time): a cart of batches and quantities, sent as a restaurant → store transfer and dispatched at
- * once, which takes the stock off the restaurant. The store then counts it in.
+ * A restaurant, or one of its counters, sends MRP stock back to its location's Main Store (at
+ * shift end, day end, or a batch held for an ERP return): a cart of batches and quantities, sent
+ * as a transfer to the store and dispatched at once, which takes the stock off the restaurant or
+ * counter. The store then counts it in.
  */
 export function ReturnToStorePageClient() {
   const { scopedHospitalId } = useLocationContext();
@@ -37,6 +39,10 @@ export function ReturnToStorePageClient() {
   const { showToast } = useToast();
   // The POS and Restaurant stock links name the restaurant.
   const [restaurantId, setRestaurantId] = useUrlParam('restaurant');
+  // Empty: the restaurant's own stock.
+  const [counterId, setCounterId] = useUrlParam('counter');
+  const { hasPermission } = useAuth();
+  const seesCounters = hasPermission('COUNTER_VIEW') && hasPermission('COUNTER_STOCK_VIEW');
   const [pickedHospitalId, setPickedHospitalId] = useState('');
   const hospitalId = scopedHospitalId ?? pickedHospitalId;
   const [quantities, setQuantities] = useState<Record<string, string>>({});
@@ -50,20 +56,43 @@ export function ReturnToStorePageClient() {
   const restaurantName =
     restaurantsQuery.data?.find((restaurant) => restaurant.id === restaurantId)?.restaurantName ??
     'the restaurant';
-  // ponytail: first 100 batches, oldest expiry first; page it if a restaurant ever holds more.
-  const stockQuery = useQuery({
-    enabled: Boolean(restaurantId),
+  const countersQuery = useQuery({
+    enabled: seesCounters && Boolean(restaurantId),
     queryFn: async () =>
       (
-        await organizationApi.listRestaurantStock({
-          itemType: 'MRP',
+        await organizationApi.listCounters({
+          isActive: true,
           limit: 100,
-          locationId: restaurantId,
-          sortBy: 'expiryDate',
+          restaurantId,
+          sortBy: 'counterName',
           sortOrder: 'asc',
         })
-      ).data.items.filter((stock) => stock.availableQty > 0),
-    queryKey: queryKeys.restaurantStock('return', restaurantId),
+      ).data.items,
+    queryKey: queryKeys.counters('return-options', restaurantId),
+  });
+  const counterName = countersQuery.data?.find((counter) => counter.id === counterId)?.counterName;
+  const sourceId = counterId || restaurantId;
+  const sourceName = counterId ? `${restaurantName} · ${counterName ?? 'counter'}` : restaurantName;
+  // ponytail: first 100 batches, oldest expiry first; page it if a restaurant ever holds more.
+  const stockQuery = useQuery({
+    enabled: Boolean(sourceId),
+    queryFn: async () => {
+      const query = {
+        itemType: 'MRP',
+        limit: 100,
+        locationId: sourceId,
+        sortBy: 'expiryDate',
+        sortOrder: 'asc',
+      } as const;
+      const response = counterId
+        ? await organizationApi.listCounterStock(query)
+        : await organizationApi.listRestaurantStock(query);
+
+      return response.data.items.filter((stock) => stock.availableQty > 0);
+    },
+    queryKey: counterId
+      ? queryKeys.counterStock('return', counterId)
+      : queryKeys.restaurantStock('return', restaurantId),
   });
   const rows = (stockQuery.data ?? []).map((stock) => {
     const raw = quantities[stock.id] ?? '';
@@ -74,7 +103,7 @@ export function ReturnToStorePageClient() {
         : !Number.isFinite(qty) || qty <= 0
           ? 'Enter a quantity above 0, or clear the box.'
           : qty > stock.availableQty + 0.0005
-            ? `Only ${formatQuantity(stock.availableQty)} of this batch at ${restaurantName}.`
+            ? `Only ${formatQuantity(stock.availableQty)} of this batch at ${sourceName}.`
             : null;
 
     return { error, qty, raw, stock };
@@ -114,7 +143,7 @@ export function ReturnToStorePageClient() {
             href: recordHref('/inventory/transfers', { id: transfer.id }),
             label: `View ${transfer.transferNumber}`,
           },
-          description: `${transfer.transferNumber} is saved as a draft and the stock is still at the restaurant. ${getApiErrorMessage(dispatchError)}`,
+          description: `${transfer.transferNumber} is saved as a draft and the stock is still at ${counterId ? 'the counter' : 'the restaurant'}. ${getApiErrorMessage(dispatchError)}`,
           title: 'Saved, but not sent',
           variant: 'error',
         });
@@ -131,6 +160,12 @@ export function ReturnToStorePageClient() {
 
   function chooseRestaurant(id: string) {
     setRestaurantId(id);
+    setCounterId('');
+    setQuantities({});
+  }
+
+  function chooseCounter(id: string) {
+    setCounterId(id);
     setQuantities({});
   }
 
@@ -147,8 +182,8 @@ export function ReturnToStorePageClient() {
         itemId: stock.itemId,
         sentQty: qty,
       })),
-      sourceId: restaurantId,
-      sourceType: 'RESTAURANT',
+      sourceId,
+      sourceType: counterId ? 'COUNTER' : 'RESTAURANT',
       transferDate: new Date().toISOString(),
     });
   }
@@ -160,7 +195,7 @@ export function ReturnToStorePageClient() {
   return (
     <section className="space-y-4">
       <AppPageHeader
-        description="Send MRP stock back to the store, at shift end, day end or any time. The store counts it in; anything it does not find comes back to the restaurant's stock."
+        description="Send MRP stock back to the store from a restaurant or one of its counters, at shift end, day end or any time. The store counts it in; anything it does not find goes back where it came from."
         title="Return to store"
       />
 
@@ -200,11 +235,28 @@ export function ReturnToStorePageClient() {
             ))}
           </Select>
         </label>
+        {seesCounters && restaurantId ? (
+          <label className={fieldLabel}>
+            <span>From</span>
+            <Select
+              disabled={isBusy}
+              onChange={(event) => chooseCounter(event.target.value)}
+              value={counterId}
+            >
+              <option value="">The restaurant</option>
+              {(countersQuery.data ?? []).map((counter) => (
+                <option key={counter.id} value={counter.id}>
+                  {counter.counterName}
+                </option>
+              ))}
+            </Select>
+          </label>
+        ) : null}
       </Panel>
 
       <div className="flex flex-wrap items-start gap-5">
         <Panel
-          aria-label={`Stock at ${restaurantName}`}
+          aria-label={`Stock at ${sourceName}`}
           className="min-w-0 flex-[2_1_560px] overflow-hidden"
           role="region"
         >
@@ -290,7 +342,7 @@ export function ReturnToStorePageClient() {
                       atLocation={false}
                       colSpan={5}
                       error={stockQuery.error}
-                      hint="Only MRP stock (sold as is) goes back to the store, and this restaurant holds none."
+                      hint={`Only MRP stock (sold as is) goes back to the store, and ${counterId ? 'this counter' : 'this restaurant'} holds none.`}
                       isError={stockQuery.isError}
                       isLoading={stockQuery.isLoading}
                       label="MRP stock"
@@ -366,7 +418,7 @@ export function ReturnToStorePageClient() {
             Return to {store?.storeName ?? 'store'}
           </Button>
           <p className="text-xs text-ds-muted">
-            The stock leaves {restaurantName} as soon as you send it.
+            The stock leaves {sourceName} as soon as you send it.
           </p>
         </Panel>
       </div>

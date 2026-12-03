@@ -14,12 +14,12 @@ import { FileInput, Loader2, Pause, Play, RotateCw, XCircle } from 'lucide-react
 import { useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import {
   AppPageHeader,
   DateTimeCell,
   EmptyState,
   ListPager,
-  TableSkeletonRows,
   tableStyles,
 } from '@/components/design-system';
 import { SearchInput } from '@/components/inventory/shared/components';
@@ -189,119 +189,122 @@ export function ErpGrnsPageClient({ log = false }: Readonly<{ log?: boolean }> =
             }}
           />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'table-fixed')}>
-            <thead className={tableStyles.head}>
+        <DataTable
+          className="table-fixed"
+          columns={[
+            {
+              cell: (grn) => (
+                <>
+                  <button
+                    className="block max-w-full truncate text-left font-semibold text-ds-text hover:underline"
+                    onClick={() => setOpenGrn(grn.grn_No)}
+                    type="button"
+                  >
+                    {grn.grn_No}
+                  </button>
+                  <span className="block text-[12px] text-ds-muted">
+                    {grn.rows.length} {grn.rows.length === 1 ? 'batch' : 'batches'} · {kindOf(grn)}
+                  </span>
+                  <span
+                    className={cn('block truncate text-[11.5px] text-ds-muted', tableStyles.code)}
+                    title={`Transaction ${grn.transaction_number}`}
+                  >
+                    {grn.transaction_number.slice(0, 8)}
+                  </span>
+                </>
+              ),
+              header: 'GRN No',
+              key: 'grn',
+            },
+            {
+              cell: (grn) => (
+                <>
+                  <span className="block truncate">{grn.location_name}</span>
+                  <span className="block truncate text-[12px] text-ds-muted">{grn.store_name}</span>
+                </>
+              ),
+              className: tableStyles.phoneHidden,
+              header: 'Location',
+              key: 'location',
+            },
+            {
+              cell: (grn) => (
+                <span className={cn('block truncate', tableStyles.code)}>
+                  {show(grn.rows[0]?.supplier)}
+                </span>
+              ),
+              className: tableStyles.phoneHidden,
+              header: 'Supplier',
+              key: 'supplier',
+            },
+            {
+              align: 'end',
+              cell: (grn) => (
+                <>
+                  {show(grn.totals.transaction_qty)}
+                  {grn.totals.pending_qty > 0 ? (
+                    <span className="block text-[12px] text-ds-status-pending-fg">
+                      {show(grn.totals.pending_qty)} waiting
+                    </span>
+                  ) : null}
+                </>
+              ),
+              cellClassName: tableStyles.num,
+              className: 'w-[110px]',
+              header: 'Qty',
+              key: 'qty',
+            },
+            {
+              cell: (grn) => (
+                <>
+                  <Badge className="normal-case" variant={statusShown[grn.status].tone}>
+                    {statusShown[grn.status].label}
+                  </Badge>
+                  {grn.status === 'PENDING' ? (
+                    <span className="mt-1 block text-[12px] text-ds-muted">
+                      {grn.rerun_active ? 'Rerun on' : 'Rerun paused'}
+                    </span>
+                  ) : null}
+                </>
+              ),
+              className: 'w-[120px]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (grn) => <DateTimeCell value={grn.received_at} />,
+              className: cn(tableStyles.phoneHidden, 'w-[132px]'),
+              header: 'Received',
+              key: 'received',
+            },
+          ]}
+          loading={query.isPending}
+          placeholder={(colSpan) =>
+            query.isError ? (
               <tr>
-                <th className={tableStyles.th}>GRN No</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden)}>Location</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden)}>Supplier</th>
-                <th className={cn(tableStyles.th, 'w-[110px] text-right')}>Qty</th>
-                <th className={cn(tableStyles.th, 'w-[120px]')}>Status</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[132px]')}>
-                  Received
-                </th>
+                <td className="p-6 text-sm text-ds-status-bad-fg" colSpan={colSpan} role="alert">
+                  {getApiErrorMessage(query.error)}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {query.isPending ? (
-                <TableSkeletonRows
-                  cells={[
-                    tableStyles.phoneHidden,
-                    tableStyles.phoneHidden,
-                    undefined,
-                    undefined,
-                    tableStyles.phoneHidden,
-                  ]}
-                />
-              ) : query.isError ? (
-                <tr>
-                  <td className="p-6 text-sm text-ds-status-bad-fg" colSpan={6} role="alert">
-                    {getApiErrorMessage(query.error)}
-                  </td>
-                </tr>
-              ) : grns.length === 0 ? (
-                <tr>
-                  <td className="p-4" colSpan={6}>
-                    <EmptyState
-                      description={
-                        activeFilters
-                          ? 'Try other filters.'
-                          : 'Each GRN the ERP sends is listed here as it arrives.'
-                      }
-                      icon={FileInput}
-                      title="No GRNs from the ERP"
-                    />
-                  </td>
-                </tr>
-              ) : (
-                grns.map((grn) => {
-                  const first = grn.rows[0];
-                  const shown = statusShown[grn.status];
-
-                  return (
-                    <tr className={tableStyles.row} data-record-id={grn.grn_No} key={grn.grn_No}>
-                      <td className={tableStyles.td}>
-                        <button
-                          className="block max-w-full truncate text-left font-semibold text-ds-text hover:underline"
-                          onClick={() => setOpenGrn(grn.grn_No)}
-                          type="button"
-                        >
-                          {grn.grn_No}
-                        </button>
-                        <span className="block text-[12px] text-ds-muted">
-                          {grn.rows.length} {grn.rows.length === 1 ? 'batch' : 'batches'} ·{' '}
-                          {kindOf(grn)}
-                        </span>
-                        <span
-                          className={cn(
-                            'block truncate text-[11.5px] text-ds-muted',
-                            tableStyles.code,
-                          )}
-                          title={`Transaction ${grn.transaction_number}`}
-                        >
-                          {grn.transaction_number.slice(0, 8)}
-                        </span>
-                      </td>
-                      <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                        <span className="block truncate">{grn.location_name}</span>
-                        <span className="block truncate text-[12px] text-ds-muted">
-                          {grn.store_name}
-                        </span>
-                      </td>
-                      <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                        <span className={cn('block truncate', tableStyles.code)}>
-                          {show(first?.supplier)}
-                        </span>
-                      </td>
-                      <td className={cn(tableStyles.td, tableStyles.num, 'text-right')}>
-                        {show(grn.totals.transaction_qty)}
-                        {grn.totals.pending_qty > 0 ? (
-                          <span className="block text-[12px] text-ds-status-pending-fg">
-                            {show(grn.totals.pending_qty)} waiting
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className={tableStyles.td}>
-                        <Badge className="normal-case" variant={shown.tone}>
-                          {shown.label}
-                        </Badge>
-                        {grn.status === 'PENDING' ? (
-                          <span className="mt-1 block text-[12px] text-ds-muted">
-                            {grn.rerun_active ? 'Rerun on' : 'Rerun paused'}
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                        <DateTimeCell value={grn.received_at} />
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+            ) : (
+              <tr>
+                <td className="p-4" colSpan={colSpan}>
+                  <EmptyState
+                    description={
+                      activeFilters
+                        ? 'Try other filters.'
+                        : 'Each GRN the ERP sends is listed here as it arrives.'
+                    }
+                    icon={FileInput}
+                    title="No GRNs from the ERP"
+                  />
+                </td>
+              </tr>
+            )
+          }
+          rowKey={(grn) => grn.grn_No}
+          rows={grns}
+        />
         {query.data ? (
           <ListPager
             limit={limit}

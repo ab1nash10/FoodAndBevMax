@@ -17,6 +17,7 @@ import type {
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
+import { DataTable } from '@/components/data-table';
 import {
   activeStatus,
   CsvImportExport,
@@ -448,82 +449,104 @@ export function ItemCategoriesPageClient() {
             ))}
           </RecordCardGrid>
         ) : (
-          <div className="overflow-x-auto">
-            <table className={cn(tableStyles.table, 'phone-cards min-w-[720px] table-fixed')}>
-              <thead className={tableStyles.head}>
-                <tr>
-                  <th className={cn(tableStyles.th, 'w-[38%]')}>Category</th>
-                  <th className={cn(tableStyles.th, 'w-[19%]')}>Created</th>
-                  <th className={cn(tableStyles.th, 'w-[19%]')}>Updated</th>
-                  <th className={cn(tableStyles.th, 'w-[17%]')}>Status</th>
-                  <th className={cn(tableStyles.th, 'w-[7%]')}>
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.length > 0 ? (
-                  items.map((category) => (
-                    <tr className={tableStyles.row} data-record-id={category.id} key={category.id}>
-                      <td className={cn(tableStyles.td, tableStyles.title)}>
-                        <span className="flex min-w-0 items-center gap-3">
-                          <RecordAvatar name={category.categoryName} />
-                          <span className="truncate">{category.categoryName}</span>
-                        </span>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <DateTimeCell value={category.createdAt} />
-                      </td>
-                      <td className={tableStyles.td}>
-                        <DateTimeCell value={category.updatedAt} />
-                      </td>
-                      <td className={tableStyles.td}>
-                        <span className="flex items-center gap-2">
-                          <Toggle
-                            ariaLabel={`${category.categoryName} active`}
-                            checked={category.isActive}
-                            disabled={toggleCategoryStatusMutation.isPending || !canEditCategories}
-                            onChange={() => void toggleCategoryStatus(category)}
-                          />
-                          <span
-                            className={cn(
-                              'text-xs font-bold',
-                              category.isActive ? 'text-ds-status-ok-fg' : 'text-ds-muted',
-                            )}
-                          >
-                            {category.isActive ? 'Active' : 'Inactive'}
-                          </span>
-                        </span>
-                      </td>
-                      <td className={cn(tableStyles.td, 'pr-3')}>
-                        <span className="flex justify-end">
-                          {canEditCategories ? (
-                            <RowAction
-                              icon={Pencil}
-                              label={`Edit ${category.categoryName}`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                startEditingCategory(category);
-                              }}
-                            />
-                          ) : null}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <QueryState
-                    colSpan={5}
-                    error={categoriesQuery.error}
-                    isError={categoriesQuery.isError}
-                    isLoading={categoriesQuery.isLoading}
-                    atLocation={false}
-                    label="item categories"
-                  />
-                )}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            className="phone-cards min-w-[720px] table-fixed"
+            columns={[
+              {
+                cell: (category) => (
+                  <span className="flex min-w-0 items-center gap-3">
+                    <RecordAvatar name={category.categoryName} />
+                    <span className="truncate">{category.categoryName}</span>
+                  </span>
+                ),
+                cellClassName: tableStyles.title,
+                className: 'w-[38%]',
+                header: 'Category',
+                key: 'category',
+                sort: 'categoryName',
+              },
+              {
+                cell: (category) => <DateTimeCell value={category.createdAt} />,
+                className: 'w-[19%]',
+                header: 'Created',
+                key: 'created',
+                sort: 'createdAt',
+              },
+              {
+                cell: (category) => <DateTimeCell value={category.updatedAt} />,
+                className: 'w-[19%]',
+                header: 'Updated',
+                key: 'updated',
+                sort: 'updatedAt',
+              },
+              {
+                cell: (category) => (
+                  <span className="flex items-center gap-2">
+                    <Toggle
+                      ariaLabel={`${category.categoryName} active`}
+                      checked={category.isActive}
+                      disabled={toggleCategoryStatusMutation.isPending || !canEditCategories}
+                      onChange={() => void toggleCategoryStatus(category)}
+                    />
+                    <span
+                      className={cn(
+                        'text-xs font-bold',
+                        category.isActive ? 'text-ds-status-ok-fg' : 'text-ds-muted',
+                      )}
+                    >
+                      {category.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                  </span>
+                ),
+                className: 'w-[17%]',
+                header: 'Status',
+                key: 'status',
+                sort: 'isActive',
+              },
+              {
+                cell: (category) => (
+                  <span className="flex justify-end">
+                    {canEditCategories ? (
+                      <RowAction
+                        icon={Pencil}
+                        label={`Edit ${category.categoryName}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          startEditingCategory(category);
+                        }}
+                      />
+                    ) : null}
+                  </span>
+                ),
+                cellClassName: 'pr-3',
+                className: 'w-[7%]',
+                header: 'Actions',
+                hideHeader: true,
+                key: 'actions',
+              },
+            ]}
+            placeholder={(colSpan) => (
+              <QueryState
+                colSpan={colSpan}
+                error={categoriesQuery.error}
+                isError={categoriesQuery.isError}
+                isLoading={categoriesQuery.isLoading}
+                atLocation={false}
+                label="item categories"
+              />
+            )}
+            rowKey={(category) => category.id}
+            rows={items}
+            sort={{
+              by: sortBy,
+              onChange: (field, order) => {
+                setSortBy(field);
+                setSortOrder(order);
+                setPage(1);
+              },
+              order: sortOrder,
+            }}
+          />
         )}
         <PaginationControls
           onLimitChange={setLimit}

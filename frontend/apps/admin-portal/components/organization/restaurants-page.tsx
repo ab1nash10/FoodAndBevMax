@@ -8,6 +8,7 @@ import QRCode from 'qrcode';
 import { useAuth } from '@/components/auth-provider';
 import { RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import {
   FilterField,
@@ -343,6 +344,8 @@ export function RestaurantsPageClient() {
     total: 0,
     totalPages: 1,
   };
+  const canEditRestaurant = (restaurant: Restaurant) =>
+    canOpenPath(`/masters/restaurants/${restaurant.id}/edit`, hasPermission);
   const sortOptions = [
     { label: 'Created date', value: 'createdAt' },
     { label: 'Restaurant name', value: 'restaurantName' },
@@ -428,176 +431,196 @@ export function RestaurantsPageClient() {
           <RefreshButton onClick={() => void restaurantsQuery.refetch()} />
           <ClearFiltersButton active={hasFilters} onClear={clearFilters} />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-215 table-fixed')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[34%]')}>Restaurant</th>
-                <th className={cn(tableStyles.th, 'w-[15%] whitespace-nowrap')}>Online ordering</th>
-                <th className={cn(tableStyles.th, 'w-[16%] whitespace-nowrap')}>Availability</th>
-                <th className={cn(tableStyles.th, 'w-[21%]')}>Restaurant status</th>
-                <th className={cn(tableStyles.th, 'w-40')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((restaurant) => {
-                  const isOpen = isRestaurantOpen(restaurant);
-                  const isOnline = allowsOnlineOrdering(restaurant);
-                  const statusBadges = getRestaurantStatusBadges(restaurant);
-                  const isOnlineUpdating = onlineUpdatingId === restaurant.id;
-                  const editHref = `/masters/restaurants/${restaurant.id}/edit`;
-                  const ordersHref = `/masters/restaurants/${restaurant.id}/orders`;
-                  const canEdit = canOpenPath(editHref, hasPermission);
-                  const prefetchDetail = prefetchOnIntent(() =>
-                    queryClient.prefetchQuery(restaurantDetailQuery(restaurant.id)),
-                  );
+        <DataTable
+          className="phone-cards min-w-215 table-fixed"
+          columns={[
+            {
+              cell: (restaurant) => (
+                <div className="flex min-w-0 items-center gap-3">
+                  <RestaurantThumbnail restaurant={restaurant} />
+                  <div className="min-w-0">
+                    <p className={cn('truncate', tableStyles.title)}>{restaurant.restaurantName}</p>
+                    <p className="mt-0.5 line-clamp-1 text-[13px] text-ds-muted">
+                      {formatRestaurantLocationDisplay(restaurant.hospital)}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-ds-muted">
+                      <span className={tableStyles.code}>{restaurant.restaurantCode}</span>
+                      {' · Updated '}
+                      {formatDate(restaurant.updatedAt)}
+                    </p>
+                  </div>
+                </div>
+              ),
+              className: 'w-[34%]',
+              header: 'Restaurant',
+              key: 'restaurant',
+              sort: 'restaurantName',
+            },
+            {
+              cell: (restaurant) => {
+                const isOpen = isRestaurantOpen(restaurant);
+                const isOnline = allowsOnlineOrdering(restaurant);
 
-                  return (
-                    <tr
-                      className={tableStyles.row}
-                      data-record-id={restaurant.id}
-                      key={restaurant.id}
-                      onMouseEnter={canEdit ? prefetchDetail.onMouseEnter : undefined}
+                return (
+                  // Both switches read the same way: the switch, then its state.
+                  <div
+                    className="flex items-center gap-2"
+                    // A closed restaurant takes no online orders; its switch is locked off.
+                    title={isOpen ? undefined : 'Activate the restaurant to change online ordering'}
+                  >
+                    <Toggle
+                      ariaLabel={`${restaurant.restaurantName} online ordering`}
+                      checked={isOnline}
+                      disabled={
+                        !canEditRestaurant(restaurant) ||
+                        onlineUpdatingId === restaurant.id ||
+                        !isOpen
+                      }
+                      onChange={() => void handleOnlineToggle(restaurant)}
+                    />
+                    <span
+                      className={cn(
+                        'text-xs font-bold',
+                        isOnline ? 'text-ds-status-ok-fg' : 'text-ds-muted',
+                      )}
                     >
-                      <td className={tableStyles.td}>
-                        <div className="flex min-w-0 items-center gap-3">
-                          <RestaurantThumbnail restaurant={restaurant} />
-                          <div className="min-w-0">
-                            <p className={cn('truncate', tableStyles.title)}>
-                              {restaurant.restaurantName}
-                            </p>
-                            <p className="mt-0.5 line-clamp-1 text-[13px] text-ds-muted">
-                              {formatRestaurantLocationDisplay(restaurant.hospital)}
-                            </p>
-                            <p className="mt-0.5 truncate text-xs text-ds-muted">
-                              <span className={tableStyles.code}>{restaurant.restaurantCode}</span>
-                              {' · Updated '}
-                              {formatDate(restaurant.updatedAt)}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className={tableStyles.td}>
-                        {/* Both switches read the same way: the switch, then its state. */}
-                        <div
-                          className="flex items-center gap-2"
-                          // A closed restaurant takes no online orders; its switch is locked off.
-                          title={
-                            isOpen ? undefined : 'Activate the restaurant to change online ordering'
-                          }
-                        >
-                          <Toggle
-                            ariaLabel={`${restaurant.restaurantName} online ordering`}
-                            checked={isOnline}
-                            disabled={!canEdit || isOnlineUpdating || !isOpen}
-                            onChange={() => void handleOnlineToggle(restaurant)}
-                          />
-                          <span
-                            className={cn(
-                              'text-xs font-bold',
-                              isOnline ? 'text-ds-status-ok-fg' : 'text-ds-muted',
-                            )}
-                          >
-                            {isOnline ? 'On' : 'Off'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className={tableStyles.td}>
-                        <div className="flex items-center gap-2">
-                          <Toggle
-                            ariaLabel={`${restaurant.restaurantName} restaurant availability`}
-                            checked={restaurant.isActive}
-                            disabled={!canEdit || statusMutation.isPending}
-                            onChange={() => void toggleRestaurantStatus(restaurant)}
-                          />
-                          <span
-                            className={cn(
-                              'text-xs font-bold',
-                              restaurant.isActive ? 'text-ds-status-ok-fg' : 'text-ds-muted',
-                            )}
-                          >
-                            {restaurant.isActive ? 'Active' : 'Inactive'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className={tableStyles.td}>
-                        {statusBadges.length > 0 ? (
-                          <div className="flex flex-wrap gap-1.5">
-                            {statusBadges.map((badge) => (
-                              <Badge key={badge.label} variant={badge.variant}>
-                                {badge.label}
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-ds-muted">None set</span>
-                        )}
-                      </td>
-                      <td className={cn(tableStyles.td, 'pr-3')}>
-                        <span className="flex justify-end gap-0.5">
-                          {canEdit ? (
-                            <RowAction
-                              icon={Pencil}
-                              label={`Edit ${restaurant.restaurantName}`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setEditingId(restaurant.id);
-                              }}
-                              {...prefetchDetail}
-                            />
-                          ) : null}
-                          {hasPermission('RESTAURANT_UPDATE') ? (
-                            <RowAction
-                              icon={QrCode}
-                              label={`Menu and ordering QR for ${restaurant.restaurantName}`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setQrImage(null);
-                                setQrError(null);
-                                setQrRestaurant(restaurant);
-                              }}
-                            />
-                          ) : null}
-                          <RowAction
-                            icon={BadgePercent}
-                            label={`Staff discount for ${restaurant.restaurantName}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setStaffDiscountRestaurant(restaurant);
-                            }}
-                            title="Staff discount"
-                          />
-                          {canOpenPath(ordersHref, hasPermission) ? (
-                            // Activity: the restaurant's live orders and its TV board.
-                            <RowAction
-                              icon={Activity}
-                              label={`Activity for ${restaurant.restaurantName}: orders and TV board`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                router.push(ordersHref);
-                              }}
-                            />
-                          ) : null}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <QueryState
-                  colSpan={5}
-                  error={restaurantsQuery.error}
-                  isError={restaurantsQuery.isError}
-                  isLoading={restaurantsQuery.isLoading}
-                  label="restaurants"
-                />
-              )}
-            </tbody>
-          </table>
-        </div>
+                      {isOnline ? 'On' : 'Off'}
+                    </span>
+                  </div>
+                );
+              },
+              className: 'w-[15%] whitespace-nowrap',
+              header: 'Online ordering',
+              key: 'online',
+            },
+            {
+              cell: (restaurant) => (
+                <div className="flex items-center gap-2">
+                  <Toggle
+                    ariaLabel={`${restaurant.restaurantName} restaurant availability`}
+                    checked={restaurant.isActive}
+                    disabled={!canEditRestaurant(restaurant) || statusMutation.isPending}
+                    onChange={() => void toggleRestaurantStatus(restaurant)}
+                  />
+                  <span
+                    className={cn(
+                      'text-xs font-bold',
+                      restaurant.isActive ? 'text-ds-status-ok-fg' : 'text-ds-muted',
+                    )}
+                  >
+                    {restaurant.isActive ? 'Active' : 'Inactive'}
+                  </span>
+                </div>
+              ),
+              className: 'w-[16%] whitespace-nowrap',
+              header: 'Availability',
+              key: 'availability',
+              sort: 'isActive',
+            },
+            {
+              cell: (restaurant) => {
+                const statusBadges = getRestaurantStatusBadges(restaurant);
+
+                return statusBadges.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {statusBadges.map((badge) => (
+                      <Badge key={badge.label} variant={badge.variant}>
+                        {badge.label}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-xs text-ds-muted">None set</span>
+                );
+              },
+              className: 'w-[21%]',
+              header: 'Restaurant status',
+              key: 'status',
+            },
+            {
+              cell: (restaurant) => {
+                const ordersHref = `/masters/restaurants/${restaurant.id}/orders`;
+                // The edit panel's data loads on intent (hover or focus on Edit).
+                const prefetchDetail = prefetchOnIntent(() =>
+                  queryClient.prefetchQuery(restaurantDetailQuery(restaurant.id)),
+                );
+
+                return (
+                  <span className="flex justify-end gap-0.5">
+                    {canEditRestaurant(restaurant) ? (
+                      <RowAction
+                        icon={Pencil}
+                        label={`Edit ${restaurant.restaurantName}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setEditingId(restaurant.id);
+                        }}
+                        {...prefetchDetail}
+                      />
+                    ) : null}
+                    {hasPermission('RESTAURANT_UPDATE') ? (
+                      <RowAction
+                        icon={QrCode}
+                        label={`Menu and ordering QR for ${restaurant.restaurantName}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setQrImage(null);
+                          setQrError(null);
+                          setQrRestaurant(restaurant);
+                        }}
+                      />
+                    ) : null}
+                    <RowAction
+                      icon={BadgePercent}
+                      label={`Staff discount for ${restaurant.restaurantName}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setStaffDiscountRestaurant(restaurant);
+                      }}
+                      title="Staff discount"
+                    />
+                    {canOpenPath(ordersHref, hasPermission) ? (
+                      // Activity: the restaurant's live orders and its TV board.
+                      <RowAction
+                        icon={Activity}
+                        label={`Activity for ${restaurant.restaurantName}: orders and TV board`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          router.push(ordersHref);
+                        }}
+                      />
+                    ) : null}
+                  </span>
+                );
+              },
+              cellClassName: 'pr-3',
+              className: 'w-40',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <QueryState
+              colSpan={colSpan}
+              error={restaurantsQuery.error}
+              isError={restaurantsQuery.isError}
+              isLoading={restaurantsQuery.isLoading}
+              label="restaurants"
+            />
+          )}
+          rowKey={(restaurant) => restaurant.id}
+          rows={items}
+          sort={{
+            by: sortBy,
+            onChange: (field, order) => {
+              setSortBy(field);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}

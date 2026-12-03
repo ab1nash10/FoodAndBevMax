@@ -23,6 +23,7 @@ import {
   StatusChip,
   tableStyles,
 } from '@/components/design-system';
+import { DataTable } from '@/components/data-table';
 import { useLocationContext } from '@/components/location-context';
 import { Input, Panel, Select } from '@/components/ui';
 import { FilterSearch } from '@/components/ui-controls';
@@ -268,121 +269,134 @@ export function KitchenStockPageClient() {
           />
           <ClearFiltersButton active={hasFilters} onClear={clearFilters} />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'table-fixed sm:min-w-[880px]')}>
-            <thead className={tableStyles.head}>
-              {/* Phones: only item, available and status; the item names its day and kitchen. */}
-              <tr>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[18%]')}>Kitchen</th>
-                <th className={cn(tableStyles.th, 'sm:w-[20%]')}>Item</th>
-                <th className={cn(tableStyles.th, 'w-24 text-right sm:w-[12%]')}>Available qty</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[11%] text-right')}>
-                  Reserved qty
-                </th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[13%]')}>
-                  Business date
-                </th>
-                <th className={cn(tableStyles.th, 'w-[120px] sm:w-[12%]')}>Status</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[14%]')}>Updated</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((stock) => (
-                  // A stock line has no panel of its own: its kitchen and item link to theirs.
-                  <tr
-                    className="row-accent border-t border-ds-divider transition-colors hover:bg-ds-selected"
-                    data-record-id={stock.id}
-                    key={stock.id}
+        {/* Phones: only item, available and status; the item names its day and kitchen. A stock
+            line has no panel of its own: its kitchen and item link to theirs. */}
+        <DataTable
+          className="table-fixed sm:min-w-[880px]"
+          columns={[
+            {
+              cell: (stock) => (
+                <>
+                  <RecordLink
+                    className={cn('block truncate', tableStyles.title)}
+                    href={locationHref(
+                      stock.location.type,
+                      stock.location.code || stock.location.name,
+                    )}
                   >
-                    <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                      <RecordLink
-                        className={cn('block truncate', tableStyles.title)}
-                        href={locationHref(
-                          stock.location.type,
-                          stock.location.code || stock.location.name,
-                        )}
-                      >
-                        {stock.location.name}
-                      </RecordLink>
-                      <p className={cn('truncate', tableStyles.code)}>{stock.location.code}</p>
-                    </td>
-                    <td className={tableStyles.td}>
-                      <span className="flex items-start gap-3">
-                        <RecordAvatar foodType={stock.item.type} name={stock.item.itemName} />
-                        <span className="min-w-0 flex-1">
-                          <RecordLink
-                            className={cn('block break-words sm:truncate', tableStyles.title)}
-                            href={recordHref('/masters/items', { id: stock.item.id })}
-                          >
-                            {stock.item.itemName}
-                          </RecordLink>
-                          <p className={cn('truncate', tableStyles.code)}>{stock.item.itemCode}</p>
-                          <p className="truncate text-[12px] text-ds-muted sm:hidden">
-                            {formatDateOnly(stock.businessDate)} · {stock.location.name}
-                          </p>
-                        </span>
-                      </span>
-                    </td>
-                    <td className={cn(tableStyles.td, tableStyles.num, 'text-right text-ds-text')}>
-                      {stock.availableQty.toFixed(3)}
-                    </td>
-                    <td
-                      className={cn(
-                        tableStyles.td,
-                        tableStyles.num,
-                        tableStyles.phoneHidden,
-                        'text-right text-ds-text-3',
-                      )}
+                    {stock.location.name}
+                  </RecordLink>
+                  <p className={cn('truncate', tableStyles.code)}>{stock.location.code}</p>
+                </>
+              ),
+              className: cn(tableStyles.phoneHidden, 'w-[18%]'),
+              header: 'Kitchen',
+              key: 'kitchen',
+            },
+            {
+              cell: (stock) => (
+                <span className="flex items-start gap-3">
+                  <RecordAvatar foodType={stock.item.type} name={stock.item.itemName} />
+                  <span className="min-w-0 flex-1">
+                    <RecordLink
+                      className={cn('block break-words sm:truncate', tableStyles.title)}
+                      href={recordHref('/masters/items', { id: stock.item.id })}
                     >
-                      {stock.reservedQty.toFixed(3)}
-                    </td>
-                    <td
-                      className={cn(
-                        tableStyles.td,
-                        tableStyles.phoneHidden,
-                        'whitespace-nowrap text-ds-text-3',
-                      )}
-                    >
-                      {formatDateOnly(stock.businessDate)}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <StatusChip status={stock.status} />
-                      <span className="mt-1 block">
-                        <DiscardBatchButton
-                          batch={{
-                            availableQty: stock.availableQty,
-                            batchNumber: stock.batchNumber,
-                            expiryDate: stock.expiryDate,
-                            itemName: stock.item.itemName,
-                            locationName: stock.location.name,
-                            stockBalanceId: stock.id,
-                          }}
-                          onDiscard={setDiscarding}
-                        />
-                      </span>
-                    </td>
-                    <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                      <DateTimeCell
-                        title={`Created ${formatDate(stock.createdAt)}`}
-                        value={stock.updatedAt}
-                      />
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <QueryState
-                  colSpan={columns}
-                  error={stockQuery.error}
-                  isError={stockQuery.isError}
-                  isLoading={stockQuery.isLoading}
-                  hint="Stock arrives when a production is posted, or nothing matches the filters."
-                  label="kitchen stock"
+                      {stock.item.itemName}
+                    </RecordLink>
+                    <p className={cn('truncate', tableStyles.code)}>{stock.item.itemCode}</p>
+                    <p className="truncate text-[12px] text-ds-muted sm:hidden">
+                      {formatDateOnly(stock.businessDate)} · {stock.location.name}
+                    </p>
+                  </span>
+                </span>
+              ),
+              className: 'sm:w-[20%]',
+              header: 'Item',
+              key: 'item',
+            },
+            {
+              align: 'end',
+              cell: (stock) => stock.availableQty.toFixed(3),
+              cellClassName: cn(tableStyles.num, 'text-ds-text'),
+              className: 'w-24 sm:w-[12%]',
+              header: 'Available qty',
+              key: 'available',
+              sort: 'availableQty',
+            },
+            {
+              align: 'end',
+              cell: (stock) => stock.reservedQty.toFixed(3),
+              cellClassName: cn(tableStyles.num, 'text-ds-text-3'),
+              className: cn(tableStyles.phoneHidden, 'w-[11%]'),
+              header: 'Reserved qty',
+              key: 'reserved',
+            },
+            {
+              cell: (stock) => formatDateOnly(stock.businessDate),
+              cellClassName: 'whitespace-nowrap text-ds-text-3',
+              className: cn(tableStyles.phoneHidden, 'w-[13%]'),
+              header: 'Business date',
+              key: 'businessDate',
+            },
+            {
+              cell: (stock) => (
+                <>
+                  <StatusChip status={stock.status} />
+                  <span className="mt-1 block">
+                    <DiscardBatchButton
+                      batch={{
+                        availableQty: stock.availableQty,
+                        batchNumber: stock.batchNumber,
+                        expiryDate: stock.expiryDate,
+                        itemName: stock.item.itemName,
+                        locationName: stock.location.name,
+                        stockBalanceId: stock.id,
+                      }}
+                      onDiscard={setDiscarding}
+                    />
+                  </span>
+                </>
+              ),
+              className: 'w-[120px] sm:w-[12%]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (stock) => (
+                <DateTimeCell
+                  title={`Created ${formatDate(stock.createdAt)}`}
+                  value={stock.updatedAt}
                 />
-              )}
-            </tbody>
-          </table>
-        </div>
+              ),
+              className: cn(tableStyles.phoneHidden, 'w-[14%]'),
+              header: 'Updated',
+              key: 'updated',
+              sort: 'lastUpdatedOn',
+            },
+          ]}
+          placeholder={() => (
+            <QueryState
+              colSpan={columns}
+              error={stockQuery.error}
+              isError={stockQuery.isError}
+              isLoading={stockQuery.isLoading}
+              hint="Stock arrives when a production is posted, or nothing matches the filters."
+              label="kitchen stock"
+            />
+          )}
+          rowKey={(stock) => stock.id}
+          rows={items}
+          sort={{
+            by: sortBy,
+            onChange: (by, order) => {
+              setSortBy(by);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}

@@ -12,6 +12,7 @@ import type {
 } from '@aahar/api-client';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import { useConfirm } from '@/components/confirm-provider';
 import { AppPageHeader, RecordAvatar, tableStyles } from '@/components/design-system';
 import { FilterField, FiltersMenu, ListToolbar, RefreshButton } from '@/components/list-toolbar';
@@ -272,6 +273,8 @@ export function EmployeeDiscountsPageClient() {
 
   const problems = formProblems(values);
   const discounts = discountsQuery.data?.items ?? [];
+  const isTimed = (discount: (typeof discounts)[number]) =>
+    Boolean(discount.startTime && discount.endTime);
   const meta = discountsQuery.data?.meta ?? { limit, page, total: 0, totalPages: 1 };
   const counts = countsQuery.data;
   const set = (patch: Partial<FormValues>) => setValues((current) => ({ ...current, ...patch }));
@@ -515,141 +518,154 @@ export function EmployeeDiscountsPageClient() {
             }}
           />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-[1240px] table-fixed')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[6%]')}>ID</th>
-                <th className={cn(tableStyles.th, 'w-[11%]')}>Name</th>
-                <th className={cn(tableStyles.th, 'w-[11%]')}>Restaurant</th>
-                <th className={cn(tableStyles.th, 'w-[6%]')}>Discount value</th>
-                <th className={cn(tableStyles.th, 'w-[6%]')}>Special timings</th>
-                <th className={cn(tableStyles.th, 'w-[8%]')}>Serve days</th>
-                <th className={cn(tableStyles.th, 'w-[7%]')}>Timings</th>
-                <th className={cn(tableStyles.th, 'w-[7%]')}>Employee level</th>
-                <th className={cn(tableStyles.th, 'w-[6%] text-center')}>Archived</th>
-                <th className={cn(tableStyles.th, 'w-[9%]')}>Created by</th>
-                <th className={cn(tableStyles.th, 'w-[9%]')}>Last updated at</th>
-                <th className={cn(tableStyles.th, 'w-[14%]')}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {discounts.length > 0 ? (
-                discounts.map((discount) => {
-                  const timed = Boolean(discount.startTime && discount.endTime);
-
-                  return (
-                    // Only the Edit button opens a rule; a click on the row itself does nothing.
-                    <tr
-                      className={cn(tableStyles.row, 'cursor-default')}
-                      data-record-id={discount.id}
-                      key={discount.id}
+        {/* Only the Edit button opens a rule; a click on the row itself does nothing. */}
+        <DataTable
+          className="phone-cards min-w-[1240px] table-fixed"
+          columns={[
+            {
+              // The record's id is a UUID; its first block is enough to tell rules apart.
+              cell: (discount) => (
+                <span title={discount.id}>{discount.id.slice(0, 8).toUpperCase()}</span>
+              ),
+              cellClassName: 'font-mono text-xs text-ds-text-2',
+              className: 'w-[6%]',
+              header: 'ID',
+              key: 'id',
+            },
+            {
+              cell: (discount) => <span className="block break-words">{discount.name}</span>,
+              cellClassName: tableStyles.title,
+              className: 'w-[11%]',
+              header: 'Name',
+              key: 'name',
+            },
+            {
+              cell: (discount) => discount.restaurant.restaurantName,
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[11%]',
+              header: 'Restaurant',
+              key: 'restaurant',
+            },
+            {
+              cell: (discount) => `${discount.discountPercent}%`,
+              cellClassName: cn(tableStyles.num, 'font-semibold text-ds-text'),
+              className: 'w-[6%]',
+              header: 'Discount value',
+              key: 'percent',
+            },
+            {
+              cell: (discount) => (isTimed(discount) ? 'Yes' : 'No'),
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[6%]',
+              header: 'Special timings',
+              key: 'timed',
+            },
+            {
+              cell: (discount) => serveDays(discount.daysOfWeek),
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[8%]',
+              header: 'Serve days',
+              key: 'days',
+            },
+            {
+              cell: (discount) =>
+                isTimed(discount) ? hoursRange(discount.startTime, discount.endTime) : '-',
+              cellClassName: 'text-ds-text-2 tabular-nums',
+              className: 'w-[7%]',
+              header: 'Timings',
+              key: 'timings',
+            },
+            {
+              cell: (discount) => levelLabels[discount.employmentType ?? ''],
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[7%]',
+              header: 'Employee level',
+              key: 'level',
+            },
+            {
+              cell: (discount) =>
+                discount.archivedAt ? (
+                  <CircleCheck
+                    aria-label="Archived"
+                    className="inline h-5 w-5 text-ds-status-ok-fg"
+                  />
+                ) : (
+                  <CircleX
+                    aria-label="Not archived"
+                    className="inline h-5 w-5 text-ds-status-bad-fg"
+                  />
+                ),
+              className: 'w-[6%] text-center',
+              header: 'Archived',
+              key: 'archived',
+            },
+            {
+              cell: (discount) => discount.createdByName ?? '-',
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[9%]',
+              header: 'Created by',
+              key: 'createdBy',
+            },
+            {
+              cell: (discount) => formatDate(discount.updatedAt),
+              cellClassName: 'text-ds-text-2 tabular-nums',
+              className: 'w-[9%]',
+              header: 'Last updated at',
+              key: 'updated',
+            },
+            {
+              cell: (discount) =>
+                canEdit ? (
+                  <span className="flex gap-2">
+                    <Button
+                      aria-label={`Edit ${discount.name}`}
+                      onClick={() => open(discount)}
+                      size="sm"
+                      type="button"
+                      variant="outline"
                     >
-                      {/* The record's id is a UUID; its first block is enough to tell rules apart. */}
-                      <td
-                        className={cn(tableStyles.td, 'font-mono text-xs text-ds-text-2')}
-                        title={discount.id}
-                      >
-                        {discount.id.slice(0, 8).toUpperCase()}
-                      </td>
-                      <td className={cn(tableStyles.td, tableStyles.title)}>
-                        <span className="block break-words">{discount.name}</span>
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                        {discount.restaurant.restaurantName}
-                      </td>
-                      <td
-                        className={cn(
-                          tableStyles.td,
-                          tableStyles.num,
-                          'font-semibold text-ds-text',
-                        )}
-                      >
-                        {discount.discountPercent}%
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                        {timed ? 'Yes' : 'No'}
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                        {serveDays(discount.daysOfWeek)}
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2 tabular-nums')}>
-                        {timed ? hoursRange(discount.startTime, discount.endTime) : '-'}
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                        {levelLabels[discount.employmentType ?? '']}
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-center')}>
-                        {discount.archivedAt ? (
-                          <CircleCheck
-                            aria-label="Archived"
-                            className="inline h-5 w-5 text-ds-status-ok-fg"
-                          />
-                        ) : (
-                          <CircleX
-                            aria-label="Not archived"
-                            className="inline h-5 w-5 text-ds-status-bad-fg"
-                          />
-                        )}
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                        {discount.createdByName ?? '-'}
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2 tabular-nums')}>
-                        {formatDate(discount.updatedAt)}
-                      </td>
-                      <td
-                        className={cn(tableStyles.td, 'pr-3')}
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        {canEdit ? (
-                          <span className="flex gap-2">
-                            <Button
-                              aria-label={`Edit ${discount.name}`}
-                              onClick={() => open(discount)}
-                              size="sm"
-                              type="button"
-                              variant="outline"
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              aria-label={`${discount.archivedAt ? 'Restore' : 'Archive'} ${discount.name}`}
-                              className={
-                                discount.archivedAt
-                                  ? undefined
-                                  : 'bg-ds-status-pending-fg shadow-none hover:bg-ds-status-pending-fg hover:opacity-90'
-                              }
-                              onClick={() => void toggleArchive(discount)}
-                              size="sm"
-                              type="button"
-                              variant={discount.archivedAt ? 'outline' : 'default'}
-                            >
-                              {discount.archivedAt ? 'Restore' : 'Archive'}
-                            </Button>
-                          </span>
-                        ) : null}
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <QueryState
-                  colSpan={12}
-                  error={discountsQuery.error}
-                  hint={
-                    view === 'archived'
-                      ? 'Archived discounts show here.'
-                      : 'Add a discount for a restaurant’s staff: a percentage, who it is for, and when.'
-                  }
-                  isError={discountsQuery.isError}
-                  isLoading={discountsQuery.isLoading}
-                  label="employee discounts"
-                />
-              )}
-            </tbody>
-          </table>
-        </div>
+                      Edit
+                    </Button>
+                    <Button
+                      aria-label={`${discount.archivedAt ? 'Restore' : 'Archive'} ${discount.name}`}
+                      className={
+                        discount.archivedAt
+                          ? undefined
+                          : 'bg-ds-status-pending-fg shadow-none hover:bg-ds-status-pending-fg hover:opacity-90'
+                      }
+                      onClick={() => void toggleArchive(discount)}
+                      size="sm"
+                      type="button"
+                      variant={discount.archivedAt ? 'outline' : 'default'}
+                    >
+                      {discount.archivedAt ? 'Restore' : 'Archive'}
+                    </Button>
+                  </span>
+                ) : null,
+              cellClassName: 'pr-3',
+              className: 'w-[14%]',
+              header: 'Actions',
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <QueryState
+              colSpan={colSpan}
+              error={discountsQuery.error}
+              hint={
+                view === 'archived'
+                  ? 'Archived discounts show here.'
+                  : 'Add a discount for a restaurant’s staff: a percentage, who it is for, and when.'
+              }
+              isError={discountsQuery.isError}
+              isLoading={discountsQuery.isLoading}
+              label="employee discounts"
+            />
+          )}
+          rowClassName={() => 'cursor-default'}
+          rowKey={(discount) => discount.id}
+          rows={discounts}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}

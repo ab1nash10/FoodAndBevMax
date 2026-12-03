@@ -46,6 +46,7 @@ const order = (patch: Partial<RoomDelivery>): RoomDelivery => ({
 });
 
 const deliveries = (patch: Partial<RoomDeliveries> = {}): RoomDeliveries => ({
+  delivered: [],
   deliveredToday: 37,
   orders: [
     order({ id: 'o-1', orderNumber: '1042', status: 'READY', readyAt: minutesAgo(4) }),
@@ -107,7 +108,9 @@ describe('room deliveries, for those who run them', () => {
     expect(sunil.getByText('1040')).toBeInTheDocument();
     expect(sunil.getByText('In kitchen')).toBeInTheDocument();
 
-    expect(screen.getByText('Delivered today:')).toHaveTextContent('Delivered today: 37');
+    expect(screen.getByRole('region', { name: /Delivered today/ })).toHaveTextContent(
+      'Delivered today37',
+    );
   });
 
   it('gives a waiting order to one of its own location’s stewards', async () => {
@@ -147,6 +150,56 @@ describe('room deliveries, for those who run them', () => {
     renderScreen(<RoomDeliveriesPageClient />);
 
     expect(await screen.findByText('No room orders open right now')).toBeInTheDocument();
-    expect(screen.getByText('Delivered today:')).toHaveTextContent('Delivered today: 5');
+    expect(screen.getByRole('region', { name: /Delivered today/ })).toHaveTextContent(
+      'Delivered today5',
+    );
+  });
+
+  it('lists each order delivered today: its bed, what was in it, who took it and when', async () => {
+    api.listRoomDeliveries.mockImplementation(() =>
+      reply(
+        deliveries({
+          delivered: [
+            {
+              ...order({
+                id: 'o-9',
+                orderNumber: '1030',
+                placedAt: '2026-12-02T08:00:00.000Z',
+                roomNumber: '118',
+                status: 'COLLECTED',
+                stewardId: 's-ravi',
+                stewardName: 'Ravi Kumar',
+              }),
+              deliveredAt: '2026-12-02T08:25:00.000Z',
+            },
+          ],
+          deliveredToday: 1,
+          orders: [],
+        }),
+      ),
+    );
+    renderScreen(<RoomDeliveriesPageClient />);
+
+    const table = await screen.findByRole('table', { name: 'Delivered today' });
+    const row = within(table).getAllByRole('row')[1]!;
+
+    expect(row).toHaveTextContent('1030');
+    expect(row).toHaveTextContent('Room 118 · Bed B');
+    expect(row).toHaveTextContent('2 × Veg thali, 1 × Masala chai');
+    expect(row).toHaveTextContent('Ravi Kumar');
+    // 08:25 UTC is 1:55 PM in India, 25 minutes after it was ordered.
+    expect(row).toHaveTextContent('1:55 PM');
+    expect(row).toHaveTextContent('25 min after ordering');
+  });
+
+  it('says so when nothing has been delivered yet today', async () => {
+    api.listRoomDeliveries.mockImplementation(() =>
+      reply(deliveries({ delivered: [], deliveredToday: 0 })),
+    );
+    renderScreen(<RoomDeliveriesPageClient />);
+
+    expect(
+      await screen.findByText('Nothing has been delivered at the bed yet today.'),
+    ).toBeInTheDocument();
   });
 });

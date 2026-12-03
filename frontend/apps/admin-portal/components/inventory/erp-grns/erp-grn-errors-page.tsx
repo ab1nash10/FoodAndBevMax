@@ -5,12 +5,12 @@ import { useQuery } from '@tanstack/react-query';
 import { FileWarning } from 'lucide-react';
 import { useState } from 'react';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import {
   AppPageHeader,
   DateTimeCell,
   EmptyState,
   ListPager,
-  TableSkeletonRows,
   tableStyles,
 } from '@/components/design-system';
 import { SearchInput } from '@/components/inventory/shared/components';
@@ -121,82 +121,88 @@ export function ErpGrnErrorsPage() {
             }}
           />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'table-fixed')}>
-            <thead className={tableStyles.head}>
+        <DataTable
+          className="table-fixed"
+          columns={[
+            {
+              cell: (refusal) => (
+                <>
+                  <span className="block truncate font-semibold text-ds-text">
+                    {refusal.grn_No}
+                  </span>
+                  <span className="block truncate text-[12px] text-ds-muted">
+                    {refusal.location_name ?? refusal.location}
+                  </span>
+                </>
+              ),
+              className: 'w-[170px]',
+              header: 'GRN No',
+              key: 'grn',
+            },
+            {
+              cell: (refusal) => (
+                <ul className="space-y-1 text-ds-status-bad-fg">
+                  {refusal.errors.map((error, index) => (
+                    <li key={index}>{error}</li>
+                  ))}
+                </ul>
+              ),
+              header: 'Why it was refused',
+              key: 'why',
+            },
+            {
+              cell: (refusal) => (
+                <>
+                  <ul className={cn('space-y-0.5 text-[12.5px]', tableStyles.code)}>
+                    {refusal.rows.slice(0, ROWS_SHOWN).map((row, index) => (
+                      <li key={index}>{rowLine(row)}</li>
+                    ))}
+                  </ul>
+                  {refusal.rows.length > ROWS_SHOWN ? (
+                    <span className="block text-[12px] text-ds-muted">
+                      +{refusal.rows.length - ROWS_SHOWN} more
+                    </span>
+                  ) : null}
+                </>
+              ),
+              className: tableStyles.phoneHidden,
+              header: 'What it asked for',
+              key: 'asked',
+            },
+            {
+              cell: (refusal) => <DateTimeCell value={refusal.received_at} />,
+              className: cn(tableStyles.phoneHidden, 'w-[132px]'),
+              header: 'Received',
+              key: 'received',
+            },
+          ]}
+          loading={query.isPending}
+          placeholder={(colSpan) =>
+            query.isError ? (
               <tr>
-                <th className={cn(tableStyles.th, 'w-[170px]')}>GRN No</th>
-                <th className={tableStyles.th}>Why it was refused</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden)}>What it asked for</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[132px]')}>
-                  Received
-                </th>
+                <td className="p-6 text-sm text-ds-status-bad-fg" colSpan={colSpan} role="alert">
+                  {getApiErrorMessage(query.error)}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {query.isPending ? (
-                <TableSkeletonRows
-                  cells={[undefined, tableStyles.phoneHidden, tableStyles.phoneHidden]}
-                />
-              ) : query.isError ? (
-                <tr>
-                  <td className="p-6 text-sm text-ds-status-bad-fg" colSpan={4} role="alert">
-                    {getApiErrorMessage(query.error)}
-                  </td>
-                </tr>
-              ) : refusals.length === 0 ? (
-                <tr>
-                  <td className="p-4" colSpan={4}>
-                    <EmptyState
-                      description={
-                        activeFilters
-                          ? 'Try other filters.'
-                          : 'A GRN F&B cannot take is listed here, with why.'
-                      }
-                      icon={FileWarning}
-                      title="No refused GRNs"
-                    />
-                  </td>
-                </tr>
-              ) : (
-                refusals.map((refusal) => (
-                  <tr className={tableStyles.row} data-record-id={refusal.id} key={refusal.id}>
-                    <td className={tableStyles.td}>
-                      <span className="block truncate font-semibold text-ds-text">
-                        {refusal.grn_No}
-                      </span>
-                      <span className="block truncate text-[12px] text-ds-muted">
-                        {refusal.location_name ?? refusal.location}
-                      </span>
-                    </td>
-                    <td className={tableStyles.td}>
-                      <ul className="space-y-1 text-ds-status-bad-fg">
-                        {refusal.errors.map((error, index) => (
-                          <li key={index}>{error}</li>
-                        ))}
-                      </ul>
-                    </td>
-                    <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                      <ul className={cn('space-y-0.5 text-[12.5px]', tableStyles.code)}>
-                        {refusal.rows.slice(0, ROWS_SHOWN).map((row, index) => (
-                          <li key={index}>{rowLine(row)}</li>
-                        ))}
-                      </ul>
-                      {refusal.rows.length > ROWS_SHOWN ? (
-                        <span className="block text-[12px] text-ds-muted">
-                          +{refusal.rows.length - ROWS_SHOWN} more
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className={cn(tableStyles.td, tableStyles.phoneHidden)}>
-                      <DateTimeCell value={refusal.received_at} />
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+            ) : (
+              <tr>
+                <td className="p-4" colSpan={colSpan}>
+                  <EmptyState
+                    description={
+                      activeFilters
+                        ? 'Try other filters.'
+                        : 'A GRN F&B cannot take is listed here, with why.'
+                    }
+                    icon={FileWarning}
+                    title="No refused GRNs"
+                  />
+                </td>
+              </tr>
+            )
+          }
+          rowKey={(refusal) => refusal.id}
+          rows={refusals}
+        />
         {query.data ? (
           <ListPager
             limit={limit}

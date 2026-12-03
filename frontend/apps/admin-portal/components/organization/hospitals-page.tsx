@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import { DateTimeCell, RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
 import {
@@ -150,6 +151,11 @@ export function HospitalsPageClient() {
   });
 
   const items = locationsQuery.data?.items ?? [];
+  const entityOf = (location: HospitalRecord) =>
+    location.legalEntityId ? entityNamesQuery.data?.get(location.legalEntityId) : undefined;
+  // Named by its entity's Location column, as the Legal Entities list shows it.
+  const locationTitle = (location: HospitalRecord) =>
+    entityOf(location)?.locationName ?? getLocationTitle(location);
   const meta = locationsQuery.data?.meta ?? {
     limit,
     page,
@@ -332,121 +338,150 @@ export function HospitalsPageClient() {
           <RefreshButton onClick={() => void locationsQuery.refetch()} />
           <ClearFiltersButton active={hasFilters} onClear={clearFilters} />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-215 table-fixed')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[22%]')}>Location</th>
-                <th className={cn(tableStyles.th, 'w-[20%]')}>Entity</th>
-                <th className={cn(tableStyles.th, 'w-[21%]')}>Address</th>
-                <th className={cn(tableStyles.th, 'w-[10%]')}>Online payment</th>
-                <th className={cn(tableStyles.th, 'w-[14%]')}>Status</th>
-                <th className={cn(tableStyles.th, 'w-[9%]')}>Updated</th>
-                <th className={cn(tableStyles.th, 'w-14')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((location) => {
-                  const entity = location.legalEntityId
-                    ? entityNamesQuery.data?.get(location.legalEntityId)
-                    : undefined;
-                  // Named by its entity's Location column, as the Legal Entities list shows it.
-                  const title = entity?.locationName ?? getLocationTitle(location);
-                  const displayName = getLocationDisplayName(location);
-                  const place = [location.city, location.state].filter(Boolean).join(', ');
-                  const editHref = `/masters/locations/${location.id}/edit`;
-                  const canOpen = canOpenPath(editHref, hasPermission);
+        <DataTable
+          className="phone-cards min-w-215 table-fixed"
+          columns={[
+            {
+              cell: (location) => {
+                const title = locationTitle(location);
+                const displayName = getLocationDisplayName(location);
 
-                  return (
-                    <tr className={tableStyles.row} data-record-id={location.id} key={location.id}>
-                      <td className={tableStyles.td}>
-                        <span className="flex min-w-0 items-center gap-3">
-                          <RecordAvatar name={title} />
-                          <span className="min-w-0">
-                            <p className={cn('truncate', tableStyles.title)}>{title}</p>
-                            <p className="truncate text-xs text-ds-muted">
-                              <span className={tableStyles.code}>{getLocationCode(location)}</span>
-                              {displayName === title ? null : ` · ${displayName}`}
-                            </p>
-                          </span>
-                        </span>
-                      </td>
-                      <td className={tableStyles.td}>
-                        {entity ? (
-                          <p
-                            className="line-clamp-2 text-ds-text-2"
-                            title={`${entity.entityName} · ${entity.gstNumber}`}
-                          >
-                            {entity.entityName}
-                          </p>
-                        ) : (
-                          <span className="text-ds-text-3">Not set</span>
-                        )}
-                      </td>
-                      <td className={tableStyles.td}>
-                        <p
-                          className="line-clamp-1 text-ds-text-2"
-                          title={location.address ?? undefined}
-                        >
-                          {nullableText(location.address)}
-                        </p>
-                        <p className="line-clamp-1 text-xs text-ds-muted">
-                          {[place, getLocationPostalCode(location)].filter(Boolean).join(' ') ||
-                            nullableText(null)}
-                        </p>
-                      </td>
-                      <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                        {onlinePaymentOptions.find(
-                          (option) => option.value === location.onlinePaymentOption,
-                        )?.label ?? 'None'}
-                      </td>
-                      <td className={tableStyles.td}>
-                        <StatusToggleCell
-                          disabled={
-                            !hasPermission('HOSPITAL_UPDATE') ||
-                            (statusMutation.isPending && statusUpdatingId === location.id)
-                          }
-                          isActive={location.isActive}
-                          onToggle={() => void toggleLocationStatus(location)}
-                          showFrozenMessage={!location.isActive}
-                        />
-                      </td>
-                      <td className={tableStyles.td}>
-                        <DateTimeCell value={location.updatedAt} />
-                      </td>
-                      <td className={cn(tableStyles.td, 'pr-3')}>
-                        <span className="flex justify-end">
-                          {canOpen ? (
-                            <RowAction
-                              icon={Pencil}
-                              label={`Edit ${title}`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setEditingId(location.id);
-                              }}
-                            />
-                          ) : null}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <QueryState
-                  colSpan={7}
-                  error={locationsQuery.error}
-                  isError={locationsQuery.isError}
-                  isLoading={locationsQuery.isLoading}
-                  atLocation={false}
-                  label="locations"
+                return (
+                  <span className="flex min-w-0 items-center gap-3">
+                    <RecordAvatar name={title} />
+                    <span className="min-w-0">
+                      <p className={cn('truncate', tableStyles.title)}>{title}</p>
+                      <p className="truncate text-xs text-ds-muted">
+                        <span className={tableStyles.code}>{getLocationCode(location)}</span>
+                        {displayName === title ? null : ` · ${displayName}`}
+                      </p>
+                    </span>
+                  </span>
+                );
+              },
+              className: 'w-[22%]',
+              header: 'Location',
+              key: 'location',
+              sort: 'title',
+            },
+            {
+              cell: (location) => {
+                const entity = entityOf(location);
+
+                return entity ? (
+                  <p
+                    className="line-clamp-2 text-ds-text-2"
+                    title={`${entity.entityName} · ${entity.gstNumber}`}
+                  >
+                    {entity.entityName}
+                  </p>
+                ) : (
+                  <span className="text-ds-text-3">Not set</span>
+                );
+              },
+              className: 'w-[20%]',
+              header: 'Entity',
+              key: 'entity',
+            },
+            {
+              cell: (location) => {
+                const place = [location.city, location.state].filter(Boolean).join(', ');
+
+                return (
+                  <>
+                    <p
+                      className="line-clamp-1 text-ds-text-2"
+                      title={location.address ?? undefined}
+                    >
+                      {nullableText(location.address)}
+                    </p>
+                    <p className="line-clamp-1 text-xs text-ds-muted">
+                      {[place, getLocationPostalCode(location)].filter(Boolean).join(' ') ||
+                        nullableText(null)}
+                    </p>
+                  </>
+                );
+              },
+              className: 'w-[21%]',
+              header: 'Address',
+              key: 'address',
+            },
+            {
+              cell: (location) =>
+                onlinePaymentOptions.find((option) => option.value === location.onlinePaymentOption)
+                  ?.label ?? 'None',
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[10%]',
+              header: 'Online payment',
+              key: 'payment',
+            },
+            {
+              cell: (location) => (
+                <StatusToggleCell
+                  disabled={
+                    !hasPermission('HOSPITAL_UPDATE') ||
+                    (statusMutation.isPending && statusUpdatingId === location.id)
+                  }
+                  isActive={location.isActive}
+                  onToggle={() => void toggleLocationStatus(location)}
+                  showFrozenMessage={!location.isActive}
                 />
-              )}
-            </tbody>
-          </table>
-        </div>
+              ),
+              className: 'w-[14%]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (location) => <DateTimeCell value={location.updatedAt} />,
+              className: 'w-[9%]',
+              header: 'Updated',
+              key: 'updated',
+              sort: 'updatedAt',
+            },
+            {
+              cell: (location) => (
+                <span className="flex justify-end">
+                  {canOpenPath(`/masters/locations/${location.id}/edit`, hasPermission) ? (
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${locationTitle(location)}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setEditingId(location.id);
+                      }}
+                    />
+                  ) : null}
+                </span>
+              ),
+              cellClassName: 'pr-3',
+              className: 'w-14',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <QueryState
+              colSpan={colSpan}
+              error={locationsQuery.error}
+              isError={locationsQuery.isError}
+              isLoading={locationsQuery.isLoading}
+              atLocation={false}
+              label="locations"
+            />
+          )}
+          rowKey={(location) => location.id}
+          rows={items}
+          sort={{
+            by: sortBy,
+            onChange: (field, order) => {
+              setSortBy(field);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}

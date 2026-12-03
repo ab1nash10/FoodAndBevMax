@@ -25,6 +25,7 @@ import {
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import { CsvImportExport, fetchAllPages } from '@/components/csv-import-export';
+import { DataTable } from '@/components/data-table';
 import { ImportButton } from '@/components/import/import-dialog';
 import { menuImport } from '@/components/import/import-definitions';
 import { FilterField, FiltersMenu, ListToolbar } from '@/components/list-toolbar';
@@ -733,161 +734,170 @@ export function RestaurantMenusPageClient() {
             ))}
           </RecordCardGrid>
         ) : (
-          <div className="overflow-x-auto">
-            <table className={cn(tableStyles.table, 'phone-cards min-w-[960px] table-fixed')}>
-              <thead className={tableStyles.head}>
-                <tr>
-                  <th className={cn(tableStyles.th, 'w-[20%]')}>Item</th>
-                  <th className={cn(tableStyles.th, 'w-[16%]')}>Restaurant</th>
-                  <th className={cn(tableStyles.th, 'w-[12%]')}>Store / Kitchen</th>
-                  <th className={cn(tableStyles.th, 'w-[12%]')}>Serving time</th>
-                  <th className={cn(tableStyles.th, 'w-[12%]')}>Price</th>
-                  <th
-                    className={cn(tableStyles.th, 'w-[12%]')}
-                    title="Can it be ordered right now? Switch off when it is sold out for the day."
-                  >
-                    <span className="cursor-help border-b border-dotted border-ds-muted">
-                      Available now
+          <DataTable
+            className="phone-cards min-w-[960px] table-fixed"
+            columns={[
+              {
+                cell: (menu) => (
+                  <span className="flex min-w-0 items-center gap-3">
+                    <RecordAvatar foodType={menu.item.type} name={menu.item.itemName} />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className={cn('truncate', tableStyles.title)}>
+                        {menu.item.itemName}
+                      </span>
+                      <span className="truncate text-[12px] text-ds-muted">
+                        {menu.category ? `${menu.category.categoryName} · ` : ''}
+                        <span className={tableStyles.code}>{menu.menuItemCode}</span>
+                      </span>
                     </span>
-                  </th>
-                  <th
-                    className={cn(tableStyles.th, 'w-[11%]')}
-                    title="Is it on this restaurant's menu at all? Inactive items are hidden from the menu and POS."
-                  >
-                    <span className="cursor-help border-b border-dotted border-ds-muted">
-                      Status
+                  </span>
+                ),
+                className: 'w-[20%]',
+                header: 'Item',
+                key: 'item',
+              },
+              {
+                cell: (menu) => (
+                  <>
+                    <span className="block truncate font-medium text-ds-text-2">
+                      {menu.restaurant.restaurantName}
                     </span>
-                  </th>
-                  <th className={cn(tableStyles.th, 'w-[5%]')}>
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {menus.length > 0 ? (
-                  menus.map((menu) => {
-                    const prices = priceLines(menu);
-
-                    return (
-                      <tr className={tableStyles.row} data-record-id={menu.id} key={menu.id}>
-                        <td className={tableStyles.td}>
-                          <span className="flex min-w-0 items-center gap-3">
-                            <RecordAvatar foodType={menu.item.type} name={menu.item.itemName} />
-                            <span className="flex min-w-0 flex-col gap-0.5">
-                              <span className={cn('truncate', tableStyles.title)}>
-                                {menu.item.itemName}
-                              </span>
-                              <span className="truncate text-[12px] text-ds-muted">
-                                {menu.category ? `${menu.category.categoryName} · ` : ''}
-                                <span className={tableStyles.code}>{menu.menuItemCode}</span>
-                              </span>
-                            </span>
+                    <span className="block truncate text-[12px] text-ds-muted">
+                      {menu.restaurant.hospital.hospitalName}
+                    </span>
+                  </>
+                ),
+                className: 'w-[16%]',
+                header: 'Restaurant',
+                key: 'restaurant',
+              },
+              {
+                cell: (menu) =>
+                  menu.kitchen || menu.store ? (
+                    <>
+                      <span className="block truncate text-ds-text-2">
+                        {menu.kitchen?.kitchenName ?? menu.store?.storeName}
+                      </span>
+                      <span className="block text-[12px] text-ds-muted">
+                        {menu.kitchen ? 'Kitchen' : 'Store'}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-ds-muted">Not set</span>
+                  ),
+                className: 'w-[12%]',
+                header: 'Store / Kitchen',
+                key: 'source',
+              },
+              {
+                cell: (menu) => (
+                  <>
+                    <span
+                      className={cn('block truncate text-[13px] text-ds-text-2', tableStyles.num)}
+                    >
+                      {windowText(menu)}
+                    </span>
+                    <span className="block truncate text-[12px] text-ds-muted">
+                      {daysText(menu)}
+                    </span>
+                  </>
+                ),
+                className: 'w-[12%]',
+                header: 'Serving time',
+                key: 'serving',
+              },
+              {
+                cell: (menu) => (
+                  <span className="block" title={serveAtLabels[menu.serveAt]}>
+                    {priceLines(menu).map((line) => (
+                      <span className="flex items-baseline justify-between gap-2" key={line.label}>
+                        <span className="text-[12px] text-ds-muted">{line.label}</span>
+                        {line.value === null ? (
+                          <span className="text-[12px] font-semibold text-ds-status-pending-fg">
+                            Price not set
                           </span>
-                        </td>
-                        <td className={tableStyles.td}>
-                          <span className="block truncate font-medium text-ds-text-2">
-                            {menu.restaurant.restaurantName}
+                        ) : (
+                          <span className={cn('font-medium text-ds-text', tableStyles.num)}>
+                            {rupees.format(line.value)}
                           </span>
-                          <span className="block truncate text-[12px] text-ds-muted">
-                            {menu.restaurant.hospital.hospitalName}
-                          </span>
-                        </td>
-                        <td className={tableStyles.td}>
-                          {menu.kitchen || menu.store ? (
-                            <>
-                              <span className="block truncate text-ds-text-2">
-                                {menu.kitchen?.kitchenName ?? menu.store?.storeName}
-                              </span>
-                              <span className="block text-[12px] text-ds-muted">
-                                {menu.kitchen ? 'Kitchen' : 'Store'}
-                              </span>
-                            </>
-                          ) : (
-                            <span className="text-ds-muted">Not set</span>
-                          )}
-                        </td>
-                        <td className={tableStyles.td}>
-                          <span
-                            className={cn(
-                              'block truncate text-[13px] text-ds-text-2',
-                              tableStyles.num,
-                            )}
-                          >
-                            {windowText(menu)}
-                          </span>
-                          <span className="block truncate text-[12px] text-ds-muted">
-                            {daysText(menu)}
-                          </span>
-                        </td>
-                        <td className={tableStyles.td} title={serveAtLabels[menu.serveAt]}>
-                          {prices.map((line) => (
-                            <span
-                              className="flex items-baseline justify-between gap-2"
-                              key={line.label}
-                            >
-                              <span className="text-[12px] text-ds-muted">{line.label}</span>
-                              {line.value === null ? (
-                                <span className="text-[12px] font-semibold text-ds-status-pending-fg">
-                                  Price not set
-                                </span>
-                              ) : (
-                                <span className={cn('font-medium text-ds-text', tableStyles.num)}>
-                                  {rupees.format(line.value)}
-                                </span>
-                              )}
-                            </span>
-                          ))}
-                        </td>
-                        {/* The switches have their own clicks: they do not open the menu item. */}
-                        <td className={tableStyles.td}>
-                          <RowSwitch
-                            ariaLabel={`${menu.item.itemName} in ${menu.restaurant.restaurantName} available`}
-                            checked={menu.isAvailable}
-                            disabled={toggleAvailabilityMutation.isPending || !canEdit}
-                            offLabel="Unavailable"
-                            onChange={() => void toggleAvailability(menu)}
-                            onLabel="Available"
-                          />
-                        </td>
-                        <td className={tableStyles.td}>
-                          <RowSwitch
-                            ariaLabel={`${menu.item.itemName} in ${menu.restaurant.restaurantName} active`}
-                            checked={menu.isActive}
-                            disabled={toggleMenuStatusMutation.isPending || !canEdit}
-                            offLabel="Inactive"
-                            onChange={() => void toggleMenuStatus(menu)}
-                            onLabel="Active"
-                          />
-                        </td>
-                        <td className={cn(tableStyles.td, 'pr-3')}>
-                          <span className="flex justify-end">
-                            {canEdit ? (
-                              <RowAction
-                                icon={Pencil}
-                                label={`Edit ${menu.item.itemName}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  openForm(menu);
-                                }}
-                              />
-                            ) : null}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                ) : (
-                  <QueryState
-                    colSpan={8}
-                    error={menusQuery.error}
-                    isError={menusQuery.isError}
-                    isLoading={menusQuery.isLoading}
-                    label="menu items"
+                        )}
+                      </span>
+                    ))}
+                  </span>
+                ),
+                className: 'w-[12%]',
+                header: 'Price',
+                key: 'price',
+              },
+              // The switches have their own clicks: they do not open the menu item.
+              {
+                cell: (menu) => (
+                  <RowSwitch
+                    ariaLabel={`${menu.item.itemName} in ${menu.restaurant.restaurantName} available`}
+                    checked={menu.isAvailable}
+                    disabled={toggleAvailabilityMutation.isPending || !canEdit}
+                    offLabel="Unavailable"
+                    onChange={() => void toggleAvailability(menu)}
+                    onLabel="Available"
                   />
-                )}
-              </tbody>
-            </table>
-          </div>
+                ),
+                className: 'w-[12%]',
+                header: 'Available now',
+                headerHint:
+                  'Can it be ordered right now? Switch off when it is sold out for the day.',
+                key: 'available',
+              },
+              {
+                cell: (menu) => (
+                  <RowSwitch
+                    ariaLabel={`${menu.item.itemName} in ${menu.restaurant.restaurantName} active`}
+                    checked={menu.isActive}
+                    disabled={toggleMenuStatusMutation.isPending || !canEdit}
+                    offLabel="Inactive"
+                    onChange={() => void toggleMenuStatus(menu)}
+                    onLabel="Active"
+                  />
+                ),
+                className: 'w-[11%]',
+                header: 'Status',
+                headerHint:
+                  "Is it on this restaurant's menu at all? Inactive items are hidden from the menu and POS.",
+                key: 'status',
+              },
+              {
+                cell: (menu) => (
+                  <span className="flex justify-end">
+                    {canEdit ? (
+                      <RowAction
+                        icon={Pencil}
+                        label={`Edit ${menu.item.itemName}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openForm(menu);
+                        }}
+                      />
+                    ) : null}
+                  </span>
+                ),
+                cellClassName: 'pr-3',
+                className: 'w-[5%]',
+                header: 'Actions',
+                hideHeader: true,
+                key: 'actions',
+              },
+            ]}
+            placeholder={(colSpan) => (
+              <QueryState
+                colSpan={colSpan}
+                error={menusQuery.error}
+                isError={menusQuery.isError}
+                isLoading={menusQuery.isLoading}
+                label="menu items"
+              />
+            )}
+            rowKey={(menu) => menu.id}
+            rows={menus}
+          />
         )}
         <ListPager
           onLimitChange={setLimit}

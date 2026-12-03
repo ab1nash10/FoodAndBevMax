@@ -9,6 +9,7 @@ import QRCode from 'qrcode';
 import { useEffect, useId, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import { CsvImportExport, fetchAllPages } from '@/components/csv-import-export';
 import { DateTimeCell, RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
@@ -417,95 +418,112 @@ export function RoomsPageClient() {
             }}
           />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-160 table-fixed')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[32%]')}>{tables ? 'Table' : 'Room'}</th>
-                <th className={cn(tableStyles.th, 'w-[26%]')}>
-                  {tables ? 'Restaurant' : 'Location'}
-                </th>
-                <th className={cn(tableStyles.th, 'w-[20%]')}>Status</th>
-                <th className={cn(tableStyles.th, 'w-[14%]')}>Updated</th>
-                <th className={cn(tableStyles.th, 'w-24')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((room) => (
-                  <tr className={tableStyles.row} data-record-id={room.id} key={room.id}>
-                    <td className={tableStyles.td}>
-                      <span className="flex min-w-0 items-center gap-3">
-                        <RecordAvatar name={room.roomName} />
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className={cn('truncate', tableStyles.title)}>{room.roomName}</span>
-                          <span className={cn('truncate', tableStyles.code)}>{room.roomCode}</span>
-                        </span>
-                      </span>
-                    </td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                      {room.restaurant ? (
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className="truncate">{room.restaurant.restaurantName}</span>
-                          <span className="truncate text-xs text-ds-muted">
-                            {getLocationDisplayName(room.hospital)}
-                          </span>
-                        </span>
-                      ) : (
-                        getLocationDisplayName(room.hospital)
-                      )}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <StatusToggleCell
-                        disabled={
-                          !canEdit || (statusMutation.isPending && statusUpdatingId === room.id)
-                        }
-                        isActive={room.isActive}
-                        onToggle={() => void toggleStatus(room)}
-                        showFrozenMessage={!room.hospital.isActive}
-                      />
-                    </td>
-                    <td className={tableStyles.td}>
-                      <DateTimeCell value={room.updatedAt} />
-                    </td>
-                    <td className={cn(tableStyles.td, 'pr-3')}>
-                      <span className="flex justify-end gap-1">
-                        <RowAction
-                          icon={QrCode}
-                          label={`QR code for ${room.roomName}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setQrRoom(room);
-                          }}
-                        />
-                        {canEdit ? (
-                          <RowAction
-                            icon={Pencil}
-                            label={`Edit ${room.roomName}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setEditing(room);
-                            }}
-                          />
-                        ) : null}
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <QueryState
-                  colSpan={5}
-                  error={roomsQuery.error}
-                  isError={roomsQuery.isError}
-                  isLoading={roomsQuery.isLoading}
-                  label={tables ? 'tables' : 'rooms'}
+        <DataTable
+          className="phone-cards min-w-160 table-fixed"
+          columns={[
+            {
+              cell: (room) => (
+                <span className="flex min-w-0 items-center gap-3">
+                  <RecordAvatar name={room.roomName} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className={cn('truncate', tableStyles.title)}>{room.roomName}</span>
+                    <span className={cn('truncate', tableStyles.code)}>{room.roomCode}</span>
+                  </span>
+                </span>
+              ),
+              className: 'w-[32%]',
+              header: tables ? 'Table' : 'Room',
+              key: 'room',
+              sort: 'roomName',
+            },
+            {
+              cell: (room) =>
+                room.restaurant ? (
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate">{room.restaurant.restaurantName}</span>
+                    <span className="truncate text-xs text-ds-muted">
+                      {getLocationDisplayName(room.hospital)}
+                    </span>
+                  </span>
+                ) : (
+                  getLocationDisplayName(room.hospital)
+                ),
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[26%]',
+              header: tables ? 'Restaurant' : 'Location',
+              key: 'place',
+            },
+            {
+              cell: (room) => (
+                <StatusToggleCell
+                  disabled={!canEdit || (statusMutation.isPending && statusUpdatingId === room.id)}
+                  isActive={room.isActive}
+                  onToggle={() => void toggleStatus(room)}
+                  showFrozenMessage={!room.hospital.isActive}
                 />
-              )}
-            </tbody>
-          </table>
-        </div>
+              ),
+              className: 'w-[20%]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (room) => <DateTimeCell value={room.updatedAt} />,
+              className: 'w-[14%]',
+              header: 'Updated',
+              key: 'updated',
+              sort: 'updatedAt',
+            },
+            {
+              cell: (room) => (
+                <span className="flex justify-end gap-1">
+                  <RowAction
+                    icon={QrCode}
+                    label={`QR code for ${room.roomName}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setQrRoom(room);
+                    }}
+                  />
+                  {canEdit ? (
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${room.roomName}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setEditing(room);
+                      }}
+                    />
+                  ) : null}
+                </span>
+              ),
+              cellClassName: 'pr-3',
+              className: 'w-24',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <QueryState
+              colSpan={colSpan}
+              error={roomsQuery.error}
+              isError={roomsQuery.isError}
+              isLoading={roomsQuery.isLoading}
+              label={tables ? 'tables' : 'rooms'}
+            />
+          )}
+          rowKey={(room) => room.id}
+          rows={items}
+          sort={{
+            by: sortBy,
+            onChange: (field, order) => {
+              setSortBy(field);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}
@@ -727,7 +745,8 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
     enabled: room !== null,
     queryFn: fetchQrOrigin,
     queryKey: ['qr-origin'],
-    staleTime: Infinity,
+    // Asked each time: in development it is this PC's network address, which changes with Wi-Fi.
+    staleTime: 0,
   });
   const table = room?.restaurant ?? null;
   const url =

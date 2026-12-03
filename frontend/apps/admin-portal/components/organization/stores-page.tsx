@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
+import { DataTable } from '@/components/data-table';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import {
   FilterField,
@@ -324,80 +325,94 @@ export function StoresPageClient() {
           <RefreshButton onClick={() => void storesQuery.refetch()} />
           <ClearFiltersButton active={hasFilters} onClear={clearFilters} />
         </ListToolbar>
-        <div className="overflow-x-auto">
-          <table className={cn(tableStyles.table, 'phone-cards min-w-160 table-fixed')}>
-            <thead className={tableStyles.head}>
-              <tr>
-                <th className={cn(tableStyles.th, 'w-[32%]')}>Store/F&B</th>
-                <th className={cn(tableStyles.th, 'w-[28%]')}>Location</th>
-                <th className={cn(tableStyles.th, 'w-[22%]')}>Status</th>
-                <th className={cn(tableStyles.th, 'w-[14%]')}>Updated</th>
-                <th className={cn(tableStyles.th, 'w-14')}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length > 0 ? (
-                items.map((store) => (
-                  <tr className={tableStyles.row} data-record-id={store.id} key={store.id}>
-                    <td className={tableStyles.td}>
-                      <span className="flex min-w-0 items-center gap-3">
-                        <RecordAvatar name={store.storeName} />
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className={cn('truncate', tableStyles.title)}>
-                            {store.storeName}
-                          </span>
-                          <span className={cn('truncate', tableStyles.code)}>
-                            {store.storeCode}
-                          </span>
-                        </span>
-                      </span>
-                    </td>
-                    <td className={cn(tableStyles.td, 'text-ds-text-2')}>
-                      {getLocationDisplayName(store.hospital)}
-                    </td>
-                    <td className={tableStyles.td}>
-                      <StatusToggleCell
-                        disabled={
-                          !canEdit || (statusMutation.isPending && statusUpdatingId === store.id)
-                        }
-                        isActive={store.isActive}
-                        onToggle={() => void toggleStoreStatus(store)}
-                        showFrozenMessage={!store.hospital.isActive}
-                      />
-                    </td>
-                    <td className={tableStyles.td}>
-                      <DateTimeCell value={store.updatedAt} />
-                    </td>
-                    <td className={cn(tableStyles.td, 'pr-3')}>
-                      <span className="flex justify-end">
-                        {canEdit ? (
-                          <RowAction
-                            icon={Pencil}
-                            label={`Edit ${store.storeName}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setEditingStore(store);
-                            }}
-                          />
-                        ) : null}
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <QueryState
-                  colSpan={5}
-                  error={storesQuery.error}
-                  isError={storesQuery.isError}
-                  isLoading={storesQuery.isLoading}
-                  label="stores"
+        <DataTable
+          className="phone-cards min-w-160 table-fixed"
+          columns={[
+            {
+              cell: (store) => (
+                <span className="flex min-w-0 items-center gap-3">
+                  <RecordAvatar name={store.storeName} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className={cn('truncate', tableStyles.title)}>{store.storeName}</span>
+                    <span className={cn('truncate', tableStyles.code)}>{store.storeCode}</span>
+                  </span>
+                </span>
+              ),
+              className: 'w-[32%]',
+              header: 'Store/F&B',
+              key: 'store',
+              sort: 'storeName',
+            },
+            {
+              cell: (store) => getLocationDisplayName(store.hospital),
+              cellClassName: 'text-ds-text-2',
+              className: 'w-[28%]',
+              header: 'Location',
+              key: 'location',
+            },
+            {
+              cell: (store) => (
+                <StatusToggleCell
+                  disabled={!canEdit || (statusMutation.isPending && statusUpdatingId === store.id)}
+                  isActive={store.isActive}
+                  onToggle={() => void toggleStoreStatus(store)}
+                  showFrozenMessage={!store.hospital.isActive}
                 />
-              )}
-            </tbody>
-          </table>
-        </div>
+              ),
+              className: 'w-[22%]',
+              header: 'Status',
+              key: 'status',
+            },
+            {
+              cell: (store) => <DateTimeCell value={store.updatedAt} />,
+              className: 'w-[14%]',
+              header: 'Updated',
+              key: 'updated',
+              sort: 'updatedAt',
+            },
+            {
+              cell: (store) => (
+                <span className="flex justify-end">
+                  {canEdit ? (
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${store.storeName}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setEditingStore(store);
+                      }}
+                    />
+                  ) : null}
+                </span>
+              ),
+              cellClassName: 'pr-3',
+              className: 'w-14',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
+            },
+          ]}
+          placeholder={(colSpan) => (
+            <QueryState
+              colSpan={colSpan}
+              error={storesQuery.error}
+              isError={storesQuery.isError}
+              isLoading={storesQuery.isLoading}
+              label="stores"
+            />
+          )}
+          rowKey={(store) => store.id}
+          rows={items}
+          sort={{
+            by: sortBy,
+            onChange: (field, order) => {
+              setSortBy(field);
+              setSortOrder(order);
+              setPage(1);
+            },
+            order: sortOrder,
+          }}
+        />
         <PaginationControls
           onLimitChange={setLimit}
           limit={meta.limit}
