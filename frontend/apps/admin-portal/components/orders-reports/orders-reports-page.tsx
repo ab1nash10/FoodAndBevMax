@@ -441,7 +441,7 @@ function OrdersTab({ complimentary }: Readonly<{ complimentary: boolean }>) {
   async function printInvoice(row: OrderReportRow) {
     setPrinting(row.id);
     try {
-      await printBill((await organizationApi.getOrderReportBill(row.id)).data, { duplicate: true });
+      await printBill((await organizationApi.getOrderReportBill(row.id)).data);
     } catch (error) {
       showToast({
         description: getApiErrorMessage(error),

@@ -45,6 +45,7 @@ const paid = (patch: Partial<OnlinePayment> = {}): OnlinePayment => ({
   id: 'pay-1',
   machineReference: null,
   paidReference: 'pay_X',
+  paymentMode: 'UPI',
   paymentUrl: 'https://rzp.io/l/abc',
   provider: 'RAZORPAY',
   status: 'PAID',

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { logger } from '@aahar/logging';
 import { BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import type { OnlinePaymentProvider, Prisma } from '@prisma/client';
+import type { OnlinePaymentProvider, PaymentMode, Prisma } from '@prisma/client';
 import { openField } from '../common/field-crypto';
 
 /** A payment page the guest opens from the till's QR, and the provider's id for it. */
@@ -372,10 +372,14 @@ const plutusClosed = /CANCEL|DECLIN|EXPIR|FAIL|REJECT|VOID/i;
 
 /**
  * Pine Labs Plutus Cloud: the bill's amount is sent to the counter's card machine, where the guest
- * pays by card; the till then reads its status. Amounts are in paise. Plutus answers HTTP 200 even
- * when it refuses, with ResponseCode 0 for success.
+ * pays by card, or scans the machine's UPI QR (mode UPI); the till then reads its status. Amounts
+ * are in paise. Plutus answers HTTP 200 even when it refuses, with ResponseCode 0 for success.
  */
-export function pinelabs(baseUrl: string, machine: PinelabsMachine): PaymentProvider {
+export function pinelabs(
+  baseUrl: string,
+  machine: PinelabsMachine,
+  mode: 'CARD' | 'UPI' = 'CARD',
+): PaymentProvider {
   const credentials = {
     IMEI: machine.imei,
     MerchantID: machine.merchantId,
@@ -394,8 +398,8 @@ export function pinelabs(baseUrl: string, machine: PinelabsMachine): PaymentProv
       PlutusTransactionReferenceID: Number(providerRef),
     });
     const message = text(body.ResponseMessage).trim();
-    // The whole message: "NOT APPROVED" contains the word too.
-    const paid = body.ResponseCode === 0 && /^(TXN )?APPROVED$/i.test(message);
+    // The whole message: "NOT APPROVED" contains the word too. A UPI sale's is "TXNAPPROVED".
+    const paid = body.ResponseCode === 0 && /^(TXN ?)?APPROVED$/i.test(message);
     const data = Array.isArray(body.TransactionData) ? (body.TransactionData as Json[]) : [];
     const tag = (name: string) => text(data.find((entry) => entry.Tag === name)?.Value);
 
@@ -423,7 +427,8 @@ export function pinelabs(baseUrl: string, machine: PinelabsMachine): PaymentProv
     async create({ amount, reference }) {
       const body = await post('UploadBilledTransaction', {
         ...credentials,
-        AllowedPaymentMode: '1',
+        // Plutus' Card (1) or UPI Sale (10, a UPI QR on the machine).
+        AllowedPaymentMode: mode === 'UPI' ? '10' : '1',
         Amount: Math.round(amount * 100),
         // The machine gives up on its own at 3 minutes too, if no till or server cancels it.
         AutoCancelDurationInMinutes: 3,
@@ -444,6 +449,14 @@ export function pinelabs(baseUrl: string, machine: PinelabsMachine): PaymentProv
     },
     read: status,
   };
+}
+
+/** The mode of a bill paid with this payment: UPI, or what the Pine Labs machine took. */
+export function billModeOf(payment: {
+  paymentMode: PaymentMode | null;
+  provider: OnlinePaymentProvider;
+}): 'CARD' | 'UPI' {
+  return payment.provider === 'PINELABS' && payment.paymentMode !== 'UPI' ? 'CARD' : 'UPI';
 }
 
 /** Pine Labs' Plutus Cloud API; unset (''), card machines are not offered. */

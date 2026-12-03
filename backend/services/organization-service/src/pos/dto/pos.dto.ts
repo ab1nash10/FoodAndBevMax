@@ -230,6 +230,14 @@ export class StartOnlinePaymentDto extends PickType(CreatePosOrderDto, [
   @Type(() => PosOrderLineDto)
   @ValidateNested({ each: true })
   lines?: PosOrderLineDto[];
+
+  @ApiPropertyOptional({
+    description: 'Pine Labs only: the machine takes a card (the default) or shows a UPI QR.',
+    enum: [PaymentMode.CARD, PaymentMode.UPI],
+  })
+  @IsOptional()
+  @IsIn([PaymentMode.CARD, PaymentMode.UPI])
+  paymentMode?: PaymentMode;
 }
 
 /** A Pay later bill's payment, taken at a till: in cash or a typed mode, or a paid online one. */

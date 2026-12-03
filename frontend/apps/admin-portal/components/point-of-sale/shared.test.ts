@@ -78,6 +78,7 @@ const bill = (extra: Partial<PosBill> = {}): PosBill =>
         taxableAmount: 80,
       }),
     ],
+    onlineProvider: null,
     orderNumber: 'A 12',
     paymentMode: 'UPI',
     paymentReference: 'TXN9',
@@ -132,8 +133,9 @@ test('the invoice lists lines at their price before discount, marking undiscount
   // Two Cokes: rate 130, price 260 (234 taxable + 26 discount); the name is escaped.
   assert.match(
     body,
-    /Coke &lt;can&gt;<\/span> x 2<\/td><td>996331<\/td><td class="num">130\.00<\/td><td class="num">260\.00/,
+    /Coke &lt;can&gt;<\/span> x 2<\/td><td>996331<\/td><td class="num">₹130\.00<\/td><td class="num">₹260\.00/,
   );
+  assert.ok(body.includes('<th>HSN/SAC</th>'));
   assert.match(body, /Red Bull\*<\/span> x 1/);
   assert.match(body, /Sandwich<\/span> x 1<small>no onion<\/small>/);
 });
@@ -157,20 +159,34 @@ test('the totals: discount, taxable value, GST halved into CGST and SGST per rat
   assert.ok(!body.includes('(0%)'));
 });
 
-test('the header: India time, issuer, UPI QR for the total, and the board number', async () => {
+test('the header: India time, issuer, and a UPI QR for the total, with no caption or board box', async () => {
   await printBill(bill());
   const { body } = printed();
-  assert.ok(body.includes('<td>Time:</td><td>12:00 PM</td>'));
-  assert.ok(body.includes('<td>Date:</td><td>26 Oct 2026</td>'));
-  assert.ok(body.includes('<td>Mode of Payment:</td><td>UPI</td>'));
-  assert.ok(body.includes('<td>Place of Supply:</td><td>Delhi</td>'));
+  assert.ok(body.includes('<div>Time: 12:00 PM</div>'));
+  assert.ok(body.includes('<div>Date: 26 Oct 2026</div>'));
+  assert.ok(body.includes('<div>Mode of Payment: UPI (Manual)</div>'));
+  assert.ok(body.includes('<div>Place of Supply: Delhi</div>'));
   assert.ok(body.includes('Cafe, Ground floor'));
   assert.ok(body.includes('GSTIN: 07AAACM1234A1Z5'));
   assert.ok(body.includes(encodeURIComponent('upi://pay?pa=cafe%40upi&pn=Cafe&am=441.00')));
-  assert.ok(body.includes('Watch the board for</span><strong>A 12</strong>'));
+  assert.ok(!body.includes('Scan to pay'));
+  assert.ok(!body.includes('Watch the board'));
   // Empty facts are left out.
   assert.ok(!body.includes('Room:'));
   assert.ok(!body.includes('Complimentary:'));
+});
+
+test('UPI or card taken by hand says (Manual); through a gateway or machine, and cash, it does not', async () => {
+  const modeOf = async (extra: Partial<PosBill>) => {
+    await printBill(bill(extra));
+    return /Mode of Payment: ([^<]+)</.exec(printed().body)?.[1];
+  };
+
+  assert.equal(await modeOf({ paymentMode: 'CARD' }), 'Card (Manual)');
+  assert.equal(await modeOf({ onlineProvider: 'RAZORPAY' }), 'UPI');
+  assert.equal(await modeOf({ onlineProvider: 'PINELABS', paymentMode: 'CARD' }), 'Card');
+  assert.equal(await modeOf({ onlineProvider: 'PINELABS' }), 'UPI');
+  assert.equal(await modeOf({ paymentMode: 'CASH' }), 'Cash');
 });
 
 test('the legal entity names the issuer when the restaurant has no legal name or GST of its own', async () => {
@@ -192,21 +208,57 @@ test('the legal entity names the issuer when the restaurant has no legal name or
   assert.ok(body.includes('GSTIN: 07ENTITY'));
 });
 
-test('complimentary and cancelled bills: no QR, no payment, and they say so', async () => {
+test('a complimentary (IHC) bill prints as the in-house consumption slip: quantities, no money', async () => {
+  // Laid out as the slip the user showed (Max Dwarka, 2026-12-03).
   await printBill(
-    bill({ complimentaryReason: 'Doctor on duty', isComplimentary: true, paymentMode: 'CASH' }),
+    bill({
+      cashierName: 'Vicky',
+      complimentaryReason: 'Symposium lunch',
+      employee: { department: 'Human Resources', name: 'Himanshu Chhabra' },
+      employeeCode: 'DW00696',
+      hospital: {
+        address: 'Plot No. 1, Sector 10',
+        city: 'Dwarka, Delhi',
+        hospitalName: 'Max Super Speciality Hospital',
+        id: 'h1',
+        state: 'Delhi',
+      },
+      instructions: 'Symposium',
+      isComplimentary: true,
+      paymentMode: 'CASH',
+    }),
   );
   let { body } = printed();
-  assert.match(body, /COMPLIMENTARY BILL/);
-  assert.ok(body.includes('<td>Complimentary:</td><td>Doctor on duty</td>'));
+  assert.match(body, /INHOUSE CONSUMPTION SLIP/);
+  assert.ok(body.includes('Max Super Speciality Hospital, Plot No. 1, Sector 10, Dwarka, Delhi'));
+  assert.ok(body.includes('Memo No. #INV/0007'));
+  assert.ok(body.includes('Order #'));
+  assert.ok(body.includes('<div>UID &amp; Name: E100 | Vicky</div>'));
+  assert.ok(body.includes('<div>POS: Counter 1</div>'));
+  assert.ok(body.includes('<div>Instruction: Symposium</div>'));
+  assert.ok(body.includes('<div>Customer Name: Himanshu Chhabra (Staff)</div>'));
+  assert.ok(body.includes('<div>Department: Human Resources</div>'));
+  // Items and quantities with their total; no rate, price, GST, payment or QR.
+  assert.ok(body.includes('<th>SN</th><th>ITEM</th><th class="num">QTY</th>'));
+  assert.ok(body.includes('Coke &lt;can&gt;'));
+  assert.match(body, /<td>TOTAL<\/td><td class="num">\d+<\/td>/);
+  for (const money of ['RATE', 'GRAND TOTAL', 'GSTIN', 'CGST', '₹', 'Mode of Payment', 'Txn Id']) {
+    assert.ok(!body.includes(money), `no ${money} on the slip`);
+  }
   assert.ok(!body.includes('data:qr'));
-  assert.ok(!body.includes('Mode of Payment'));
-  assert.ok(!body.includes('Txn Id'));
+  assert.ok(body.includes('does not require any signature.'));
 
-  await printBill(bill({ status: 'CANCELLED' }), { duplicate: true });
+  // Without an employee ID, the name typed at the till.
+  await printBill(bill({ customerName: 'Guest of HR', isComplimentary: true }));
+  ({ body } = printed());
+  assert.ok(body.includes('<div>Customer Name: Guest of HR</div>'));
+  assert.ok(!body.includes('Department:'));
+
+  // A reprint is the same invoice: no "Duplicate" tag (the user's call, 2026-12-03).
+  await printBill(bill({ status: 'CANCELLED' }));
   ({ body } = printed());
   assert.ok(body.includes('*** CANCELLED ***'));
-  assert.ok(body.includes('Duplicate bill'));
+  assert.ok(!body.includes('Duplicate'));
   assert.ok(!body.includes('Watch the board'));
 });
 
@@ -214,7 +266,7 @@ test('a dine-in table order names its table on the invoice and on the order slip
   const atTable = bill({ channel: 'TABLE', tableName: 'Window 2' });
 
   await printBill(atTable);
-  assert.ok(printed().body.includes('<td>Table:</td><td>Window 2</td>'));
+  assert.ok(printed().body.includes('<div>Table: Window 2</div>'));
   printKot(atTable);
   assert.ok(printed().body.includes('<p class="service">TABLE Window 2</p>'));
 });
@@ -226,6 +278,6 @@ test('the order slip has the order number, room and bed, lines with notes, and i
   assert.ok(body.includes('ROOM 512 / BED 4'));
   assert.ok(body.includes('<span class="qty">2 x</span><span>Coke &lt;can&gt;</span>'));
   assert.ok(body.includes('Sandwich<span class="note">— no onion</span>'));
-  assert.ok(body.includes('<td>Operator ID:</td><td>E100</td>'));
+  assert.ok(body.includes('<div>Operator ID: E100</div>'));
   assert.ok(body.includes('Note: Less spicy'));
 });

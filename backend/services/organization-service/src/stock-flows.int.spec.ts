@@ -814,10 +814,11 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       status: 'PLACED',
       subtotal: 99,
     });
-    // The location's invoice series (PREFIX/00000042); the counter's first order of the day.
-    expect(created.data.billNumber).toMatch(/^[^/]+\/\d{8}$/);
+    // The location's invoice series with its financial year (PREFIX/26-27/00000042); the
+    // counter's first order of the day.
+    expect(created.data.billNumber).toMatch(/^[^/]+\/\d{2}-\d{2}\/\d{8}$/);
     expect(created.data.orderNumber).toBe('0001');
-    const invoiceNo = (bill: Body) => Number(String(bill.billNumber).split('/')[1]);
+    const invoiceNo = (bill: Body) => Number(String(bill.billNumber).split('/').pop());
     expect(await counterQty()).toBe(3);
     expect(ledgerRows(await ledger(fx.mrpItemId, idOf(created.data)))).toEqual([
       ['SALE_OUT', 'ORDER', 'COUNTER', 0, 2, 3],
@@ -852,9 +853,13 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       paymentMode: undefined,
     });
     expect(comp).toMatchObject({ isComplimentary: true, paymentMode: null });
-    // Failed bills use no number: the next bill is the counter's next order. (Invoices count per
-    // location, which other suites bill at in parallel, so only their order is checked there.)
-    expect(invoiceNo(comp)).toBeGreaterThan(invoiceNo(created.data));
+    // Failed bills use no number: the next bill is the counter's next order. A complimentary bill
+    // is an in-house consumption slip, numbered in its own IHC series (the user, 2026-12-03), so
+    // it takes no tax invoice number.
+    expect(comp.billNumber).toBe(
+      `IHC${String(created.data.billNumber).split('/').slice(0, 2).join('/')}/${String(invoiceNo(comp)).padStart(8, '0')}`,
+    );
+    expect(invoiceNo(comp)).toBeGreaterThan(0);
     expect(comp.orderNumber).toBe('0002');
     expect(await counterQty()).toBe(2);
 

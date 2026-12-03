@@ -218,18 +218,14 @@ const siteDate = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
 });
 
-/** A rupee amount without the sign, for the narrow item columns. */
-const amount = (value: number) =>
-  value.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
-
-/** Label | value rows under the invoice heading, skipping the empty ones. */
+/** "Label: value" lines under the heading, as a thermal POS prints them, skipping empty ones. */
 function facts(entries: Array<[string, string | null | undefined]>): string {
   const rows = entries
     .filter((entry): entry is [string, string] => Boolean(entry[1]))
-    .map(([label, value]) => `<tr><td>${escapeHtml(label)}:</td><td>${escapeHtml(value)}</td></tr>`)
+    .map(([label, value]) => `<div>${escapeHtml(label)}: ${escapeHtml(value)}</div>`)
     .join('');
 
-  return `<table class="facts">${rows}</table>`;
+  return `<div class="facts">${rows}</div>`;
 }
 
 /** GST by rate, as CGST and SGST halves (every line's GST is an even number of paise). */
@@ -302,17 +298,19 @@ export function UpiQr({ link, size = 160 }: Readonly<{ link: string; size?: numb
 /**
  * The customer's tax invoice, laid out as the previous POS printed it: a UPI QR to pay by,
  * issuer, invoice and order numbers, items with HSN/SAC (marked * when staff discount does not
- * apply to them), staff discount, then CGST and SGST by rate. A reprint says "Duplicate bill".
+ * apply to them), staff discount, then CGST and SGST by rate. A reprint is the same invoice.
  */
-export async function printBill(
-  bill: PosBill,
-  { duplicate = false }: { duplicate?: boolean } = {},
-) {
+export async function printBill(bill: PosBill) {
+  if (bill.isComplimentary) {
+    printIhcSlip(bill);
+    return;
+  }
+
   const issuer = billIssuer(bill);
   const placed = new Date(bill.placedAt);
   const upiId = bill.restaurant.upiId?.trim();
   const qr =
-    upiId && !bill.isComplimentary && bill.grandTotal > 0
+    upiId && bill.grandTotal > 0
       ? await QRCode.toDataURL(
           upiPayLink({
             amount: bill.grandTotal,
@@ -328,7 +326,7 @@ export async function printBill(
     .map((line, index) => {
       const listPrice = line.taxableAmount + line.discountAmount;
 
-      return `<tr><td>${index + 1}.</td><td><span class="name">${escapeHtml(line.itemName)}${line.isDiscountable ? '' : '*'}</span> x ${line.quantity}${line.note ? `<small>${escapeHtml(line.note)}</small>` : ''}</td><td>${escapeHtml(line.hsnCode ?? '')}</td><td class="num">${amount(listPrice / line.quantity)}</td><td class="num">${amount(listPrice)}</td></tr>`;
+      return `<tr><td>${index + 1}.</td><td><span class="name">${escapeHtml(line.itemName)}${line.isDiscountable ? '' : '*'}</span> x ${line.quantity}${line.note ? `<small>${escapeHtml(line.note)}</small>` : ''}</td><td>${escapeHtml(line.hsnCode ?? '')}</td><td class="num">${formatMoney(listPrice / line.quantity)}</td><td class="num">${formatMoney(listPrice)}</td></tr>`;
     })
     .join('');
   const taxes = gstByRate(bill)
@@ -339,15 +337,15 @@ export async function printBill(
     .join('');
   const separator = '<tr class="sep"><td colspan="2"></td></tr>';
   const rates = gstByRate(bill).map(({ rate }) => `${rate}%`);
-  const payment = bill.isComplimentary
-    ? null
-    : bill.paymentMode
-      ? paymentModeLabels[bill.paymentMode]
-      : null;
+  // UPI or card the cashier took by hand: no gateway or card machine of ours took the money.
+  const manual =
+    !bill.onlineProvider && (bill.paymentMode === 'UPI' || bill.paymentMode === 'CARD');
+  const payment = bill.paymentMode
+    ? `${paymentModeLabels[bill.paymentMode]}${manual ? ' (Manual)' : ''}`
+    : null;
   const body = `
-${qr ? `<div class="qr"><img alt="" src="${qr}"><small>Scan to pay by UPI</small></div>` : ''}
-${duplicate ? '<p class="c" style="margin-bottom:5px"><span class="tag">Duplicate bill</span></p>' : ''}
-<h1 class="title">${bill.isComplimentary ? 'COMPLIMENTARY BILL' : 'TAX INVOICE'}</h1>
+${qr ? `<div class="qr"><img alt="" src="${qr}"></div>` : ''}
+<h1 class="title">TAX INVOICE</h1>
 ${bill.status === 'CANCELLED' ? '<p class="c" style="margin-top:4px"><span class="tag">*** CANCELLED ***</span></p>' : ''}
 <p class="issuer">${escapeHtml(issuer.name)}${issuer.address ? `, ${escapeHtml(issuer.address)}` : ''}
 ${issuer.gstNumber ? `<br><span class="b">GSTIN: ${escapeHtml(issuer.gstNumber)}</span>` : ''}${bill.restaurant.fssaiNumber ? `<br>FSSAI License: ${escapeHtml(bill.restaurant.fssaiNumber)}` : ''}
@@ -368,12 +366,11 @@ ${facts([
       : null,
   ],
   ['Mode of Payment', payment],
-  ['Txn Id', bill.isComplimentary ? null : bill.paymentReference],
-  ['Complimentary', bill.isComplimentary ? (bill.complimentaryReason ?? '-') : null],
+  ['Txn Id', bill.paymentReference],
   ['Place of Supply', bill.hospital.state],
 ])}
 <hr>
-<table class="items"><colgroup><col style="width:8%"><col style="width:38%"><col style="width:18%"><col style="width:18%"><col style="width:18%"></colgroup><thead><tr><th>SN</th><th>ITEM x QTY</th><th>HSN/ SAC</th><th class="num">RATE</th><th class="num">PRICE</th></tr></thead><tbody>${lines}</tbody></table>
+<table class="items"><colgroup><col style="width:8%"><col style="width:38%"><col style="width:18%"><col style="width:18%"><col style="width:18%"></colgroup><thead><tr><th>SN</th><th>ITEM x QTY</th><th>HSN/SAC</th><th class="num">RATE</th><th class="num">PRICE</th></tr></thead><tbody>${lines}</tbody></table>
 <hr>
 <table class="totals">
 ${row('SUBTOTAL', formatMoney(bill.subtotal), 'b')}
@@ -383,9 +380,57 @@ ${rates.length ? row(`GST TOTAL (${rates.join(' + ')})`, formatMoney(bill.gstTot
 ${bill.roundOff ? row('Round off', formatMoney(bill.roundOff)) : ''}
 ${row('GRAND TOTAL', formatMoney(bill.grandTotal), 'grand')}
 </table>
-${bill.channel === 'COUNTER' && bill.status !== 'CANCELLED' ? `<div class="order-no" style="margin-top:8px"><span>Watch the board for</span><strong>${escapeHtml(bill.orderNumber)}</strong></div>` : ''}
 <p class="footer">Thanks &amp; Visit Again<br>Please mail us for feedback</p>
 <p class="fine">This invoice is system-generated and does not require any signature, and food items marked with "*" are not eligible for discounts.</p>`;
+
+  printHtml(bill.billNumber, body);
+}
+
+/**
+ * A complimentary bill: the in-house consumption (IHC) slip, laid out as the user's own (Max
+ * Dwarka, 2026-12-03). Who had what and for which department, in quantities: no prices or tax.
+ */
+function printIhcSlip(bill: PosBill) {
+  const placed = new Date(bill.placedAt);
+  const where = [bill.hospital.hospitalName, bill.hospital.address, bill.hospital.city]
+    .filter(Boolean)
+    .join(', ');
+  const lines = bill.lines
+    .map(
+      (line, index) =>
+        `<tr><td>${index + 1}.</td><td><span class="name">${escapeHtml(line.itemName)}</span>${line.note ? `<small>${escapeHtml(line.note)}</small>` : ''}</td><td class="num">${line.quantity}</td></tr>`,
+    )
+    .join('');
+  const quantity = bill.lines.reduce((total, line) => total + line.quantity, 0);
+  const body = `
+<h1 class="title">INHOUSE CONSUMPTION SLIP</h1>
+${bill.status === 'CANCELLED' ? '<p class="c" style="margin-top:4px"><span class="tag">*** CANCELLED ***</span></p>' : ''}
+<p class="issuer">${escapeHtml(where)}${bill.restaurant.fssaiNumber ? `<br>FSSAI License: ${escapeHtml(bill.restaurant.fssaiNumber)}` : ''}
+<span class="brand">${escapeHtml(bill.restaurant.restaurantName)}</span></p>
+<hr>
+<p class="ids">Memo No. #${escapeHtml(bill.billNumber)}<br>Order #${escapeHtml(bill.orderNumber)}</p>
+${facts([
+  ['Time', siteTime.format(placed).toUpperCase()],
+  ['Date', siteDate.format(placed)],
+  ['UID & Name', [bill.cashierCode, bill.cashierName].filter(Boolean).join(' | ') || null],
+  ['POS', bill.counter.counterName],
+  ['Table', bill.tableName],
+  [
+    'Room',
+    bill.roomNumber
+      ? `${bill.roomNumber}${bill.bedNumber ? ` / Bed ${bill.bedNumber}` : ''}`
+      : null,
+  ],
+  ['Instruction', bill.instructions],
+  ['Customer Name', bill.employee ? `${bill.employee.name} (Staff)` : bill.customerName],
+  ['Department', bill.employee?.department],
+])}
+<hr>
+<table class="items"><colgroup><col style="width:10%"><col style="width:70%"><col style="width:20%"></colgroup><thead><tr><th>SN</th><th>ITEM</th><th class="num">QTY</th></tr></thead><tbody>${lines}</tbody></table>
+<hr>
+<table class="totals">${row('TOTAL', String(quantity), 'b')}</table>
+<p class="footer">Thanks &amp; Visit Again<br>Please mail us for feedback</p>
+<p class="fine">This invoice is system-generated and does not require any signature.</p>`;
 
   printHtml(bill.billNumber, body);
 }
@@ -658,7 +703,7 @@ export function PosBillPanel({
             </form>
           ) : (
             <div className="flex flex-wrap gap-3">
-              <Button onClick={() => void printBill(bill, { duplicate: true })} type="button">
+              <Button onClick={() => void printBill(bill)} type="button">
                 <Printer className="h-4 w-4" />
                 Print bill
               </Button>

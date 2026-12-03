@@ -204,6 +204,8 @@ test('a payment asks the provider for the bill’s server-priced total', async (
       // A UPI link has no machine to fetch it on.
       machineReference: null,
       paidReference: null,
+      // The bill made with it is a UPI bill.
+      paymentMode: 'UPI',
       paymentUrl: 'https://rzp.io/i/abc',
       provider: 'RAZORPAY',
       status: 'PENDING',
@@ -306,6 +308,9 @@ test('Pine Labs: the card payment goes to the counter’s own card machine', asy
   assert.equal(payments[0]!.paymentMachineId, 'machine-1');
   assert.equal(plutusSent[0]!.IMEI, 'IMEI-1');
   assert.equal(plutusSent[0]!.Amount, 10500);
+  // Pine Labs' Card (1), so the bill made with it is a card bill.
+  assert.equal(plutusSent[0]!.AllowedPaymentMode, '1');
+  assert.equal(started.paymentMode, 'CARD');
 
   // Its status is read from that machine, and the card's RRN goes on the bill.
   plutus.GetCloudBasedTxnStatus = {
@@ -317,6 +322,31 @@ test('Pine Labs: the card payment goes to the counter’s own card machine', asy
   assert.equal(paid.status, 'PAID');
   assert.equal(paid.paidReference, '530112345678');
   assert.equal(plutusSent[1]!.IMEI, 'IMEI-1');
+});
+
+test('Pine Labs: UPI on the machine goes as a UPI sale and stays UPI', async () => {
+  const { payments, service } = serviceWith(105, plutusConfig, [cardMachine()]);
+  plutus = {
+    UploadBilledTransaction: { PlutusTransactionReferenceID: 823488, ResponseCode: 0 },
+  };
+  plutusSent.length = 0;
+
+  const started = await service.start({ ...card, paymentMode: 'UPI' }, {});
+  // Pine Labs' UPI Sale (10): the machine shows a UPI QR for the guest to scan.
+  assert.equal(plutusSent[0]!.AllowedPaymentMode, '10');
+  assert.equal(payments[0]!.paymentMode, 'UPI');
+  assert.equal(started.paymentMode, 'UPI');
+  assert.equal(started.machineReference, '823488');
+
+  // Pine Labs writes a paid UPI sale as one word.
+  plutus.GetCloudBasedTxnStatus = {
+    ResponseCode: 0,
+    ResponseMessage: 'TXNAPPROVED',
+    TransactionData: [{ Tag: 'RRN', Value: '633712345678' }],
+  };
+  const paid = await service.check(started.id);
+  assert.equal(paid.status, 'PAID');
+  assert.equal(paid.paidReference, '633712345678');
 });
 
 test('Pine Labs: a counter without a complete card machine, or no Plutus url, is refused', async () => {

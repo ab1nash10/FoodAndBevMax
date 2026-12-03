@@ -36,6 +36,7 @@ const payment = (patch: Partial<OnlinePayment> = {}): OnlinePayment => ({
   id: 'pay-1',
   machineReference: null,
   paidReference: null,
+  paymentMode: 'UPI',
   paymentUrl: 'https://rzp.io/l/abc',
   provider: 'RAZORPAY',
   status: 'PENDING',
@@ -89,6 +90,27 @@ describe('taking a payment online', () => {
     expect(dialog()).toHaveTextContent(
       'Not showing? On the machine, open Cloud Based Transaction, type this PTRN and tap Fetch Transaction.',
     );
+  });
+
+  it('asks the card machine to show its UPI QR for a UPI payment', async () => {
+    api.startOnlinePayment.mockImplementation(() =>
+      reply(payment({ machineReference: '1057032456', paymentUrl: '', provider: 'PINELABS' })),
+    );
+    renderScreen(
+      <OnlinePaymentDialog
+        onClose={vi.fn()}
+        onPaid={vi.fn()}
+        request={{ ...request('PINELABS'), paymentMode: 'UPI' }}
+      />,
+    );
+
+    expect(
+      await within(dialog()).findByText(/The guest scans the UPI QR on the card machine/),
+    ).toBeInTheDocument();
+    expect(dialog()).toHaveTextContent('₹210.00 by UPI on the Pine Labs machine');
+    expect(dialog()).toHaveTextContent('PTRN 1057032456');
+    // The QR is on the machine: none on the till.
+    expect(within(dialog()).queryByAltText('UPI payment QR')).not.toBeInTheDocument();
   });
 
   it('hands the paid payment back once, so the bill is made', async () => {

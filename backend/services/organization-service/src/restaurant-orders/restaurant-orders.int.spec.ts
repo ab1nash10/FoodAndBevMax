@@ -743,7 +743,9 @@ describe.skipIf(!databaseUrl)(
           "data": {
             "amount": "number",
             "id": "string",
+            "machineReference": null,
             "paidReference": null,
+            "paymentMode": "string",
             "paymentUrl": "string",
             "provider": "string",
             "status": "string",
@@ -903,7 +905,8 @@ describe.skipIf(!databaseUrl)(
         );
         // Fields a bill has but a payment does not are refused.
         expect(
-          (await h.api('POST', '/pos/online-payments', { ...draft(), paymentMode: 'UPI' })).status,
+          (await h.api('POST', '/pos/online-payments', { ...draft(), isComplimentary: true }))
+            .status,
         ).toBe(400);
         const offMenu = await h.api('POST', '/pos/online-payments', {
           ...draft(),

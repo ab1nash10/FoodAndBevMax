@@ -3,7 +3,7 @@
 import type { OnlinePayment, OnlinePaymentInput, OnlinePaymentProvider } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { CheckCircle2, CreditCard, Loader2, XCircle } from 'lucide-react';
+import { CheckCircle2, CreditCard, Loader2, QrCode, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Modal } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
@@ -135,8 +135,12 @@ export function OnlinePaymentDialog({
   }
 
   const provider = request ? providerLabels[request.provider] : '';
-  const byCard = request?.provider === 'PINELABS';
-  const how = byCard ? `by card on the ${provider} machine` : `by UPI through ${provider}`;
+  const onMachine = request?.provider === 'PINELABS';
+  // On the machine: a card, or its own UPI QR for the guest to scan.
+  const machineUpi = onMachine && request?.paymentMode === 'UPI';
+  const how = onMachine
+    ? `by ${machineUpi ? 'UPI' : 'card'} on the ${provider} machine`
+    : `by UPI through ${provider}`;
   const error = startMutation.error ?? cancelMutation.error;
 
   return (
@@ -182,22 +186,28 @@ export function OnlinePaymentDialog({
           <>
             <Loader2 className="h-8 w-8 animate-spin text-ds-link" />
             <p className="text-sm text-ds-text-2">
-              {byCard
+              {onMachine
                 ? 'Sending the amount to the card machine…'
                 : `Getting a payment QR from ${provider}…`}
             </p>
           </>
-        ) : current.status === 'PENDING' && byCard ? (
+        ) : current.status === 'PENDING' && onMachine ? (
           <>
             <span className="grid h-20 w-20 place-items-center rounded-full bg-ds-primary-soft text-ds-link">
-              <CreditCard aria-hidden="true" className="h-9 w-9" />
+              {machineUpi ? (
+                <QrCode aria-hidden="true" className="h-9 w-9" />
+              ) : (
+                <CreditCard aria-hidden="true" className="h-9 w-9" />
+              )}
             </span>
             <p className="text-3xl font-bold tabular-nums text-ds-text">
               {formatMoney(current.amount)}
             </p>
             <p className="flex items-center gap-2 text-sm text-ds-text-2" role="status">
               <Loader2 className="h-4 w-4 animate-spin text-ds-link" />
-              The amount is on the card machine. The guest taps, inserts or swipes the card there;
+              {machineUpi
+                ? 'The guest scans the UPI QR on the card machine;'
+                : 'The amount is on the card machine. The guest taps, inserts or swipes the card there;'}{' '}
               the bill completes by itself once {provider} confirms it.
             </p>
             {current.machineReference ? (

@@ -104,6 +104,13 @@ export function siteBusinessDate(now: Date): string {
   return siteClock(now).date;
 }
 
+/** The Indian financial year (April to March) of a business date, as in bill numbers: "26-27". */
+export function financialYear(businessDate: Date): string {
+  const start = businessDate.getUTCFullYear() - (businessDate.getUTCMonth() < 3 ? 1 : 0);
+  const yy = (year: number) => String(year % 100).padStart(2, '0');
+  return `${yy(start)}-${yy(start + 1)}`;
+}
+
 /**
  * Whether a menu item is on sale at `now`: switched on, on one of its days (none = every day)
  * and inside its HH:mm window (none = all day; one that ends before it starts runs past midnight).

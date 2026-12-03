@@ -189,6 +189,7 @@ const paidOnline: OnlinePayment = {
   id: 'pay-1',
   machineReference: null,
   paidReference: 'pay_123',
+  paymentMode: 'UPI',
   paymentUrl: 'https://rzp.io/l/abc',
   provider: 'RAZORPAY',
   status: 'PAID',
@@ -662,6 +663,47 @@ describe('the bill', () => {
       provider: 'RAZORPAY',
     });
     expect(api.createPosBill).not.toHaveBeenCalled();
+  });
+
+  it('takes UPI on the counter’s Pine Labs machine when picked, and bills it as UPI', async () => {
+    api.listOnlinePaymentProviders.mockImplementation(() => reply(['RAZORPAY']));
+    api.getCardMachine.mockImplementation(() => reply({ name: 'Till 1 card machine' }));
+    const onMachine: OnlinePayment = {
+      ...paidOnline,
+      machineReference: '1057032456',
+      paidReference: '633712345678',
+      paymentUrl: '',
+      provider: 'PINELABS',
+    };
+    api.startOnlinePayment.mockImplementation(() => reply({ ...onMachine, status: 'PENDING' }));
+    api.checkOnlinePayment.mockImplementation(() => reply(onMachine));
+    const { user } = renderScreen(<BillingPageClient />);
+    await addTwoSandwiches(user);
+
+    await user.click(screen.getByRole('button', { name: 'UPI' }));
+    const via = await screen.findByRole('group', { name: 'Collect UPI via' });
+    // The location's gateway stays the first pick; the machine is one more.
+    expect(within(via).getByRole('button', { name: 'Razorpay' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user.click(within(via).getByRole('button', { name: 'Pine Labs machine' }));
+    await complete(user);
+
+    await vi.waitFor(() =>
+      expect(api.startOnlinePayment).toHaveBeenCalledWith(
+        expect.objectContaining({ paymentMode: 'UPI', provider: 'PINELABS' }),
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(api.createPosBill).toHaveBeenCalledWith(
+        expect.objectContaining({
+          onlinePaymentId: 'pay-1',
+          paymentMode: 'UPI',
+          paymentReference: '633712345678',
+        }),
+      ),
+    );
   });
 });
 

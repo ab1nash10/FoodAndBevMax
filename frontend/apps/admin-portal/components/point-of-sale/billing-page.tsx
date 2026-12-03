@@ -424,19 +424,21 @@ export function BillingPageClient() {
     queryKey: queryKeys.posPaymentProviders(counter?.id),
     staleTime: Infinity,
   });
-  const upiOptions: Array<'OWN' | OnlinePaymentProvider> = [
-    ...(providersQuery.data ?? []),
-    ...(upiId ? (['OWN'] as const) : []),
-  ];
-  const collectVia = upiVia && upiOptions.includes(upiVia) ? upiVia : (upiOptions[0] ?? 'OWN');
-  // Like the UPI providers, asked for only once Card is picked.
+  // Like the UPI providers, asked for only once Card or UPI is picked: the machine takes both.
   const cardMachineQuery = useQuery({
-    enabled: paymentMode === 'CARD' && Boolean(counter),
+    enabled: (paymentMode === 'CARD' || paymentMode === 'UPI') && Boolean(counter),
     queryFn: async () => (await organizationApi.getCardMachine(counter!.id)).data,
     queryKey: ['pos-card-machine', counter?.id],
     staleTime: 5 * 60_000,
   });
   const cardMachine = cardMachineQuery.data ?? null;
+  // The Pine Labs machine last, so a counter's usual first pick stays first.
+  const upiOptions: Array<'OWN' | OnlinePaymentProvider> = [
+    ...(providersQuery.data ?? []),
+    ...(upiId ? (['OWN'] as const) : []),
+    ...(cardMachine ? (['PINELABS'] as const) : []),
+  ];
+  const collectVia = upiVia && upiOptions.includes(upiVia) ? upiVia : (upiOptions[0] ?? 'OWN');
   const onlineVia = onlineProvider({
     cardMachine: Boolean(cardMachine),
     isComplimentary,
@@ -459,7 +461,7 @@ export function BillingPageClient() {
     // typed card/UPI bill, which the server refuses where the counter collects online.
     !isComplimentary &&
       ((paymentMode === 'CARD' && cardMachineQuery.isPending) ||
-        (paymentMode === 'UPI' && providersQuery.isPending)) &&
+        (paymentMode === 'UPI' && (providersQuery.isPending || cardMachineQuery.isPending))) &&
       'Checking how this counter takes the payment. Try again in a moment.',
   ].filter((problem): problem is string => Boolean(problem));
   const takesCash = paymentMode === 'CASH' && !isComplimentary;
@@ -625,7 +627,9 @@ export function BillingPageClient() {
           complimentaryReason: undefined,
           isComplimentary: false,
           onlinePaymentId: paidOnline.id,
-          paymentMode: paidOnline.provider === 'PINELABS' ? 'CARD' : 'UPI',
+          // Kept before payments carried their mode: a machine's was a card.
+          paymentMode:
+            paidOnline.paymentMode ?? (paidOnline.provider === 'PINELABS' ? 'CARD' : 'UPI'),
           paymentReference: paidOnline.paidReference ?? undefined,
         },
       });
@@ -652,6 +656,8 @@ export function BillingPageClient() {
           employeeCode: code,
           employeeToken,
           lines,
+          // The Pine Labs machine shows its UPI QR instead of taking a card.
+          paymentMode: onlineVia === 'PINELABS' && paymentMode === 'UPI' ? 'UPI' : undefined,
           provider: onlineVia,
         },
       });
@@ -1283,7 +1289,12 @@ export function BillingPageClient() {
                   label="Collect UPI via"
                   onPick={setUpiVia}
                   options={upiOptions.map((option) => ({
-                    label: option === 'OWN' ? 'Own QR' : providerLabels[option],
+                    label:
+                      option === 'OWN'
+                        ? 'Own QR'
+                        : option === 'PINELABS'
+                          ? 'Pine Labs machine'
+                          : providerLabels[option],
                     value: option,
                   }))}
                   value={collectVia}

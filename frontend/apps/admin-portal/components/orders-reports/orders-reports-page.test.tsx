@@ -244,7 +244,7 @@ describe('Orders & reports', () => {
     expect(screen.queryByLabelText('Order type')).not.toBeInTheDocument();
   });
 
-  it('prints a duplicate invoice of a bill', async () => {
+  it('prints a bill’s invoice again, with no duplicate tag', async () => {
     api.getOrderReportBill.mockImplementation(() =>
       reply({
         billNumber: 'PPG/2026/0042',
@@ -271,7 +271,7 @@ describe('Orders & reports', () => {
     expect(api.getOrderReportBill).toHaveBeenCalledWith('o1');
     await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
     const slip = document.querySelector('iframe')!.contentDocument!.body;
-    expect(slip).toHaveTextContent('Duplicate bill');
+    expect(slip).not.toHaveTextContent('Duplicate');
     expect(slip).toHaveTextContent('Invoice #PPG/2026/0042');
   });
 

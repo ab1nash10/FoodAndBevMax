@@ -266,6 +266,8 @@ export interface OnlinePayment {
   machineReference: string | null;
   /** The provider's payment id once paid; the bill keeps it as its payment reference. */
   paidReference: string | null;
+  /** The bill made with it is in this mode: UPI, or what the Pine Labs machine took. */
+  paymentMode: 'CARD' | 'UPI';
   paymentUrl: string;
   provider: OnlinePaymentProvider;
   status: 'CANCELLED' | 'EXPIRED' | 'PAID' | 'PENDING';
@@ -281,6 +283,8 @@ export type OnlinePaymentInput = Pick<
 > &
   Partial<Pick<PosBillInput, 'channel' | 'lines'>> & {
     orderId?: string;
+    /** Pine Labs only: the machine takes a card (the default) or shows its UPI QR. */
+    paymentMode?: 'CARD' | 'UPI';
     provider: OnlinePaymentProvider;
   };
 
@@ -337,6 +341,8 @@ export interface PosBill extends PosCollected {
   /** The staff discount rate given, and what it took off (0 when none). */
   discountPercent: number | null;
   discountTotal: number;
+  /** The employee whose ID the bill was made with: the IHC slip's customer and department. */
+  employee: { department: string | null; name: string } | null;
   employeeCode: string | null;
   grandTotal: number;
   gstTotal: number;
@@ -354,6 +360,8 @@ export interface PosBill extends PosCollected {
   /** The kitchen ticket number, e.g. COUNTER-01/261021/0003. */
   kotNumber: string;
   lines: PosBillLine[];
+  /** The gateway or machine that took the money; null when the cashier took it by hand. */
+  onlineProvider: OnlinePaymentProvider | null;
   orderNumber: string;
   paymentMode: PaymentMode | null;
   paymentReference: string | null;

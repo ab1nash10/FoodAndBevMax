@@ -1,6 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'vitest';
-import { isOnSale, priceBill } from './pos-pricing';
+import { financialYear, isOnSale, priceBill } from './pos-pricing';
+
+test('the financial year runs April to March', () => {
+  assert.equal(financialYear(new Date('2027-03-31T00:00:00Z')), '26-27');
+  assert.equal(financialYear(new Date('2027-04-01T00:00:00Z')), '27-28');
+  assert.equal(financialYear(new Date('2099-12-01T00:00:00Z')), '99-00');
+});
 
 test('an inclusive price is split into taxable value and GST that add back to it', () => {
   const bill = priceBill([{ gstPercent: 5, isGstInclusive: true, quantity: 3, unitPrice: 35 }]);

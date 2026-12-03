@@ -26,7 +26,8 @@ const receiptCss = `
 @page { size: 80mm auto; margin: 3mm; }
 /* Centred on the paper: the full 74 mm on an 80 mm roll, narrower where the printer prints less
    (72 mm heads), and in the middle of anything wider (A4, a PDF). */
-body { max-width: 74mm; font-size: 12px; line-height: 1.35; }
+/* Typewriter face, as a thermal POS prints. */
+body { max-width: 74mm; font-family: Consolas, "Cascadia Mono", "Courier New", monospace; font-size: 12px; line-height: 1.35; }
 .title { font-size: 15px; font-weight: 800; letter-spacing: 0.06em; text-align: center; }
 .tag { display: inline-block; border: 1.5px solid #000; border-radius: 3px; padding: 1px 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
 .issuer { margin-top: 4px; font-size: 11px; text-align: center; }
@@ -34,9 +35,7 @@ body { max-width: 74mm; font-size: 12px; line-height: 1.35; }
 .qr { margin-bottom: 6px; text-align: center; }
 .qr img { display: block; width: 42mm; height: 42mm; margin: 0 auto 2px; }
 .ids { margin-top: 2px; font-size: 13px; font-weight: 700; line-height: 1.4; }
-.facts td { padding: 1px 0; font-size: 11.5px; }
-.facts td:first-child { padding-right: 8px; white-space: nowrap; color: #333; }
-.facts td:last-child { text-align: right; overflow-wrap: anywhere; }
+.facts div { padding: 1px 0; font-size: 11.5px; overflow-wrap: anywhere; }
 .items { table-layout: fixed; font-size: 11px; }
 .items th { padding: 0 2px 3px 0; border-bottom: 1px solid #000; font-size: 10px; font-weight: 800; }
 .items td { padding: 3px 2px 0 0; overflow-wrap: anywhere; }

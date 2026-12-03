@@ -390,6 +390,9 @@ model Hospital {
   /// The last invoice number the location's counters issued: every bill takes the next, so the
   /// location's invoices run in one unbroken series (MAXGGN/00230403, MAXGGN/00230404, ...).
   billSequence        Int                 @default(0) @map("bill_sequence")
+  /// The last in-house consumption (complimentary) slip number: IHC bills run their own series,
+  /// IHC + the bill prefix (IHCMAXDWK/00000946), so the tax invoices above stay unbroken.
+  ihcSequence         Int                 @default(0) @map("ihc_sequence")
   legalEntityId       String?             @map("legal_entity_id") @db.Uuid
   isActive            Boolean             @default(true) @map("is_active")
   createdAt           DateTime            @default(now()) @map("created_at")
@@ -1040,6 +1043,9 @@ model OnlinePayment {
   orderId          String?               @unique @map("order_id") @db.Uuid
   /// Pine Labs only: the card machine it was sent to, asked again for its status and cancel.
   paymentMachineId String?               @map("payment_machine_id") @db.Uuid
+  /// Pine Labs only: what the machine was asked to take, CARD or UPI (unset, from before UPI on
+  /// the machine: CARD). The bill made with it is in this mode; other providers' bills are UPI.
+  paymentMode      PaymentMode?          @map("payment_mode")
   /// The payer as given when the payment was started; sent with the Razorpay link, and the
   /// bill made with this payment keeps them.
   customerName     String?               @map("customer_name")

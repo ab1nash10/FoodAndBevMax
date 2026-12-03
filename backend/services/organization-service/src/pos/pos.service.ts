@@ -23,6 +23,7 @@ import {
   StockTransactionType,
 } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
+import { openField } from '../common/field-crypto';
 import { bestDiscountRule } from '../employee-discounts/employee-discount-rules';
 import { batchKey, heldForReturn } from '../erp-grns/held-batches';
 import { getOrderBy, getPageMeta, getPagination, toStatusCounts } from '../common/pagination';
@@ -42,8 +43,13 @@ import type {
   SetStaffDiscountsDto,
 } from './dto/pos.dto';
 import { hashOrderKey, itemCount } from '../restaurant-orders/restaurant-orders.service';
-import { findCardMachine, plutusBaseUrl, providersAt } from './online-payment-providers';
-import { isOnSale, priceBill, sellableMenu, siteBusinessDate } from './pos-pricing';
+import {
+  billModeOf,
+  findCardMachine,
+  plutusBaseUrl,
+  providersAt,
+} from './online-payment-providers';
+import { financialYear, isOnSale, priceBill, sellableMenu, siteBusinessDate } from './pos-pricing';
 import { computerName } from './computer-name';
 import { countersWithTill, shiftStates, shiftsOn, tally, userNames } from './shifts';
 import { confirmStaffDiscount } from './staff-discount-confirm';
@@ -122,13 +128,16 @@ const orderDetailInclude = {
     include: { restaurantMenu: { select: { isDiscountable: true } } },
     orderBy: { itemName: 'asc' },
   },
+  onlinePayment: { select: { provider: true } },
   restaurant: {
     select: {
+      accountNumber: true,
       address: true,
       fssaiNumber: true,
       gstAddress: true,
       gstNumber: true,
       id: true,
+      ifscCode: true,
       legalEntity: { select: { entityAddress: true, entityName: true, gstNumber: true } },
       legalName: true,
       restaurantName: true,
@@ -136,6 +145,21 @@ const orderDetailInclude = {
     },
   },
 } satisfies Prisma.RestaurantOrderInclude;
+
+/**
+ * Where the invoice's QR pays: the restaurant's UPI ID, else its bank account by NPCI's
+ * <account>@<IFSC>.ifsc.npci address, which UPI apps pay straight into.
+ */
+export function invoicePayee(restaurant: {
+  accountNumber: string | null;
+  ifscCode: string | null;
+  upiId: string | null;
+}): string | null {
+  const account = openField(restaurant.accountNumber)?.replace(/\s/g, '');
+  const ifsc = restaurant.ifscCode?.trim().toUpperCase();
+
+  return restaurant.upiId?.trim() || (account && ifsc ? `${account}@${ifsc}.ifsc.npci` : null);
+}
 
 type OrderDetail = Prisma.RestaurantOrderGetPayload<{ include: typeof orderDetailInclude }>;
 
@@ -167,6 +191,9 @@ function toOrderResponse(
   order: OrderDetail,
   cashier: { employeeCode: string; name: string } | null,
 ) {
+  // The bank fields only make the QR's payee; the bill does not carry them.
+  const { accountNumber: _account, ifscCode: _ifsc, ...restaurant } = order.restaurant;
+
   return {
     billNumber: order.billNumber,
     bedNumber: order.bedNumber,
@@ -212,11 +239,13 @@ function toOrderResponse(
       taxableAmount: toNumber(line.taxableAmount),
       unitPrice: toNumber(line.unitPrice),
     })),
+    // The gateway or machine that took the money; null when the cashier took it by hand.
+    onlineProvider: order.onlinePayment?.provider ?? null,
     orderNumber: order.orderNumber,
     paymentMode: order.paymentMode,
     paymentReference: order.paymentReference,
     placedAt: order.placedAt,
-    restaurant: order.restaurant,
+    restaurant: { ...restaurant, upiId: invoicePayee(order.restaurant) },
     roomNumber: order.roomNumber,
     roundOff: money(order.roundOff),
     status: order.status,
@@ -1090,21 +1119,35 @@ export class PosService {
     }
 
     // Taking the location's next invoice number locks its row until the bill commits, so bills
-    // at the location queue here: no two share a number, and the count below is exact.
-    const { billSequence } = await tx.hospital.update({
-      data: { billSequence: { increment: 1 } },
-      select: { billSequence: true },
-      where: { id: counter.hospitalId },
-    });
+    // at the location queue here: no two share a number, and the count below is exact. An
+    // in-house consumption (complimentary) slip takes the next of its own series, IHC + prefix
+    // (the user, 2026-12-03), so the tax invoices run unbroken.
+    const where = { id: counter.hospitalId };
+    const taken = isComplimentary
+      ? (
+          await tx.hospital.update({
+            data: { ihcSequence: { increment: 1 } },
+            select: { ihcSequence: true },
+            where,
+          })
+        ).ihcSequence
+      : (
+          await tx.hospital.update({
+            data: { billSequence: { increment: 1 } },
+            select: { billSequence: true },
+            where,
+          })
+        ).billSequence;
     const ordersToday = await tx.restaurantOrder.count({
       where: { businessDate, counterId: counter.id, source: OrderSource.COUNTER },
     });
-    const prefix = counter.hospital.billPrefix?.trim() || counter.hospital.hospitalCode;
+    // The number names its financial year (the user, 2026-12-04): PREFIX/26-27/00000042.
+    const prefix = `${isComplimentary ? 'IHC' : ''}${counter.hospital.billPrefix?.trim() || counter.hospital.hospitalCode}/${financialYear(businessDate)}`;
 
     const order = await tx.restaurantOrder.create({
       data: {
         bedNumber: optionalText(dto.bedNumber),
-        billNumber: `${prefix}/${String(billSequence).padStart(8, '0')}`,
+        billNumber: `${prefix}/${String(taken).padStart(8, '0')}`,
         businessDate,
         channel: dto.channel,
         complimentaryReason: isComplimentary ? optionalText(dto.complimentaryReason) : null,
@@ -1148,13 +1191,7 @@ export class PosService {
         },
         orderNumber: String(ordersToday + 1).padStart(4, '0'),
         // Online payments are UPI, except a card taken on the counter's Pine Labs machine.
-        paymentMode: online
-          ? online.provider === 'PINELABS'
-            ? PaymentMode.CARD
-            : PaymentMode.UPI
-          : isComplimentary
-            ? null
-            : dto.paymentMode,
+        paymentMode: online ? billModeOf(online) : isComplimentary ? null : dto.paymentMode,
         paymentReference: online
           ? online.paidReference
           : isComplimentary || dto.paymentMode === PaymentMode.PAY_LATER
@@ -1543,11 +1580,7 @@ export class PosService {
 
       if (!online) await this.requireOnlineProof(tx, counter, dto.paymentMode);
 
-      const mode = online
-        ? online.provider === 'PINELABS'
-          ? PaymentMode.CARD
-          : PaymentMode.UPI
-        : dto.paymentMode!;
+      const mode = online ? billModeOf(online) : dto.paymentMode!;
       const { count } = await tx.restaurantOrder.updateMany({
         data: {
           collectedAt: new Date(),
@@ -1607,14 +1640,31 @@ export class PosService {
       throw new NotFoundException('Bill not found.');
     }
 
-    const cashier = order.createdBy
-      ? await this.prisma.user.findUnique({
-          select: { employeeCode: true, name: true },
-          where: { id: order.createdBy },
-        })
-      : null;
+    const [cashier, employee] = await Promise.all([
+      order.createdBy
+        ? this.prisma.user.findUnique({
+            select: { employeeCode: true, name: true },
+            where: { id: order.createdBy },
+          })
+        : null,
+      // Who ate it and their department: the IHC slip's customer. Any location's employee, as
+      // when the bill was priced (employeeDiscount).
+      order.employeeCode
+        ? hospitalScopeStorage.run({ allowedHospitalIds: null }, () =>
+            this.prisma.employee.findFirst({
+              select: { department: true, employeeName: true },
+              where: { employeeCode: { equals: order.employeeCode!, mode: 'insensitive' } },
+            }),
+          )
+        : null,
+    ]);
 
-    return toOrderResponse(order, cashier);
+    return {
+      ...toOrderResponse(order, cashier),
+      employee: employee
+        ? { department: employee.department ?? null, name: employee.employeeName }
+        : null,
+    };
   }
 
   /** Bills; from a till (`tillCounterIds`), only those of its own counters. */

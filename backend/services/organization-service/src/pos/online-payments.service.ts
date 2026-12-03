@@ -20,6 +20,7 @@ import type { ActorContext } from '../common/request-context';
 import { optionalText, toNumber } from '../common/values';
 import type { StartOnlinePaymentDto } from './dto/pos.dto';
 import {
+  billModeOf,
   findCardMachine,
   providersAt,
   pinelabs,
@@ -48,6 +49,8 @@ function toView(payment: OnlinePayment) {
     machineReference:
       payment.provider === OnlinePaymentProvider.PINELABS ? payment.providerRef : null,
     paidReference: payment.paidReference,
+    // The bill made with it is in this mode.
+    paymentMode: billModeOf(payment),
     paymentUrl: payment.paymentUrl,
     provider: payment.provider,
     status: payment.status,
@@ -109,8 +112,10 @@ export class OnlinePaymentsService {
         ? await this.findCardMachine({ counterId: dto.counterId })
         : null;
     const counter = await this.pos.findCounter(dto.counterId);
+    // On the machine: a card, unless the till asked for its UPI QR.
+    const machineMode = dto.paymentMode === PaymentMode.UPI ? PaymentMode.UPI : PaymentMode.CARD;
     const provider = machine
-      ? pinelabs(this.plutusUrl, machine)
+      ? pinelabs(this.plutusUrl, machine, machineMode)
       : (await this.providersAt(counter.hospitalId)).get(dto.provider);
 
     if (dto.provider === 'PINELABS' && this.plutusUrl && !machine) {
@@ -174,6 +179,7 @@ export class OnlinePaymentsService {
           hospitalId: counter.hospitalId,
           id,
           paymentMachineId: machine?.id ?? null,
+          paymentMode: machine ? machineMode : null,
           paymentUrl: link.paymentUrl,
           provider: dto.provider,
           providerRef: link.providerRef,

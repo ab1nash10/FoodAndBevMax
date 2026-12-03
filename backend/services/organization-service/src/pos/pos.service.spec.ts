@@ -12,7 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import type { AuditLogService } from '../common/audit/audit-log.service';
 import type { PrismaService } from '../common/prisma/prisma.service';
 import type { CreatePosOrderDto } from './dto/pos.dto';
-import { PosService } from './pos.service';
+import { invoicePayee, PosService } from './pos.service';
 import { sha256, unconfirmedStaffDiscount } from './staff-discount-confirm';
 
 // Thursday 22 Oct 2026, 13:00 in India: the business day is the 22nd.
@@ -114,6 +114,7 @@ function serviceWith(
     config?: ConfigService;
     dayClosed?: boolean;
     employees?: Array<{
+      department?: string;
       eligibleForDiscount: boolean;
       employeeCode: string;
       employmentType: string;
@@ -146,6 +147,7 @@ function serviceWith(
   // Row locks taken and the day-close reads, in order.
   const events: string[] = [];
   let billSequence = 41;
+  let ihcSequence = 945;
   const closes = options.dayClosed ? [{ businessDate: day('2026-10-22'), id: 'close-1' }] : [];
   const employees = options.employees ?? [
     { eligibleForDiscount: true, employeeCode: 'E100', employmentType: 'ON_ROLL' },
@@ -231,7 +233,11 @@ function serviceWith(
         razorpayKeyId: null,
         razorpayKeySecret: null,
       }),
-      update: () => {
+      update: ({ data }: { data: Record<string, unknown> }) => {
+        if (data.ihcSequence) {
+          ihcSequence += 1;
+          return { ihcSequence };
+        }
         billSequence += 1;
         return { billSequence };
       },
@@ -251,7 +257,9 @@ function serviceWith(
         payments.find((payment) => payment.id === where.id) ?? null,
       updateMany: ({ data, where }: { data: { orderId: string }; where: { id: string } }) => {
         const payment = payments.find((entry) => entry.id === where.id && !entry.orderId);
+        const order = orders.find((entry) => entry.id === data.orderId);
         if (payment) payment.orderId = data.orderId;
+        if (payment && order) order.onlinePayment = { provider: payment.provider };
         return { count: payment ? 1 : 0 };
       },
     },
@@ -274,6 +282,12 @@ function serviceWith(
           ...data,
           counter: { counterCode: 'C1', counterName: 'Till 1', id: 'counter-1' },
           id: `order-${orders.length + 1}`,
+          restaurant: {
+            accountNumber: '5010 0123 4567',
+            ifscCode: ' hdfc0001234 ',
+            restaurantName: 'Cafe',
+            upiId: null,
+          },
           lines: data.lines.create.map((line, index) => ({
             ...line,
             id: `line-${index}`,
@@ -506,8 +520,8 @@ test('a bill takes the location’s next invoice number and the counter’s next
   );
   const second = await service.createOrder(bill({ clientOrderId: 'till-2' }), cashier);
 
-  assert.equal(first.billNumber, 'SKT/00000042');
-  assert.equal(second.billNumber, 'SKT/00000043');
+  assert.equal(first.billNumber, 'SKT/26-27/00000042');
+  assert.equal(second.billNumber, 'SKT/26-27/00000043');
   assert.equal(first.orderNumber, '0001');
   assert.equal(second.orderNumber, '0002');
   assert.equal(first.kotNumber, 'C1/261022/0001');
@@ -566,7 +580,8 @@ test('an employee’s discount comes off discountable items only', async () => {
   );
   const made = await service.createOrder(staffBill('till-1', 't-e100'), cashier);
 
-  assert.deepEqual(lookups, ['e100', 'e100'], 'trimmed, once per bill');
+  // Trimmed; priced once per bill, and the bill made is named once more for its slip.
+  assert.deepEqual(lookups, ['e100', 'e100', 'e100']);
   // Used up: the same confirmation does not discount a second bill.
   await assert.rejects(
     service.createOrder(staffBill('till-2', 't-e100'), cashier),
@@ -606,7 +621,16 @@ test('no discount for an ineligible employee or at a restaurant that gives none'
 });
 
 test('a complimentary meal checks the employee but takes no discount and no payment', async () => {
-  const { lookups, service } = serviceWith();
+  const { lookups, service } = serviceWith({
+    employees: [
+      {
+        department: 'Human Resources',
+        eligibleForDiscount: true,
+        employeeCode: 'E100',
+        employmentType: 'ON_ROLL',
+      },
+    ],
+  });
   const approver = { ...cashier, permissions: ['POS_COMPLIMENTARY_APPROVE'] };
 
   const made = await service.createOrder(
@@ -620,8 +644,18 @@ test('a complimentary meal checks the employee but takes no discount and no paym
     approver,
   );
 
-  assert.deepEqual(lookups, ['E100']);
+  // Priced with the employee, then named on the bill: the IHC slip's customer and department.
+  assert.deepEqual(lookups, ['E100', 'E100']);
+  assert.deepEqual(made.employee, { department: 'Human Resources', name: 'Neha' });
   assert.equal(made.isComplimentary, true);
+  // In-house consumption runs its own series (the user, 2026-12-03): IHC + the location's prefix.
+  assert.equal(made.billNumber, 'IHCSKT/26-27/00000946');
+  const next = await service.createOrder(bill({ clientOrderId: 'till-paid' }), cashier);
+  assert.equal(
+    next.billNumber,
+    'SKT/26-27/00000042',
+    'the tax invoices keep their own series unbroken',
+  );
   assert.equal(made.complimentaryReason, 'Doctor on duty');
   assert.equal(made.paymentMode, null);
   assert.equal(made.paymentReference, null);
@@ -826,6 +860,54 @@ test('a bill paid on the Pine Labs card machine is a card bill, with the card’
 
   assert.equal(made.paymentMode, 'CARD');
   assert.equal(made.paymentReference, '530112345678');
+  // The invoice tells a gateway's payment from one taken by hand.
+  assert.equal(made.onlineProvider, 'PINELABS');
+  const byHand = await service.createOrder(bill({ clientOrderId: 'swiped' }), cashier);
+  assert.equal(byHand.onlineProvider, null);
+});
+
+test('the invoice QR pays the UPI ID, else the bank account; the bill has no account fields', async () => {
+  assert.equal(
+    invoicePayee({ accountNumber: '5010 0123', ifscCode: ' hdfc0001234 ', upiId: null }),
+    '50100123@HDFC0001234.ifsc.npci',
+  );
+  assert.equal(
+    invoicePayee({ accountNumber: '50100123', ifscCode: 'HDFC0001234', upiId: ' cafe@upi ' }),
+    'cafe@upi',
+  );
+  assert.equal(invoicePayee({ accountNumber: '50100123', ifscCode: null, upiId: '' }), null);
+
+  const { service } = serviceWith();
+  const made = await service.createOrder(bill({ clientOrderId: 'payee' }), cashier);
+  assert.deepEqual(made.restaurant, {
+    restaurantName: 'Cafe',
+    upiId: '501001234567@HDFC0001234.ifsc.npci',
+  });
+});
+
+test('a bill paid by UPI on the Pine Labs machine is a UPI bill', async () => {
+  const { service } = serviceWith({
+    payments: [
+      {
+        amount: decimal(120),
+        counterId: 'counter-1',
+        id: 'machine-upi',
+        orderId: null,
+        paidReference: '633712345678',
+        paymentMode: 'UPI',
+        provider: 'PINELABS',
+        status: 'PAID',
+      },
+    ],
+  });
+
+  const made = await service.createOrder(
+    bill({ clientOrderId: 'machine-upi', onlinePaymentId: 'machine-upi', paymentMode: 'CARD' }),
+    cashier,
+  );
+
+  assert.equal(made.paymentMode, 'UPI');
+  assert.equal(made.paymentReference, '633712345678');
 });
 
 test('where the till takes UPI or cards through a provider, a typed reference is not proof', async () => {

@@ -560,7 +560,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       taxableAmount: 23.8,
       unitPrice: 25,
     });
-    expect(cash.data.billNumber).toMatch(/^[^/]+\/\d{8}$/);
+    expect(cash.data.billNumber).toMatch(/^[^/]+\/\d{2}-\d{2}\/\d{8}$/);
     expect(cash.data.kotNumber).toMatch(new RegExp(`^${fx.counterCode}/\\d{6}/0001$`));
     expect(shape(cash.body)).toMatchInlineSnapshot(`
       {
@@ -586,6 +586,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           "customerName": null,
           "discountPercent": null,
           "discountTotal": "number",
+          "employee": null,
           "employeeCode": null,
           "grandTotal": "number",
           "gstTotal": "number",
@@ -620,6 +621,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "unitPrice": "number",
             },
           ],
+          "onlineProvider": null,
           "orderNumber": "string",
           "paymentMode": "string",
           "paymentReference": null,
@@ -1241,6 +1243,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           "customerName": null,
           "discountPercent": null,
           "discountTotal": "number",
+          "employee": null,
           "employeeCode": null,
           "grandTotal": "number",
           "gstTotal": "number",
@@ -1275,6 +1278,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "unitPrice": "number",
             },
           ],
+          "onlineProvider": null,
           "orderNumber": "string",
           "paymentMode": "string",
           "paymentReference": null,

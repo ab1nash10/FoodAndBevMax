@@ -9,6 +9,7 @@ import {
   OnlinePaymentProvider,
   OnlinePaymentStatus,
   OrderStatus,
+  PaymentMode,
   Prisma,
   ShiftReconciliationStatus,
 } from '@prisma/client';
@@ -24,6 +25,7 @@ import type {
   SaveShiftReasonsDto,
   SendBackShiftDto,
 } from './dto/shift-reconciliation.dto';
+import { billModeOf } from './online-payment-providers';
 import { siteBusinessDate } from './pos-pricing';
 import {
   reasonRefusal,
@@ -71,6 +73,7 @@ interface LoadedPayment {
   id: string;
   paidAt: Date | null;
   paidReference: string | null;
+  paymentMode: PaymentMode | null;
   provider: OnlinePaymentProvider;
 }
 
@@ -301,6 +304,7 @@ export class ShiftReconciliationService {
           id: true,
           paidAt: true,
           paidReference: true,
+          paymentMode: true,
           provider: true,
         },
         where: {
@@ -372,7 +376,7 @@ function toView(
     unbilled: payments.map((payment): UnbilledPayment => ({
       amount: toNumber(payment.amount),
       id: payment.id,
-      mode: payment.provider === OnlinePaymentProvider.PINELABS ? 'CARD' : 'UPI',
+      mode: billModeOf(payment),
       paidAt: payment.paidAt,
       reference: payment.paidReference,
     })),
