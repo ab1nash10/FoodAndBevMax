@@ -297,6 +297,7 @@ export class ShiftReconciliationService {
         select: {
           amount: true,
           counterId: true,
+          createdAt: true,
           id: true,
           paidAt: true,
           paidReference: true,
@@ -305,8 +306,10 @@ export class ShiftReconciliationService {
         where: {
           counterId: { in: counterIds },
           createdBy: { not: null },
+          // By when the till started it, not when it was found paid: a payment cancelled at the
+          // till and paid afterwards is found later, maybe after the shift, and is still its own.
+          createdAt: { gte: from, lte: to },
           orderId: null,
-          paidAt: { gte: from, lte: to },
           status: OnlinePaymentStatus.PAID,
         },
       }),
@@ -327,9 +330,8 @@ export class ShiftReconciliationService {
         payments.filter(
           (payment) =>
             payment.counterId === shift.counterId &&
-            payment.paidAt !== null &&
-            payment.paidAt >= shift.openedAt &&
-            (!shift.closedAt || payment.paidAt <= shift.closedAt),
+            payment.createdAt >= shift.openedAt &&
+            (!shift.closedAt || payment.createdAt <= shift.closedAt),
         ),
         names,
       ),

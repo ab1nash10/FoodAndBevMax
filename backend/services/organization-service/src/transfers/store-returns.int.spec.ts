@@ -325,7 +325,7 @@ describe.skipIf(!databaseUrl)(
       expect((await acknowledge(delivery, 1, 0, keeper)).status).toBe(403);
     });
 
-    it('a return names its batch, and only a restaurant sends stock to a store', async () => {
+    it('a return names its batch, and only a restaurant or counter sends stock to a store', async () => {
       const batch = await stockBatch('RV', 3);
       const noBatch = await transfer(restaurant(), store(), {}, 1);
       expect([noBatch.status, noBatch.body.message]).toEqual([
@@ -337,6 +337,47 @@ describe.skipIf(!databaseUrl)(
       const tooMuch = await transfer(restaurant(), store(), batch, 1);
       expect(tooMuch.status).toBe(400);
       expect(String(tooMuch.body.message)).toContain('has available stock 0');
+    });
+
+    it('a counter sends its batch back to the store too, and stock nowhere else', async () => {
+      const counter = {
+        id: idOf(
+          await h.ok('POST', '/counters', {
+            counterCode: `RTC${run}`,
+            counterName: `Returns counter ${run}`,
+            hospitalId: fx.hospitalId,
+            restaurantId: fx.restaurantId,
+          }),
+        ),
+        type: 'COUNTER',
+      };
+      const batch = await stockBatch('CT', 3);
+      await acknowledge(
+        await h.ok(
+          'PATCH',
+          `/transfers/${idOf((await transfer(store(), counter, batch, 3)).data)}/dispatch`,
+        ),
+        3,
+        0,
+      );
+
+      // Held for an ERP return, say: the counter sends 2 back, and the store counts them in.
+      const draft = await transfer(counter, store(), batch, 2);
+      expect(draft.status).toBe(201);
+      const sent = await h.ok('PATCH', `/transfers/${idOf(draft.data)}/dispatch`);
+      expect(await qtyAt(counter.id, batch.batchNumber)).toBe(1);
+      expect((await acknowledge(sent, 2, 0)).status).toBe(201);
+      expect([
+        await qtyAt(fx.storeId, batch.batchNumber),
+        await qtyAt(counter.id, batch.batchNumber),
+      ]).toEqual([2, 1]);
+
+      // To the store only: never to a restaurant or another counter.
+      const toRestaurant = await transfer(counter, restaurant(), batch, 1);
+      expect([toRestaurant.status, toRestaurant.body.message]).toEqual([
+        400,
+        'A counter sends stock back to its store only',
+      ]);
     });
 
     it('stock reaching the store runs an ERP reverse waiting for that batch', async () => {

@@ -190,7 +190,7 @@ test('a kitchen-only grant is refused before anything is read', async () => {
   assert.equal(transactions(), 0);
 });
 
-test('where stock may go: never to itself, to a restaurant or counter (a store only from a restaurant), in the same location', async () => {
+test('where stock may go: never to itself, to a restaurant or counter (a store only from a restaurant or counter), in the same location', async () => {
   const { service } = setup([storeCoke(10)]);
   const send = (over: Record<string, unknown>) =>
     service.create(fromStore([cokeLine(1)], over), sender);
@@ -201,11 +201,11 @@ test('where stock may go: never to itself, to a restaurant or counter (a store o
   );
   await assert.rejects(
     send({ destinationType: InventoryLocationType.STORE }),
-    refusedWith(/^Only a restaurant sends stock back to a store$/),
+    refusedWith(/^Only a restaurant or a counter sends stock back to a store$/),
   );
   await assert.rejects(
     send({ sourceType: InventoryLocationType.COUNTER }),
-    refusedWith(/^Source must be a store, kitchen or restaurant$/),
+    refusedWith(/^A counter sends stock back to its store only$/),
   );
   await assert.rejects(
     send({ destinationId: 'r9' }),

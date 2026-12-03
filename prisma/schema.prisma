@@ -1121,6 +1121,8 @@ enum QrOrderStatus {
   BILLED
   /// Paid, but the bill could not be made (an item sold out, the shift ended): refund it.
   PAID_NOT_BILLED
+  /// Paid, not billed, and since refunded through the gateway: marked by an admin (Orders & reports).
+  REFUNDED
   /// The link expired or was cancelled unpaid.
   CLOSED
 }

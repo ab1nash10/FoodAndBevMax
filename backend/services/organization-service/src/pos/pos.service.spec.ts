@@ -1501,3 +1501,59 @@ test('a Pay later bill collected through the gateway takes that payment, for its
   assert.equal(stored.collectedReference, 'pay_X');
   assert.equal(payment.orderId, due.id);
 });
+
+test('a complimentary meal takes no gateway payment either', async () => {
+  const { payments, service } = serviceWith({
+    payments: [
+      {
+        amount: decimal(120),
+        counterId: 'counter-1',
+        id: 'good',
+        orderId: null,
+        paidReference: 'pay_good',
+        status: 'PAID',
+      },
+    ],
+  });
+  const approver = { ...cashier, permissions: ['POS_COMPLIMENTARY_APPROVE'] };
+
+  await assert.rejects(
+    service.createOrder(
+      bill({
+        clientOrderId: 'good',
+        complimentaryReason: 'Doctor on duty',
+        employeeCode: 'E100',
+        isComplimentary: true,
+        onlinePaymentId: 'good',
+      }),
+      approver,
+    ),
+    (error: unknown) =>
+      error instanceof BadRequestException && /complimentary meal is free/.test(error.message),
+  );
+  assert.equal(payments[0]?.orderId, null, 'the payment stays free for its own bill');
+});
+
+test('a gateway payment another bill takes meanwhile does not collect a Pay later bill', async () => {
+  let reads = 0;
+  const payment = {
+    amount: decimal(150),
+    id: 'pay-1',
+    paidReference: 'pay_X',
+    provider: 'RAZORPAY',
+    status: 'PAID',
+    // Free when it is checked, then taken by another bill before this one can link it.
+    get orderId() {
+      reads += 1;
+      return reads === 1 ? null : 'order-other';
+    },
+  };
+  const { service } = serviceWith({ payments: [payment] });
+  const due = await service.createOrder(payLater(), roomCashier);
+
+  await assert.rejects(
+    service.collect(due.id, { counterId: 'counter-1', onlinePaymentId: 'pay-1' }, cashier),
+    (error: unknown) =>
+      error instanceof ConflictException && /already on another bill/.test(error.message),
+  );
+});

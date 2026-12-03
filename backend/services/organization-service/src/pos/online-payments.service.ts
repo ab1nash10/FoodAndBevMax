@@ -7,7 +7,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OnlinePaymentStatus, OrderStatus, PaymentMode, type OnlinePayment } from '@prisma/client';
+import {
+  OnlinePaymentProvider,
+  OnlinePaymentStatus,
+  OrderStatus,
+  PaymentMode,
+  type OnlinePayment,
+} from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { ActorContext } from '../common/request-context';
@@ -38,6 +44,9 @@ function toView(payment: OnlinePayment) {
   return {
     amount: toNumber(payment.amount),
     id: payment.id,
+    // Pine Labs' PTRN: a machine set to fetch by hand shows the amount once the cashier types it.
+    machineReference:
+      payment.provider === OnlinePaymentProvider.PINELABS ? payment.providerRef : null,
     paidReference: payment.paidReference,
     paymentUrl: payment.paymentUrl,
     provider: payment.provider,

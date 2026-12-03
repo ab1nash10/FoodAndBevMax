@@ -44,7 +44,9 @@ export type RoomDelivery = RestaurantOrder & { hospitalId: string; restaurantNam
 
 /** Room deliveries, for those who run them (stewards have My deliveries). */
 export interface RoomDeliveries {
-  /** Room orders handed over at the bed today. */
+  /** Room orders handed over at the bed today, newest first (the latest 300). */
+  delivered: Array<RoomDelivery & { deliveredAt: string }>;
+  /** How many were handed over at the bed today. */
   deliveredToday: number;
   orders: RoomDelivery[];
   /** Delivery Operators and the locations they work at: an order goes to one of its own. */
@@ -260,6 +262,8 @@ export type OnlinePaymentProvider = 'PAYU' | 'PINELABS' | 'RAZORPAY';
 export interface OnlinePayment {
   amount: number;
   id: string;
+  /** Pine Labs' PTRN: typed on a machine set to fetch by hand (Fetch Transaction). Else null. */
+  machineReference: string | null;
   /** The provider's payment id once paid; the bill keeps it as its payment reference. */
   paidReference: string | null;
   paymentUrl: string;
@@ -777,7 +781,8 @@ export interface QrGuest {
   name: string;
 }
 
-export type QrOrderStatus = 'AWAITING_PAYMENT' | 'BILLED' | 'CLOSED' | 'PAID_NOT_BILLED';
+export type QrOrderStatus =
+  'AWAITING_PAYMENT' | 'BILLED' | 'CLOSED' | 'PAID_NOT_BILLED' | 'REFUNDED';
 
 /** Razorpay's checkout for a QR order, opened on the guest's page (amount in paise). */
 export interface QrCheckout {

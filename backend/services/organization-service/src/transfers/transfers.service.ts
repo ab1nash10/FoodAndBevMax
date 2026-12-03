@@ -370,7 +370,7 @@ export class TransfersService {
   }
 
   private async assertTransferHeader(dto: CreateTransferDto, client: TransferClient) {
-    assertSupportedSource(dto.sourceType);
+    assertSupportedSource(dto.sourceType, dto.destinationType);
 
     if (dto.sourceId === dto.destinationId) {
       throw new BadRequestException('Source and destination cannot be same');
@@ -386,13 +386,17 @@ export class TransfersService {
     >,
     client: TransferClient,
   ) {
-    assertSupportedSource(transfer.sourceType);
+    assertSupportedSource(transfer.sourceType, transfer.destinationType);
 
     const toCounter = transfer.destinationType === InventoryLocationType.COUNTER;
     const toStore = transfer.destinationType === InventoryLocationType.STORE;
 
-    if (toStore && transfer.sourceType !== InventoryLocationType.RESTAURANT) {
-      throw new BadRequestException('Only a restaurant sends stock back to a store');
+    if (
+      toStore &&
+      transfer.sourceType !== InventoryLocationType.RESTAURANT &&
+      transfer.sourceType !== InventoryLocationType.COUNTER
+    ) {
+      throw new BadRequestException('Only a restaurant or a counter sends stock back to a store');
     }
 
     if (!toCounter && !toStore && transfer.destinationType !== InventoryLocationType.RESTAURANT) {
@@ -409,7 +413,9 @@ export class TransfersService {
         ? this.transfers.findActiveKitchen(transfer.sourceId, client)
         : transfer.sourceType === InventoryLocationType.RESTAURANT
           ? this.transfers.findActiveRestaurant(transfer.sourceId, client)
-          : this.transfers.findActiveStore(transfer.sourceId, client),
+          : transfer.sourceType === InventoryLocationType.COUNTER
+            ? this.transfers.findActiveCounter(transfer.sourceId, client)
+            : this.transfers.findActiveStore(transfer.sourceId, client),
       toStore
         ? this.transfers.findActiveStore(transfer.destinationId, client)
         : toCounter

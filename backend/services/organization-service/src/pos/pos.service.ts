@@ -828,6 +828,11 @@ export class PosService {
       throw new ForbiddenException('You cannot approve a complimentary meal.');
     }
 
+    // Free means no payment: one taken anyway would be money no report or shift check expects.
+    if (dto.isComplimentary && dto.onlinePaymentId) {
+      throw new BadRequestException('A complimentary meal is free: it takes no payment.');
+    }
+
     const counter = await this.findCounter(dto.counterId);
     const clientOrderId = dto.clientOrderId.trim();
     const existing = await this.findByClientId(counter.id, clientOrderId);
@@ -1562,11 +1567,16 @@ export class PosService {
         throw new ConflictException('Someone just collected or cancelled this bill. Refresh it.');
       }
       if (online) {
-        // The payment is this bill's now: no other bill can be made with it.
-        await tx.onlinePayment.updateMany({
+        // The payment is this bill's now: no other bill can be made with it. A bill made with it
+        // meanwhile got there first, and nothing is collected.
+        const linked = await tx.onlinePayment.updateMany({
           data: { orderId: id },
           where: { id: online.id, orderId: null },
         });
+
+        if (linked.count === 0) {
+          throw new ConflictException('This payment is already on another bill.');
+        }
       }
 
       await this.auditLog.record(

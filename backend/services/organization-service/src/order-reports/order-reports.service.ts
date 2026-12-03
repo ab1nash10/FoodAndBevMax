@@ -294,6 +294,39 @@ export class OrderReportsService {
     };
   }
 
+  /**
+   * Refunded through the gateway by hand: the order leaves the refund list. Read first, through
+   * the location scope, so only the user's own locations' orders can be marked; then one switch,
+   * so two admins marking it at once record one refund.
+   */
+  async markRefunded(id: string, context: ActorContext) {
+    const order = await this.prisma.qrOrder.findFirst({
+      select: { hospitalId: true },
+      where: { id },
+    });
+
+    if (!order) throw new NotFoundException('QR order not found.');
+
+    const { count } = await this.prisma.qrOrder.updateMany({
+      data: { status: QrOrderStatus.REFUNDED },
+      where: { id, status: QrOrderStatus.PAID_NOT_BILLED },
+    });
+
+    if (count === 0) throw new ConflictException('This order is no longer waiting for a refund.');
+
+    await this.auditLog.record({
+      action: 'STATUS_CHANGE',
+      actorId: context.actorId,
+      entityId: id,
+      entityName: 'qr_orders',
+      hospitalId: order.hospitalId,
+      ipAddress: context.ipAddress,
+      newValue: { status: QrOrderStatus.REFUNDED },
+      oldValue: { status: QrOrderStatus.PAID_NOT_BILLED },
+      summary: 'QR order paid but not billed: refunded',
+    });
+  }
+
   /** One bill with its lines, for the invoice: the POS's own, without a till. */
   bill(id: string) {
     return this.pos.detail(id);

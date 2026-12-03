@@ -201,6 +201,8 @@ test('a payment asks the provider for the bill’s server-priced total', async (
     {
       amount: 105,
       id: undefined,
+      // A UPI link has no machine to fetch it on.
+      machineReference: null,
       paidReference: null,
       paymentUrl: 'https://rzp.io/i/abc',
       provider: 'RAZORPAY',
@@ -298,6 +300,8 @@ test('Pine Labs: the card payment goes to the counter’s own card machine', asy
   const started = await service.start(card, {});
   assert.equal(started.provider, 'PINELABS');
   assert.equal(started.paymentUrl, '');
+  // The machine's Fetch Transaction asks for it (PTRN): the till shows it to the cashier.
+  assert.equal(started.machineReference, '823486');
   assert.equal(payments[0]!.providerRef, '823486');
   assert.equal(payments[0]!.paymentMachineId, 'machine-1');
   assert.equal(plutusSent[0]!.IMEI, 'IMEI-1');

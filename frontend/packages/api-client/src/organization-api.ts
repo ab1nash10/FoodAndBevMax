@@ -444,6 +444,13 @@ export function createOrganizationApi(options: ApiClientOptions) {
         { query: { hospitalId } },
       );
     },
+    /** Refunded through the gateway by hand: the QR order leaves the refund list. */
+    markQrOrderRefunded(id: string) {
+      return client.request<ApiResponse<{ refunded: boolean }>>(
+        `/order-reports/paid-not-billed/${id}/refunded`,
+        { method: 'POST' },
+      );
+    },
     /** The restaurant's TV board secret, made on first use; regenerate turns the old link off. */
     getRestaurantBoardLink(restaurantId: string, regenerate = false) {
       return client.request<ApiResponse<{ boardToken: string }>>(

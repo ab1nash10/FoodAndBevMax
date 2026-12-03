@@ -332,6 +332,18 @@ test('room deliveries: every open room order at the location, who has it, and wh
   assert.equal(counted[0]?.hospitalId, 'hospital-1');
   assert.equal(counted[0]?.status, 'COLLECTED');
   assert.ok(counted[0]?.deliveredAt);
+  // And each of them, to see what went to which bed and who took it.
+  assert.equal(queries[1]?.channel, 'ROOM');
+  assert.equal(queries[1]?.hospitalId, 'hospital-1');
+  assert.equal(queries[1]?.status, 'COLLECTED');
+  assert.ok(queries[1]?.deliveredAt);
+  assert.deepEqual(
+    result.delivered.map((order) => [order.orderNumber, order.restaurantName, order.stewardName]),
+    [
+      ['1042', 'Cafe Max', null],
+      ['1043', 'Cafe Max', 'Kunal'],
+    ],
+  );
   // Who an order can be given to: Delivery Operators, with every location they work at.
   assert.deepEqual(result.stewards, [
     {

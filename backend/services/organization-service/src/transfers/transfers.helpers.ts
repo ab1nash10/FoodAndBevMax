@@ -123,7 +123,9 @@ export function assertCanMoveStockFrom(
   const accepted =
     sourceType === InventoryLocationType.KITCHEN
       ? [`TRANSFER_${action}`, `KITCHEN_TRANSFER_${action}`]
-      : sourceType === InventoryLocationType.RESTAURANT
+      : // A counter sends back as its restaurant does.
+        sourceType === InventoryLocationType.RESTAURANT ||
+          sourceType === InventoryLocationType.COUNTER
         ? [`TRANSFER_${action}`, 'RESTAURANT_TRANSFER_SEND']
         : [`TRANSFER_${action}`];
 
@@ -134,9 +136,16 @@ export function assertCanMoveStockFrom(
   }
 }
 
-export function assertSupportedSource(sourceType: InventoryLocationType): void {
-  if (sourceType === InventoryLocationType.COUNTER) {
-    throw new BadRequestException('Source must be a store, kitchen or restaurant');
+/** A counter only sends stock back to its store: a batch held there for an ERP return, say. */
+export function assertSupportedSource(
+  sourceType: InventoryLocationType,
+  destinationType: InventoryLocationType,
+): void {
+  if (
+    sourceType === InventoryLocationType.COUNTER &&
+    destinationType !== InventoryLocationType.STORE
+  ) {
+    throw new BadRequestException('A counter sends stock back to its store only');
   }
 }
 

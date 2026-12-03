@@ -44,6 +44,22 @@ export class OrderReportsController {
     return ok(await this.reports.paidNotBilled(query));
   }
 
+  @Post('paid-not-billed/:id/refunded')
+  @Permissions('ORDER_AMEND')
+  @ApiOperation({ summary: 'Mark a paid, not billed QR order as refunded through the gateway' })
+  @ApiOkResponse({ description: 'Marked refunded.' })
+  async markRefunded(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    await this.reports.markRefunded(id, {
+      actorId: getActorId(user),
+      ipAddress: getIpAddress(request),
+    });
+    return ok({ refunded: true }, 'Marked refunded');
+  }
+
   @Get('amendments')
   @Permissions('ORDER_REPORT_VIEW')
   @ApiOperation({ summary: 'Amendments made to bills, newest first' })

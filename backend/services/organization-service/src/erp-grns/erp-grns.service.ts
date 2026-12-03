@@ -523,8 +523,16 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
     const after = await this.findGrn(tx, grnNumber);
 
     if (after.every((row) => remainingOf(row) === 0)) {
+      // Closed by a store admin stays closed, by them: a later request of it only adds stock.
+      const closed = after.find((row) => row.status === GrnEntryStatus.CLOSED);
       await tx.grnEntry.updateMany({
-        data: { status: GrnEntryStatus.VERIFIED, verifiedAt: now, verifiedBy: actorId ?? null },
+        data: closed
+          ? {
+              status: GrnEntryStatus.CLOSED,
+              verifiedAt: closed.verifiedAt,
+              verifiedBy: closed.verifiedBy,
+            }
+          : { status: GrnEntryStatus.VERIFIED, verifiedAt: now, verifiedBy: actorId ?? null },
         where: { grnNumber },
       });
     } else if (after.some((row) => row.status !== GrnEntryStatus.PENDING)) {
@@ -1143,7 +1151,7 @@ export function owedReturnEmail(input: {
 <tbody>${rows}</tbody></table>
 <p style="font-size:14px;margin-bottom:4px">To settle it:</p>
 <ul style="font-size:14px;margin-top:0;padding-left:20px">
-<li>If a restaurant or counter has the batch, it returns it to the Main Store in AAHAR. AAHAR takes what is owed by itself.</li>
+<li>If a restaurant or counter has the batch, it sends it back to the Main Store on Inventory → Return to store. Once the store counts it in, AAHAR takes what is owed by itself.</li>
 <li>If the ERP returned more than the vendor got, ask the ERP team to send a goods in (flag 0) of the difference for the batch. AAHAR settles it by itself.</li>
 <li>If it was sold, used or wasted, close the GRN with a reason on Inventory → ERP GRNs.</li>
 </ul>

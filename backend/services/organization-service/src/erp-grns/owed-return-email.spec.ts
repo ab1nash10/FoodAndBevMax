@@ -46,7 +46,7 @@ test('the email says the three ways it gets settled, and that the batch is on ho
   });
 
   for (const text of [
-    'returns it to the Main Store in AAHAR',
+    'sends it back to the Main Store on Inventory → Return to store',
     'goods in (flag 0) of the difference',
     'close the GRN with a reason on Inventory → ERP GRNs',
     "cannot be sold at the location's counters",

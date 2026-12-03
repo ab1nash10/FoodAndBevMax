@@ -765,6 +765,15 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     expect(firstOf(closed.rows as Body[]).rejection_reason).toBe('Sold or used: At the café');
     expect((await close(reverse, { reason: 'WASTED' })).status).toBe(409);
     expect((await runNow(reverse)).status).toBe(409);
+
+    // The ERP sends the closed GRN's number again: the goods come into stock, and the GRN stays
+    // closed, by whoever closed it.
+    await send(grn(reverse, [{ batch: `${batch}-again`, qty: 1 }]));
+    expect(await storeQty(`${batch}-again`)).toBe(1);
+    expect(await readBack(reverse)).toMatchObject({
+      status: 'CLOSED',
+      verified_by: closed.verified_by,
+    });
   });
 
   it('before a return the ERP reads how much of the batch the Main Store holds, and where the rest is', async () => {

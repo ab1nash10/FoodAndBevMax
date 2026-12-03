@@ -362,7 +362,12 @@ export class RestaurantOrdersService {
     // Today in India time, for what was delivered.
     const today = new Date(`${istDay(new Date())}T00:00:00+05:30`);
     const where = { channel: OrderChannel.ROOM, ...(hospitalId ? { hospitalId } : {}) };
-    const [orders, deliveredToday] = await Promise.all([
+    const deliveredWhere = {
+      ...where,
+      deliveredAt: { gte: today },
+      status: OrderStatus.COLLECTED,
+    };
+    const [orders, delivered, deliveredToday] = await Promise.all([
       this.prisma.restaurantOrder.findMany({
         orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
         select: {
@@ -373,10 +378,30 @@ export class RestaurantOrdersService {
         take: 300,
         where: { ...where, placedAt: { gte: activeSince() }, status: { in: ACTIVE_STATUSES } },
       }),
-      this.prisma.restaurantOrder.count({
-        where: { ...where, deliveredAt: { gte: today }, status: OrderStatus.COLLECTED },
+      // ponytail: the latest 300 only (the count below stays exact); page it if a location ever
+      // delivers more in a day.
+      this.prisma.restaurantOrder.findMany({
+        orderBy: [{ deliveredAt: 'desc' }, { id: 'asc' }],
+        select: {
+          ...kitchenSelect,
+          deliveredAt: true,
+          hospitalId: true,
+          restaurant: { select: { restaurantName: true } },
+        },
+        take: 300,
+        where: deliveredWhere,
       }),
+      this.prisma.restaurantOrder.count({ where: deliveredWhere }),
     ]);
+    const named = <T extends { restaurant: { restaurantName: string }; stewardId: string | null }>(
+      rows: T[],
+    ) =>
+      this.withStewardNames(rows).then((withNames) =>
+        withNames.map(({ restaurant, ...order }) => ({
+          ...order,
+          restaurantName: restaurant.restaurantName,
+        })),
+      );
     const hospitalIds = [...new Set(orders.map((order) => order.hospitalId))];
     const stewards = hospitalIds.length
       ? await this.prisma.user.findMany({
@@ -393,11 +418,9 @@ export class RestaurantOrdersService {
       : [];
 
     return {
+      delivered: await named(delivered),
       deliveredToday,
-      orders: (await this.withStewardNames(orders)).map(({ restaurant, ...order }) => ({
-        ...order,
-        restaurantName: restaurant.restaurantName,
-      })),
+      orders: await named(orders),
       stewards: stewards.map(({ assignedHospitals, hospitalId: home, ...steward }) => ({
         ...steward,
         hospitalIds: [

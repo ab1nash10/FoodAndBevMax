@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { logger } from '@aahar/logging';
 import { BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { OnlinePaymentProvider, Prisma } from '@prisma/client';
@@ -71,7 +72,19 @@ const payuClosedStatuses = new Set(['cancelled', 'deactivated', 'expired', 'inac
 async function call(provider: OnlinePaymentProvider, url: string, init: RequestInit = {}) {
   const label = providerLabels[provider];
   const response = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) }).catch(
-    () => null,
+    (error: unknown) => {
+      // The till only says "did not answer": the log says why (a firewall's connect timeout, a
+      // certificate the proxy re-signed, a slow reply). The host only: paths carry ids.
+      const cause = ((error as { cause?: unknown }).cause ?? error) as {
+        code?: string;
+        message?: string;
+      };
+      logger.warn(
+        { code: cause.code, host: new URL(url).host, provider, reason: cause.message },
+        'payment_provider_unreachable',
+      );
+      return null;
+    },
   );
 
   if (!response) {

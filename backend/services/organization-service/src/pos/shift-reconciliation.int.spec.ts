@@ -19,7 +19,7 @@ const idOf = (data: Body) => data.id as string;
 
 describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 30_000 }, () => {
   let h: Harness;
-  const fx = { hospitalId: '', restaurantId: '', restaurantName: '' };
+  const fx = { counterId: '', hospitalId: '', restaurantId: '', restaurantName: '' };
   // ₹100 opening + two ₹25 cash bills = ₹150 expected, ₹140 counted: ₹10 short.
   const short = { billId: '', shiftId: '' };
   // ₹0 opening + one ₹25 cash bill, ₹25 counted.
@@ -135,6 +135,7 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
       }
     ).tillKey;
 
+    fx.counterId = counterId;
     const shift = async (openingCash: number, bills: number, countedCash: number) => {
       const shiftId = idOf(await h.ok('POST', '/pos/shifts', { counterId, openingCash }));
       const billIds: string[] = [];
@@ -260,5 +261,30 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
     // Nothing to explain: sent again as it is.
     expect((await reasons(matched.shiftId, {})).data).toMatchObject({ status: 'WAITING' });
     expect((await decide(matched.shiftId, 'approve')).data).toMatchObject({ status: 'APPROVED' });
+  });
+
+  it('a till payment paid only after its shift ended still counts in the shift that started it', async () => {
+    const shiftId = idOf(
+      await h.ok('POST', '/pos/shifts', { counterId: fx.counterId, openingCash: 0 }),
+    );
+    await h.ok('PATCH', `/pos/shifts/${shiftId}/end`, { countedCash: 0, handover: false });
+    // Started at the till during the shift and cancelled; the guest paid 20 minutes after it ended.
+    await h.rawQuery(
+      `INSERT INTO online_payments (id, hospital_id, counter_id, provider, status, amount,
+         provider_ref, payment_url, paid_reference, paid_at, created_by, created_at, updated_at)
+       SELECT gen_random_uuid(), hospital_id, counter_id, 'RAZORPAY'::"OnlinePaymentProvider",
+         'PAID'::"OnlinePaymentStatus", 40, $2, '', 'pay_late', closed_at + interval '20 minutes',
+         opened_by, opened_at, now()
+       FROM counter_shifts WHERE id = $1::uuid`,
+      shiftId,
+      `order_late_${run}`,
+    );
+
+    expect((await viewOf(shiftId)).money).toContainEqual({
+      billed: 0,
+      difference: 40,
+      mode: 'UPI',
+      received: 40,
+    });
   });
 });

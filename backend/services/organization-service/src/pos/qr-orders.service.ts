@@ -77,6 +77,7 @@ const notAtTable = (restaurantName: string) =>
   `${restaurantName} does not take orders at the table. Please order at the counter.`;
 const notBilled =
   'Your payment was received, but the order could not be placed. Please show this screen at the counter for a refund.';
+const refunded = 'The order could not be placed, and your payment has been refunded.';
 
 /** "MAX-PATPARGANJ, New Delhi, Delhi": what the location's own fields give, in order. */
 const addressOf = (place: { address: string | null; city: string | null; state: string | null }) =>
@@ -1139,7 +1140,12 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
         itemName: line.itemName,
         quantity: line.quantity,
       })),
-      message: order.status === QrOrderStatus.PAID_NOT_BILLED ? notBilled : null,
+      message:
+        order.status === QrOrderStatus.PAID_NOT_BILLED
+          ? notBilled
+          : order.status === QrOrderStatus.REFUNDED
+            ? refunded
+            : null,
       orderNumber: order.billedOrder?.orderNumber ?? null,
       paymentUrl: awaiting ? payment.paymentUrl || null : null,
       paidAt: billed?.placedAt.toISOString() ?? null,

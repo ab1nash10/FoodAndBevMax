@@ -332,11 +332,12 @@ export class TransferAcknowledgementsService {
       throw new BadRequestException('Only pending transfers can be acknowledged');
     }
 
-    if (transfer.sourceType === InventoryLocationType.COUNTER) {
-      throw new BadRequestException('Transfer source must be a store, kitchen or restaurant');
-    }
-
     const toStore = transfer.destinationType === InventoryLocationType.STORE;
+
+    // A counter only ever sends stock back to its store.
+    if (transfer.sourceType === InventoryLocationType.COUNTER && !toStore) {
+      throw new BadRequestException('A counter sends stock back to its store only');
+    }
 
     if (
       !toStore &&
