@@ -212,6 +212,8 @@ enum StockTransactionType {
   /// A restaurant sending a batch back to the store; the store counts it in as STORE_RETURN_IN.
   RESTAURANT_RETURN_OUT
   STORE_RETURN_IN
+  /// A sent transfer recalled before it was received: its stock back at the source.
+  TRANSFER_RECALL_IN
 }
 
 enum StockReferenceType {
@@ -637,6 +639,9 @@ model Restaurant {
   sunT2                    String?   @map("sun_t2")
   /// The secret in the pickup board's link for a TV; replacing it turns the old link off.
   boardToken               String?   @unique @map("board_token")
+  /// The secret in the kitchen printer's link (the user, 2026-12-04): a browser beside the
+  /// kitchen's printer prints each new order's KOT. Not the board's: a KOT shows rooms and notes.
+  kitchenPrinterToken      String?   @unique @map("kitchen_printer_token")
   /// The counter QR (phone) orders are billed at, into its open shift; none: no QR orders.
   qrCounterId              String?   @map("qr_counter_id") @db.Uuid
   /// The counter kiosk orders, paid at the kiosk, are billed at; none: the kiosk takes no orders.
@@ -796,6 +801,9 @@ model PosDevice {
   apiKeyHash            String?   @unique @map("api_key_hash")
   /// No longer read: a till's key is now kept per user and computer (PosDeviceUser.tillKeyHash).
   tillKeyHash           String?   @unique @map("till_key_hash")
+  /// Goes up on every revoke and is part of the till key: setting the computer up again after a
+  /// revoke makes a new key, so a browser that kept the old one stays shut out.
+  tillKeyVersion        Int       @default(0) @map("till_key_version")
   isActive              Boolean   @default(true) @map("is_active")
   createdAt             DateTime  @default(now()) @map("created_at")
   createdBy             String?   @map("created_by") @db.Uuid
@@ -900,6 +908,12 @@ model RestaurantOrder {
   collectedAt         DateTime?     @map("collected_at")
   collectedBy         String?       @map("collected_by") @db.Uuid
   collectedShiftId    String?       @map("collected_shift_id") @db.Uuid
+  /// A Pay later room bill's Pine Labs machine, picked with its steward: they collect it on it at
+  /// the bed before Delivered. Null where the till collects it (no machine set up at the location).
+  stewardMachineId    String?       @map("steward_machine_id") @db.Uuid
+  /// The steward's latest payment on that machine (an online payment): checked until paid, then
+  /// collected onto this bill into the open shift of the till that made it.
+  machinePaymentId    String?       @map("machine_payment_id") @db.Uuid
 
   counter       Counter?              @relation(fields: [counterId], references: [id], onDelete: Restrict)
   shift         CounterShift?         @relation(fields: [shiftId], references: [id], onDelete: Restrict)
@@ -1029,33 +1043,45 @@ model ShiftReconciliation {
 /// provider's link as a QR and checks it until paid, then bills with it, once. The amount is the
 /// bill's, priced on the server, and the bill must still come to it.
 model OnlinePayment {
-  id               String                @id @default(uuid()) @db.Uuid
-  hospitalId       String                @map("hospital_id") @db.Uuid
-  counterId        String                @map("counter_id") @db.Uuid
-  provider         OnlinePaymentProvider
-  status           OnlinePaymentStatus   @default(PENDING)
-  amount           Decimal               @db.Decimal(12, 2)
+  id                 String                @id @default(uuid()) @db.Uuid
+  hospitalId         String                @map("hospital_id") @db.Uuid
+  counterId          String                @map("counter_id") @db.Uuid
+  provider           OnlinePaymentProvider
+  status             OnlinePaymentStatus   @default(PENDING)
+  amount             Decimal               @db.Decimal(12, 2)
   /// The provider's link: Razorpay's plink id, PayU's invoice number.
-  providerRef      String                @map("provider_ref")
+  providerRef        String                @map("provider_ref")
   /// What the QR holds: the page the guest pays on.
-  paymentUrl       String                @map("payment_url")
+  paymentUrl         String                @map("payment_url")
   /// The provider's payment id once paid; the bill keeps it as its payment reference.
-  paidReference    String?               @map("paid_reference")
-  paidAt           DateTime?             @map("paid_at")
+  paidReference      String?               @map("paid_reference")
+  paidAt             DateTime?             @map("paid_at")
   /// The bill made with it.
-  orderId          String?               @unique @map("order_id") @db.Uuid
+  orderId            String?               @unique @map("order_id") @db.Uuid
   /// Pine Labs only: the card machine it was sent to, asked again for its status and cancel.
-  paymentMachineId String?               @map("payment_machine_id") @db.Uuid
+  paymentMachineId   String?               @map("payment_machine_id") @db.Uuid
   /// Pine Labs only: what the machine was asked to take, CARD or UPI (unset, from before UPI on
   /// the machine: CARD). The bill made with it is in this mode; other providers' bills are UPI.
-  paymentMode      PaymentMode?          @map("payment_mode")
+  paymentMode        PaymentMode?          @map("payment_mode")
   /// The payer as given when the payment was started; sent with the Razorpay link, and the
   /// bill made with this payment keeps them.
-  customerName     String?               @map("customer_name")
-  customerMobile   String?               @map("customer_mobile")
-  createdBy        String?               @map("created_by") @db.Uuid
-  createdAt        DateTime              @default(now()) @map("created_at")
-  updatedAt        DateTime              @updatedAt @map("updated_at")
+  customerName       String?               @map("customer_name")
+  customerMobile     String?               @map("customer_mobile")
+  /// The staff discount OTP that proved this payment's discount when it was started: its bill
+  /// uses that one up, however long the guest took to pay (the money already has the discount).
+  staffDiscountOtpId String?               @map("staff_discount_otp_id") @db.Uuid
+  /// What this payment sets aside of its counter's stock while it is open: [{ itemId, quantity }]
+  /// (the user, 2026-12-05). Whether it still holds them is worked out from the payment
+  /// (pos/stock-holds.ts); null for a Pay later bill's payment, which sells nothing new.
+  heldItems          Json?                 @map("held_items")
+  /// Paid, but owed back to the guest (no bill took it, or its bill was cancelled), and since
+  /// refunded through the provider: marked by an admin (Orders & reports, Refunds). Owed is not
+  /// kept: it is worked out from the payment and its bill (order-reports refundsOwed).
+  refundedAt         DateTime?             @map("refunded_at")
+  refundedBy         String?               @map("refunded_by") @db.Uuid
+  createdBy          String?               @map("created_by") @db.Uuid
+  createdAt          DateTime              @default(now()) @map("created_at")
+  updatedAt          DateTime              @updatedAt @map("updated_at")
 
   counter        Counter          @relation(fields: [counterId], references: [id])
   hospital       Hospital         @relation(fields: [hospitalId], references: [id])
@@ -1095,7 +1121,7 @@ enum OrderAmendmentType {
   PAYMENT_MODE
 }
 
-/// One change an admin made to a bill (within 24 hours of billing), with why.
+/// One change an admin made to a bill (within 48 hours of billing: AMEND_WINDOW_MS), with why.
 model OrderAmendment {
   id         String             @id @default(uuid()) @db.Uuid
   hospitalId String             @map("hospital_id") @db.Uuid
@@ -1128,7 +1154,8 @@ enum QrOrderStatus {
   AWAITING_PAYMENT
   /// Paid and billed: a counter bill at the restaurant's QR counter.
   BILLED
-  /// Paid, but the bill could not be made (an item sold out, the shift ended): refund it.
+  /// Paid, but the bill could not be made (an item sold out, the shift ended), or its bill was
+  /// cancelled at the till since: refund it.
   PAID_NOT_BILLED
   /// Paid, not billed, and since refunded through the gateway: marked by an admin (Orders & reports).
   REFUNDED
@@ -1498,8 +1525,11 @@ model RestaurantMenu {
   /// that makes it (prepared) or the store that stocks it (packaged). At most one is set.
   kitchenId              String?     @map("kitchen_id") @db.Uuid
   storeId                String?     @map("store_id") @db.Uuid
-  /// When it is on sale each day, as HH:mm; both empty means all day. A window that ends
-  /// before it starts runs past midnight.
+  /// When it is on sale each day: windows as "HH:mm-HH:mm", earliest first; none means all day.
+  /// A window that ends before it starts runs past midnight.
+  availableTimes         String[]    @default([]) @map("available_times")
+  /// Replaced by availableTimes (2026-12-04) and no longer read or written; kept so pods still
+  /// on the old release keep working during a deploy. Drop later.
   availableFrom          String?     @map("available_from") @db.VarChar(5)
   availableTo            String?     @map("available_to") @db.VarChar(5)
   daysOfWeek             String[]    @default([]) @map("days_of_week")
@@ -1693,13 +1723,24 @@ model GrnEntry {
   purchaseOrder     String?        @map("purchase_order")
   requisitionNumber String?        @map("requisition_number")
   vendorCode        String?        @map("vendor_code")
+  /// The GRN's status, the same on every row: PENDING while any row still has something to move,
+  /// else CLOSED if a store admin wrote any row off (closedAt), else VERIFIED. Worked out again
+  /// from the rows whenever they change (ErpGrnsService.settle).
   status            GrnEntryStatus @default(PENDING)
   /// Whether a waiting reverse runs again by itself when its batch reaches the store; the store
-  /// can pause it. Same on every row of the GRN.
+  /// can pause it. A GRN setting: the same on every row, and new rows of the GRN take it.
   rerunActive       Boolean        @default(true) @map("rerun_active")
-  /// When it was finished (or closed); by whom, if a user did it rather than the ERP's call.
+  /// When this row was finished, and by whom if a user did it (Run now, Close) rather than the
+  /// ERP's call. Set once and kept, even when a later request of the GRN makes it wait again.
   verifiedAt        DateTime?      @map("verified_at")
   verifiedBy        String?        @map("verified_by") @db.Uuid
+  /// When a store admin closed this row, writing off what it still owed (verifiedBy is who).
+  closedAt          DateTime?      @map("closed_at")
+  /// Goods in only: when the storeman scanned this batch with the barcode gun, and who. A batch
+  /// leaves the store once every goods-in row of it is scanned (2026-12-04); rows from before
+  /// then count as scanned.
+  scannedAt         DateTime?      @map("scanned_at")
+  scannedBy         String?        @map("scanned_by") @db.Uuid
   createdAt         DateTime       @default(now()) @map("created_at")
   updatedAt         DateTime       @updatedAt @map("updated_at")
 
@@ -1736,8 +1777,6 @@ model ErpGrnRefusal {
   @@map("erp_grn_refusals")
 }
 
-/// X-Nonce of each signed ERP request in the last few minutes, so a captured request cannot be
-/// sent again.
 /// Each time an admin sends a restaurant's day to the ERP's revenue API: what was sent (the ERP
 /// Journal (SUN) report, and the request without its token) and what came back.
 model ErpPosting {
@@ -1769,14 +1808,6 @@ enum ErpPostingStatus {
   SUCCESS
   FAILED
   EMPTY
-}
-
-model ErpRequestNonce {
-  nonce     String   @id
-  createdAt DateTime @default(now()) @map("created_at")
-
-  @@index([createdAt])
-  @@map("erp_request_nonces")
 }
 
 model GrnBatch {
@@ -2036,6 +2067,8 @@ model StockBalance {
   expiryDate    DateTime?             @map("expiry_date") @db.Date
   businessDate  DateTime?             @map("business_date") @db.Date
   availableQty  Decimal               @default(0) @map("available_qty") @db.Decimal(12, 3)
+  /// Never written: nothing reserves stock (a sale takes it at once), so it is always 0 and no
+  /// longer sent or shown. Kept until a later clean-up drops it.
   reservedQty   Decimal               @default(0) @map("reserved_qty") @db.Decimal(12, 3)
   lastUpdatedOn DateTime              @default(now()) @map("last_updated_on")
   createdAt     DateTime              @default(now()) @map("created_at")

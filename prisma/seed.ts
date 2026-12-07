@@ -2,7 +2,12 @@ import { LocationScope, PrismaClient, UserStatus } from '@prisma/client';
 import { createPrismaAdapter } from '../backend/packages/auth/src/prisma-adapter';
 import { seedOperationalRoles } from './seed-roles';
 
-const prisma = new PrismaClient({ adapter: createPrismaAdapter() });
+// The seed is one transaction, and Prisma's default limit is 5 s. A fresh database writes every
+// permission in it: the 2026-12-04 deploy rehearsal took 5.01 s and crashed the pod once.
+const prisma = new PrismaClient({
+  adapter: createPrismaAdapter(),
+  transactionOptions: { maxWait: 10_000, timeout: 120_000 },
+});
 
 const defaultPermissions = [
   ['USER_CREATE', 'USER', 'CREATE', 'Create users'],
@@ -109,10 +114,7 @@ const defaultPermissions = [
   ['RESTAURANT_MENU_VIEW', 'RESTAURANT_MENU', 'VIEW', 'View restaurant menu mappings'],
   ['RESTAURANT_MENU_UPDATE', 'RESTAURANT_MENU', 'UPDATE', 'Update restaurant menu mappings'],
   ['RESTAURANT_MENU_DELETE', 'RESTAURANT_MENU', 'DELETE', 'Disable restaurant menu mappings'],
-  ['GRN_CREATE', 'GRN', 'CREATE', 'Create goods receipt notes'],
   ['GRN_VIEW', 'GRN', 'VIEW', 'View goods receipt notes'],
-  ['GRN_UPDATE', 'GRN', 'UPDATE', 'Update goods receipt notes'],
-  ['GRN_DELETE', 'GRN', 'DELETE', 'Delete draft goods receipt notes'],
   ['GRN_POST', 'GRN', 'POST', 'Post goods receipt notes to stock'],
   ['STOCK_VIEW', 'STOCK', 'VIEW', 'View stock ledger and balances'],
   ['STOCK_DISCARD', 'STOCK', 'DISCARD', 'Discard stock (expired, damaged, spoilt)'],

@@ -79,9 +79,7 @@ export const OPERATIONAL_ROLES: Array<{
     locationScope: LocationScope.SINGLE,
     name: 'Inventory Manager',
     permissionCodes: [
-      'GRN_CREATE',
       'GRN_POST',
-      'GRN_UPDATE',
       'GRN_VIEW',
       'ITEM_CATEGORY_VIEW',
       'ITEM_VIEW',
