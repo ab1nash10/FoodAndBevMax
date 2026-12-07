@@ -9,7 +9,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { listOnTill, receiveStock } from './testing/int-harness.js';
+import { listOnTill, receiveStock, stockCounter } from './testing/int-harness.js';
 import { superAdminForRun } from './testing/super-admin-for-run.js';
 import { staffToken } from './testing/staff-token';
 
@@ -74,6 +74,8 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
   let signFor: (user: { id: string; sessionVersion: number }) => string = () => '';
   const fx = {
     categoryId: '',
+    // The run's till: each test bills at a counter of its own, linked to it.
+    deviceId: '',
     hospitalId: '',
     kitchenId: '',
     mrpItemId: '',
@@ -202,14 +204,16 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       ),
     );
     // A till of this run's own for that restaurant, set up by its computer's name.
-    await ok('POST', '/pos-devices', {
-      code: `ST${run}`,
-      hospitalId: fx.hospitalId,
-      hostName: `STOCK-TILL-${run}`,
-      name: `Stock Till ${run}`,
-      restaurantIds: [fx.restaurantId],
-      users: [{ hostName: `STOCK-TILL-${run}`, userId: superAdmin.id }],
-    });
+    fx.deviceId = idOf(
+      await ok('POST', '/pos-devices', {
+        code: `ST${run}`,
+        hospitalId: fx.hospitalId,
+        hostName: `STOCK-TILL-${run}`,
+        name: `Stock Till ${run}`,
+        restaurantIds: [fx.restaurantId],
+        users: [{ hostName: `STOCK-TILL-${run}`, userId: superAdmin.id }],
+      }),
+    );
     tillKey = (
       (await ok('POST', '/pos/till', {
         computerName: `STOCK-TILL-${run}`,
@@ -257,14 +261,14 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     expect(created.data.status).toBe('DRAFT');
     expect(shape(created.body)).toMatchSnapshot('transfer created');
     // Creating a transfer neither deducts nor reserves stock.
-    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 30, reservedQty: 0 });
+    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 30 });
 
     const transferId = idOf(created.data);
     const dispatched = await api('PATCH', `/transfers/${transferId}/dispatch`);
     expect(dispatched.status).toBe(200);
     expect(dispatched.data.status).toBe('PENDING_ACKNOWLEDGEMENT');
     expect(shape(dispatched.body)).toMatchSnapshot('transfer dispatched');
-    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 20, reservedQty: 0 });
+    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 20 });
 
     const ack = await acknowledge(dispatched.data, { acceptedQty: 10, rejectedQty: 0 });
     expect(ack.status).toBe(201);
@@ -275,7 +279,6 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     expect(await restaurantBatch(batch.batchNumber)).toMatchObject({
       availableQty: 10,
       locationId: fx.restaurantId,
-      reservedQty: 0,
     });
     expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 20 });
     expect(ledgerRows(await ledger(fx.mrpItemId, transferId))).toEqual([
@@ -321,7 +324,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       rejectionReason: 'Damaged',
     });
     expect(ack.data.status).toBe('ACCEPTED_PARTIAL');
-    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 16, reservedQty: 0 });
+    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 16 });
     expect(await restaurantBatch(batch.batchNumber)).toMatchObject({ availableQty: 4 });
     const entries = await ledger(fx.mrpItemId, idOf(ack.data));
     expect(entries.map((e) => [...ledgerRow(e), e.remarks]).sort()).toEqual([
@@ -420,8 +423,9 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       availableQty: 10,
       batchNumber: null,
       expiryDate: null,
-      reservedQty: 0,
     });
+    // Nothing reserves stock: the always-0 reserved quantity is no longer sent.
+    expect(kitchenStock).not.toHaveProperty('reservedQty');
     expect(String(kitchenStock?.businessDate).slice(0, 10)).toBe(today);
     expect(ledgerRows(await ledger(fx.readyItemId, productionId))).toEqual([
       ['KITCHEN_PRODUCTION_IN', 'KITCHEN_PRODUCTION', 'KITCHEN', 10, 0, 10],
@@ -595,7 +599,6 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     expect(items(summary.data)[0]).toMatchObject({
       batchCount: rows.length,
       totalAvailableQty: rows.reduce((sum, b) => sum + Number(b.availableQty), 0),
-      totalReservedQty: 0,
     });
   });
 
@@ -668,7 +671,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     }
   });
 
-  it('store transfer: a cancelled draft moves no stock and can no longer be dispatched', async () => {
+  it('store transfer: a cancelled draft moves no stock; a sent one not yet received is recalled', async () => {
     const batch = await stockBatch('TC', 6);
     const transferId = idOf(await storeTransfer(batch, 4));
     const cancelled = await api('PATCH', `/transfers/${transferId}/cancel`);
@@ -680,12 +683,17 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       'Only draft transfers can be dispatched',
     ]);
 
+    // Sent and not yet received: recalled, its stock back at the store.
     const sent = idOf(await storeTransfer(batch, 1));
     await ok('PATCH', `/transfers/${sent}/dispatch`);
-    const late = await api('PATCH', `/transfers/${sent}/cancel`);
-    expect([late.status, late.body.message]).toEqual([
+    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 5 });
+    const recalled = await api('PATCH', `/transfers/${sent}/cancel`);
+    expect([recalled.status, recalled.data.status]).toEqual([200, 'CANCELLED']);
+    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 6 });
+    const again = await api('PATCH', `/transfers/${sent}/cancel`);
+    expect([again.status, again.body.message]).toEqual([
       400,
-      'Only draft transfers can be cancelled',
+      'Only a draft, or a sent transfer not yet received, can be cancelled',
     ]);
   });
 
@@ -738,6 +746,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       counterCode: `PC${run}`,
       counterName: `POS ${run}`,
       hospitalId: fx.hospitalId,
+      posDeviceId: fx.deviceId,
       restaurantId: fx.restaurantId,
     });
     const counterId = idOf(counter);
@@ -793,7 +802,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       channel: 'COUNTER',
       clientOrderId: `bill-${run}`,
       counterId,
-      lines: [{ menuId, quantity: 2 }],
+      lines: [{ ...batch, menuId, quantity: 2 }],
       paymentMode: 'UPI',
     };
     // A till bills only inside an open shift.
@@ -832,7 +841,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     const oversold = await api('POST', '/pos/orders', {
       ...bill,
       clientOrderId: `over-${run}`,
-      lines: [{ menuId, quantity: 4 }],
+      lines: [{ ...batch, menuId, quantity: 4 }],
     });
     expect(oversold.status).toBe(400);
     expect(String(oversold.body.message)).toMatch(/^Only 3 of /);
@@ -849,7 +858,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       clientOrderId: `comp-${run}`,
       complimentaryReason: 'Duty doctor',
       isComplimentary: true,
-      lines: [{ menuId, quantity: 1 }],
+      lines: [{ ...batch, menuId, quantity: 1 }],
       paymentMode: undefined,
     });
     expect(comp).toMatchObject({ isComplimentary: true, paymentMode: null });
@@ -921,7 +930,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       clientOrderId: `staff-${run}`,
       employeeCode: `E${run}`,
       employeeToken: await staffToken(rawQuery, `E${run}`, fx.restaurantId),
-      lines: [{ menuId, quantity: 1 }],
+      lines: [{ ...batch, menuId, quantity: 1 }],
     });
     expect(staffBill).toMatchObject({
       discountPercent: 10,
@@ -1073,11 +1082,13 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
         counterCode: `SH${run}`,
         counterName: `Shift ${run}`,
         hospitalId: fx.hospitalId,
+        posDeviceId: fx.deviceId,
         restaurantId: fx.restaurantId,
       }),
     );
-    // The counter POS test put this item on the restaurant's menu; this counter keeps no stock
-    // of it, so it sells freely.
+    // The counter POS test put this item on the restaurant's menu; this counter holds a batch of
+    // it, which the till sells by.
+    const shelf = await stockCounter({ rawQuery }, counterId, fx.mrpItemId, `SH-${run}`, 50);
     const menuId = idOf(
       firstOf(
         (
@@ -1090,7 +1101,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
         channel: 'COUNTER',
         clientOrderId: `shift-${name}-${run}`,
         counterId,
-        lines: [{ menuId, quantity: 1 }],
+        lines: [{ ...shelf, menuId, quantity: 1 }],
         paymentMode,
       });
     const shiftState = async () =>
@@ -1161,6 +1172,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
         counterCode: `OP${run}`,
         counterName: `Online ${run}`,
         hospitalId: fx.hospitalId,
+        posDeviceId: fx.deviceId,
         restaurantId: fx.restaurantId,
       }),
     );
@@ -1171,7 +1183,8 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
         ).filter((entry) => entry.itemId === fx.mrpItemId),
       ),
     );
-    const draft = { channel: 'COUNTER', counterId, lines: [{ menuId, quantity: 1 }] };
+    const shelf = await stockCounter({ rawQuery }, counterId, fx.mrpItemId, `OP-${run}`, 50);
+    const draft = { channel: 'COUNTER', counterId, lines: [{ ...shelf, menuId, quantity: 1 }] };
     const shift = await ok('POST', '/pos/shifts', { counterId, openingCash: 0 });
     const providers = (await ok(
       'GET',
@@ -1203,7 +1216,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       api('POST', '/pos/orders', {
         ...draft,
         clientOrderId: `online-${name}-${run}`,
-        lines: [{ menuId, quantity }],
+        lines: [{ ...shelf, menuId, quantity }],
         onlinePaymentId: paid!.id,
         paymentMode: 'UPI',
       });

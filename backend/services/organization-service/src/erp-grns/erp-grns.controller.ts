@@ -30,6 +30,7 @@ import {
   ErpStockQueryDto,
   ListGrnEntriesQueryDto,
   ListGrnRefusalsQueryDto,
+  ScanGrnBatchDto,
   SetGrnEntryRerunDto,
 } from './dto/erp-grn.dto';
 import { ErpGrnsService } from './erp-grns.service';
@@ -142,6 +143,26 @@ export class GrnEntriesController {
   @ApiParam({ name: 'grnNumber' })
   async get(@Param('grnNumber') grnNumber: string) {
     return { data: await this.erpGrns.get(grnNumber), message: 'Success', success: true };
+  }
+
+  @Post(':grnNumber/scan')
+  @HttpCode(200)
+  @Permissions('GRN_POST')
+  @ApiOperation({
+    summary: 'The storeman scans a pack of the goods-in: ticks its batch off, so it can leave',
+  })
+  @ApiParam({ name: 'grnNumber' })
+  async scan(
+    @Param('grnNumber') grnNumber: string,
+    @Body() body: ScanGrnBatchDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.erpGrns.scanBatch(grnNumber, body.code, body.itemId, actor(user, request)),
+      message: 'Success',
+      success: true,
+    };
   }
 
   @Post(':grnNumber/run')

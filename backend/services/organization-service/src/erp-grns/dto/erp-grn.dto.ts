@@ -174,6 +174,23 @@ export class ErpGrnRowDto {
   flag!: 0 | 1;
 }
 
+/** What the barcode gun read off a pack of a goods-in, and the item when the GRN asks which. */
+export class ScanGrnBatchDto {
+  @ApiProperty({
+    description: 'What the gun typed: a GS1 barcode, or the batch number typed by hand.',
+    example: '(01)08901234567890(17)271026(10)B-201',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  code!: string;
+
+  @ApiPropertyOptional({ description: 'The item, when the batch is on two items of the GRN.' })
+  @IsOptional()
+  @IsUUID()
+  itemId?: string;
+}
+
 /** Pauses (false) or resumes (true) a waiting reverse's automatic rerun. */
 export class SetGrnEntryRerunDto {
   @ApiProperty({ example: false })

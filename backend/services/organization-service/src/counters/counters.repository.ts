@@ -12,6 +12,47 @@ export type CounterWithRelations = Prisma.CounterGetPayload<{ include: typeof co
 
 type CounterClient = Prisma.TransactionClient | PrismaService;
 
+/** Per counter: whether a till reaches it, and its open shift (who opened it, and when). */
+export async function counterShiftStates(
+  prisma: PrismaService,
+  counters: ReadonlyArray<{ id: string; posDeviceId: string | null; restaurantId: string }>,
+) {
+  const [shifts, withTill] = await Promise.all([
+    prisma.counterShift.findMany({
+      select: { counterId: true, id: true, openedAt: true, openedBy: true },
+      where: {
+        counterId: { in: counters.map((counter) => counter.id) },
+        status: CounterShiftStatus.OPEN,
+      },
+    }),
+    countersWithTill(prisma, counters),
+  ]);
+  const names = await userNames(
+    prisma,
+    shifts.map((shift) => shift.openedBy),
+  );
+
+  return new Map(
+    counters.map((counter) => {
+      const shift = shifts.find((entry) => entry.counterId === counter.id);
+
+      return [
+        counter.id,
+        {
+          hasTill: withTill.has(counter.id),
+          openShift: shift
+            ? {
+                id: shift.id,
+                openedAt: shift.openedAt,
+                openedByName: names.get(shift.openedBy) ?? null,
+              }
+            : null,
+        },
+      ];
+    }),
+  );
+}
+
 @Injectable()
 export class CountersRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -24,42 +65,20 @@ export class CountersRepository {
     return this.prisma.counter.count(args);
   }
 
+  /** POS devices' names by id: a counter is shown by its till's name, never by its own. */
+  async posDeviceNames(ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const devices = await this.prisma.posDevice.findMany({
+      select: { id: true, name: true },
+      where: { id: { in: ids } },
+    });
+
+    return new Map(devices.map((device) => [device.id, device.name]));
+  }
+
   /** Per counter: whether a till reaches it, and its open shift (who opened it, and when). */
-  async shiftsAndTills(counters: CounterWithRelations[]) {
-    const [shifts, withTill] = await Promise.all([
-      this.prisma.counterShift.findMany({
-        select: { counterId: true, id: true, openedAt: true, openedBy: true },
-        where: {
-          counterId: { in: counters.map((counter) => counter.id) },
-          status: CounterShiftStatus.OPEN,
-        },
-      }),
-      countersWithTill(this.prisma, counters),
-    ]);
-    const names = await userNames(
-      this.prisma,
-      shifts.map((shift) => shift.openedBy),
-    );
-
-    return new Map(
-      counters.map((counter) => {
-        const shift = shifts.find((entry) => entry.counterId === counter.id);
-
-        return [
-          counter.id,
-          {
-            hasTill: withTill.has(counter.id),
-            openShift: shift
-              ? {
-                  id: shift.id,
-                  openedAt: shift.openedAt,
-                  openedByName: names.get(shift.openedBy) ?? null,
-                }
-              : null,
-          },
-        ];
-      }),
-    );
+  shiftsAndTills(counters: CounterWithRelations[]) {
+    return counterShiftStates(this.prisma, counters);
   }
 
   async create(

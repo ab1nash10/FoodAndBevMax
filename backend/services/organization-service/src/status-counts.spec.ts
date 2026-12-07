@@ -3,6 +3,7 @@ import { test } from 'vitest';
 import type { AuditLogService } from './common/audit/audit-log.service';
 import { toStatusCounts } from './common/pagination';
 import type { PrismaService } from './common/prisma/prisma.service';
+import type { StoreArrivals } from './common/store-arrivals';
 import type { KitchenProductionsRepository } from './kitchen-productions/kitchen-productions.repository';
 import { KitchenProductionsService } from './kitchen-productions/kitchen-productions.service';
 import type { TransfersRepository } from './transfers/transfers.repository';
@@ -39,7 +40,12 @@ const services = {
   productions: (repository: unknown) =>
     new KitchenProductionsService(audit, repository as KitchenProductionsRepository),
   transfers: (repository: unknown) =>
-    new TransfersService(audit, repository as TransfersRepository, {} as unknown as PrismaService),
+    new TransfersService(
+      audit,
+      repository as TransfersRepository,
+      {} as unknown as PrismaService,
+      {} as unknown as StoreArrivals,
+    ),
 };
 
 test('grouped rows become a count per status', () => {

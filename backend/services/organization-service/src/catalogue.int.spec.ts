@@ -1096,8 +1096,7 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
         menuBody(idOf(it), {
           accompaniments: ' Pickle, curd ',
           addOn: '   ',
-          availableFrom: '11:00',
-          availableTo: '15:30',
+          availableTimes: ['19:00-22:30', '11:00-15:30'],
           daysOfWeek: ['MONDAY', 'FRIDAY'],
           gstPercent: 5,
           serves: 2,
@@ -1107,8 +1106,9 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
         {
           "accompaniments": "string",
           "addOn": null,
-          "availableFrom": "string",
-          "availableTo": "string",
+          "availableTimes": [
+            "string",
+          ],
           "category": {
             "categoryName": "string",
             "id": "string",
@@ -1174,8 +1174,8 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
       expect(created).toMatchObject({
         accompaniments: 'Pickle, curd',
         addOn: null,
-        availableFrom: '11:00',
-        availableTo: '15:30',
+        // Earliest first.
+        availableTimes: ['11:00-15:30', '19:00-22:30'],
         daysOfWeek: ['MONDAY', 'FRIDAY'],
         gstPercent: 5,
         hospitalId: fx.hospitalId,
@@ -1198,14 +1198,12 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
       ).toEqual([idOf(created)]);
 
       const updated = await h.ok('PUT', `/restaurant-menus/${idOf(created)}`, {
-        availableFrom: null,
-        availableTo: null,
+        availableTimes: [],
         price: 110.5,
         serveAt: 'COUNTER',
       });
       expect(updated).toMatchObject({
-        availableFrom: null,
-        availableTo: null,
+        availableTimes: [],
         price: 110.5,
         // Not cleared: a counter-only item keeps its old in-room price.
         roomPrice: 120,
@@ -1310,17 +1308,13 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
         400,
         'In-room price is required for an item served in rooms',
       ]);
-      expect(await bad({ availableFrom: '07:00' })).toEqual([
+      expect(await bad({ availableTimes: ['07:00-10:30', '07:00-07:00'] })).toEqual([
         400,
-        'Set both the from and to times, or neither for all day',
+        'Time 2 starts and ends at 07:00; pick a different "to" time',
       ]);
-      expect(await bad({ availableFrom: '07:00', availableTo: '07:00' })).toEqual([
+      expect(await bad({ availableTimes: ['7:00-24:00'] })).toEqual([
         400,
-        'The from and to times cannot be the same',
-      ]);
-      expect(await bad({ availableFrom: '7:00', availableTo: '24:00' })).toEqual([
-        400,
-        'availableFrom must use HH:mm format, availableTo must use HH:mm format',
+        'Each available time must be HH:mm-HH:mm, like 07:00-10:30',
       ]);
       expect(await bad({ daysOfWeek: ['FUNDAY'] })).toEqual([
         400,
@@ -1413,6 +1407,9 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
         [b, 5],
         [e, 6],
       ]);
+      // An edit that sends its own restaurant again, as the portal's form does, keeps its place.
+      await h.ok('PUT', `/restaurant-menus/${a}`, { price: 95, restaurantId: restaurant });
+      expect((await order()).find(([id]) => id === a)).toEqual([a, 3]);
       expect(
         await refused('PUT', `/restaurant-menus/${e}`, {
           positionType: 'AFTER_ITEM',
@@ -1460,11 +1457,12 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
         ).map((entry) => entry.id);
 
       const allDay = await onMenu('Kiosk All Day');
-      const now = await onMenu('Kiosk Now', { availableFrom: hhmm(-60), availableTo: hhmm(60) });
-      const later = await onMenu('Kiosk Later', {
-        availableFrom: hhmm(120),
-        availableTo: hhmm(180),
-      });
+      const nowWindow = `${hhmm(-60)}-${hhmm(60)}`;
+      const laterWindow = `${hhmm(120)}-${hhmm(180)}`;
+      const now = await onMenu('Kiosk Now', { availableTimes: [nowWindow] });
+      const later = await onMenu('Kiosk Later', { availableTimes: [laterWindow] });
+      // Two windows a day: on sale in either.
+      const twice = await onMenu('Kiosk Twice', { availableTimes: [laterWindow, nowWindow] });
       const today = await onMenu('Kiosk Today', { daysOfWeek: [istWeekday(0)] });
       const tomorrow = await onMenu('Kiosk Tomorrow', { daysOfWeek: [istWeekday(1)] });
       const sold = await onMenu('Kiosk Sold Out', { isAvailable: false });
@@ -1474,7 +1472,7 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
       const hidden = await onMenu('Kiosk Off Category', {}, offCategory);
 
       const before = await kiosk();
-      for (const shown of [allDay, now, today, retired, hidden]) {
+      for (const shown of [allDay, now, twice, today, retired, hidden]) {
         expect(before).toContain(idOf(shown.menu));
       }
       for (const notShown of [later, tomorrow, sold, roomOnly]) {

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InventoryLocationType, ItemType, Prisma } from '@prisma/client';
 import { getOrderBy, getPageMeta, getPagination } from '../common/pagination';
+import { batchScanKey } from '../erp-grns/batch-scans';
 import {
   ListStockBalancesQueryDto,
   StockBalanceStatus,
@@ -151,6 +152,15 @@ export class StockService {
     const restaurants = await this.stock.findRestaurantsByIds(getRestaurantLocationIds(items));
     const kitchens = await this.stock.findKitchensByIds(getKitchenLocationIds(items));
     const counters = await this.stock.findCountersByIds(getCounterLocationIds(items));
+    const storeMrp = items.filter(
+      (item) => item.locationType === InventoryLocationType.STORE && item.itemType === ItemType.MRP,
+    );
+    const unscanned = storeMrp.length
+      ? await this.stock.findUnscannedBatches(
+          storeMrp.map((item) => item.locationId),
+          storeMrp.map((item) => item.itemId),
+        )
+      : new Map<string, Set<string>>();
     const storeLocationMap = getStoreLocationMap(stores);
     const restaurantLocationMap = getRestaurantLocationMap(restaurants);
     const kitchenLocationMap = getKitchenLocationMap(kitchens);
@@ -159,6 +169,8 @@ export class StockService {
     return {
       items: items.map((item) => ({
         availableQty: toNumber(item.availableQty),
+        // A store batch the storeman has not scanned in yet: it cannot be sent anywhere.
+        awaitingScan: Boolean(unscanned.get(item.locationId)?.has(batchScanKey(item))),
         batchNumber: item.batchNumber,
         businessDate: item.businessDate,
         createdAt: item.createdAt,
@@ -182,7 +194,6 @@ export class StockService {
           },
         locationId: item.locationId,
         locationType: item.locationType,
-        reservedQty: toNumber(item.reservedQty),
         status: getBalanceStatus(item),
         updatedAt: item.updatedAt,
       })),
@@ -259,7 +270,6 @@ export class StockService {
           availableQty: number;
           batchNumber: string | null;
           expiryDate: Date | null;
-          reservedQty: number;
           status: StockBalanceStatus;
           stockBalanceId: string;
         }>;
@@ -275,7 +285,6 @@ export class StockService {
         storeId: string;
         storeName: string;
         totalAvailableQty: number;
-        totalReservedQty: number;
       }
     >();
 
@@ -288,7 +297,6 @@ export class StockService {
       };
       const key = `${balance.locationId}:${balance.itemId}`;
       const availableQty = toNumber(balance.availableQty);
-      const reservedQty = toNumber(balance.reservedQty);
       const status = getBalanceStatus(balance);
       const existing = groupMap.get(key) ?? {
         batches: [],
@@ -304,11 +312,9 @@ export class StockService {
         storeId: balance.locationId,
         storeName: location.name,
         totalAvailableQty: 0,
-        totalReservedQty: 0,
       };
 
       existing.totalAvailableQty += availableQty;
-      existing.totalReservedQty += reservedQty;
       existing.lastUpdatedOn =
         balance.lastUpdatedOn > existing.lastUpdatedOn
           ? balance.lastUpdatedOn
@@ -326,7 +332,6 @@ export class StockService {
         availableQty,
         batchNumber: balance.batchNumber,
         expiryDate: balance.expiryDate,
-        reservedQty,
         status,
         stockBalanceId: balance.id,
       });
@@ -338,7 +343,6 @@ export class StockService {
       batchCount: summary.batches.length,
       status: getSummaryStatus(summary.batches),
       totalAvailableQty: Number(summary.totalAvailableQty.toFixed(3)),
-      totalReservedQty: Number(summary.totalReservedQty.toFixed(3)),
     }));
     const direction = query.sortOrder === 'asc' ? 1 : -1;
 

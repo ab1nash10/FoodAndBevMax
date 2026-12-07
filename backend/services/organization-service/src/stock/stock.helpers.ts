@@ -3,6 +3,7 @@ import { InventoryLocationType } from '@prisma/client';
 import type { StockBalanceStatus } from './dto/list-stock-balances-query.dto';
 import type { StockBalanceWithRelations, StockRepository } from './stock.repository';
 import { toDateOnly, toNumber } from '../common/values';
+import { siteToday } from '../pos/pos-pricing';
 
 function addDays(date: Date, days: number): Date {
   const next = new Date(date);
@@ -14,7 +15,7 @@ function addDays(date: Date, days: number): Date {
 
 export function getBalanceStatus(balance: StockBalanceWithRelations): StockBalanceStatus {
   const availableQty = toNumber(balance.availableQty);
-  const today = toDateOnly(new Date());
+  const today = siteToday();
   const nearExpiryCutoff = addDays(today, 30);
 
   if (availableQty <= 0) {
@@ -87,7 +88,7 @@ export function getStatusWhere(
     return {};
   }
 
-  const today = toDateOnly(new Date());
+  const today = siteToday();
   const nearExpiryCutoff = addDays(today, 30);
 
   if (status === 'OUT_OF_STOCK') {

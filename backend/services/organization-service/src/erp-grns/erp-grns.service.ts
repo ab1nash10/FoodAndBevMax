@@ -22,6 +22,7 @@ import {
   UserStatus,
 } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
+import { readScan, type ScanRead } from '../common/gs1';
 import { Mailer } from '../common/mailer';
 import { getPageMeta, getPagination } from '../common/pagination';
 import { worksAt } from '../common/permission-holders';
@@ -40,6 +41,7 @@ import {
   type ListGrnEntriesQueryDto,
   type ListGrnRefusalsQueryDto,
 } from './dto/erp-grn.dto';
+import { batchScanKey } from './batch-scans';
 import { remainingOf, round } from './held-batches';
 
 type Tx = Prisma.TransactionClient;
@@ -52,6 +54,15 @@ const entryInclude = {
 
 type Entry = Prisma.GrnEntryGetPayload<{ include: typeof entryInclude }>;
 
+/** A return the Main Store could not cover in full, as the ERP's reply lists it. */
+const toShortfall = (row: Entry) => ({
+  batch: row.batchNumber,
+  owed: remainingOf(row),
+  part_item_code: row.itemCode,
+  requested: toNumber(row.sentQty),
+  returned: toNumber(row.acceptedQty ?? 0),
+});
+
 /** Same codes whatever case the ERP sends them in; AAHAR keeps codes in capitals. */
 const code = (value: string) => value.trim().toUpperCase();
 
@@ -60,6 +71,18 @@ const MAIN_STORE = 'Main Store';
 const MAX_ROWS = 2000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The GRN's one status, worked out from its rows: PENDING while any still has something to move,
+ * else CLOSED once a store admin wrote any of them off, else VERIFIED.
+ */
+function grnStatus(rows: Entry[]): GrnEntryStatus {
+  if (rows.some((row) => remainingOf(row) > 0)) {
+    return GrnEntryStatus.PENDING;
+  }
+
+  return rows.some((row) => row.closedAt) ? GrnEntryStatus.CLOSED : GrnEntryStatus.VERIFIED;
+}
 
 /** A text field the ERP sent, or undefined if it left it out or blank. */
 const filled = (value?: string) => value?.trim() || undefined;
@@ -233,10 +256,21 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
       });
 
       await this.prisma.$transaction(async (tx) => {
-        // Requests of one GRN number go one after the other.
+        // Requests of one GRN number go one after the other, and each adds its rows.
         await lockGrn(tx, grnNumber);
-        const [first] = await tx.grnEntry.createManyAndReturn({ data, select: { id: true } });
-        await this.settle(tx, grnNumber);
+        const earlier = await tx.grnEntry.findFirst({
+          orderBy: { createdAt: 'asc' },
+          select: { rerunActive: true },
+          where: { grnNumber },
+        });
+
+        // New rows take the GRN's automatic-rerun setting: a GRN the store paused stays paused.
+        const rerunActive = earlier?.rerunActive ?? true;
+        const [first] = await tx.grnEntry.createManyAndReturn({
+          data: data.map((row) => ({ ...row, rerunActive })),
+          select: { id: true },
+        });
+        await this.settle(tx, grnNumber, undefined, { transactionNumber });
 
         await this.auditLog.record(
           {
@@ -265,16 +299,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
         await this.alertOwed(owed);
       }
 
-      return {
-        shortfalls: owed.map((row) => ({
-          batch: row.batchNumber,
-          owed: remainingOf(row),
-          part_item_code: row.itemCode,
-          requested: toNumber(row.sentQty),
-          returned: toNumber(row.acceptedQty ?? 0),
-        })),
-        transactionNumber,
-      };
+      return { shortfalls: owed.map(toShortfall), transactionNumber };
     } catch (error) {
       if (error instanceof UnprocessableEntityException) {
         await this.keepRefusal(grnNumber, location, hospitalId, rows, error);
@@ -488,10 +513,18 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
 
   /**
    * Moves what each row still has to move: goods in go into the store, a reverse takes what the
-   * store holds of its batch (exact expiry first). The GRN is VERIFIED once every row is done;
-   * until then it stays PENDING. Runs inside the caller's transaction, under the GRN's lock.
+   * store holds of its batch (exact expiry first). A reverse the store paused waits, unless the
+   * store runs it (`force`) or it came in with this request (`transactionNumber`): a request's
+   * own rows always move on arrival. Each row that finishes is stamped once, and the GRN's status
+   * is worked out again from its rows (grnStatus). Runs inside the caller's transaction, under the
+   * GRN's lock.
    */
-  private async settle(tx: Tx, grnNumber: string, actorId?: string) {
+  private async settle(
+    tx: Tx,
+    grnNumber: string,
+    actorId?: string,
+    { force = false, transactionNumber }: { force?: boolean; transactionNumber?: string } = {},
+  ) {
     const rows = await this.findGrn(tx, grnNumber);
     const now = new Date();
 
@@ -501,6 +534,12 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
 
       // An expired batch from before goods were posted on arrival waits for a store admin.
       if (remaining === 0 || (row.flag === 0 && isExpiredForAcceptance(row.expiryDate))) {
+        continue;
+      }
+
+      const paused = row.flag === 1 && !row.rerunActive && !force;
+
+      if (paused && row.transactionNumber !== transactionNumber) {
         continue;
       }
 
@@ -521,27 +560,20 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
     }
 
     const after = await this.findGrn(tx, grnNumber);
+    // A row that finished now is stamped now, by whoever moved it. Earlier stamps stay, a close's
+    // too, so a GRN closed by hand stays closed by them whatever its number brings later.
+    const finished = after.filter((row) => !row.verifiedAt && remainingOf(row) === 0);
 
-    if (after.every((row) => remainingOf(row) === 0)) {
-      // Closed by a store admin stays closed, by them: a later request of it only adds stock.
-      const closed = after.find((row) => row.status === GrnEntryStatus.CLOSED);
+    if (finished.length > 0) {
       await tx.grnEntry.updateMany({
-        data: closed
-          ? {
-              status: GrnEntryStatus.CLOSED,
-              verifiedAt: closed.verifiedAt,
-              verifiedBy: closed.verifiedBy,
-            }
-          : { status: GrnEntryStatus.VERIFIED, verifiedAt: now, verifiedBy: actorId ?? null },
-        where: { grnNumber },
-      });
-    } else if (after.some((row) => row.status !== GrnEntryStatus.PENDING)) {
-      // One status for the whole GRN: a later request of it that leaves something owed reopens it.
-      await tx.grnEntry.updateMany({
-        data: { status: GrnEntryStatus.PENDING, verifiedAt: null, verifiedBy: null },
-        where: { grnNumber },
+        data: { verifiedAt: now, verifiedBy: actorId ?? null },
+        where: { id: { in: finished.map((row) => row.id) } },
       });
     }
+
+    // One status for the whole GRN, from its rows: a later request that leaves something owed
+    // makes it wait again (the user, 2026-11-21).
+    await tx.grnEntry.updateMany({ data: { status: grnStatus(after) }, where: { grnNumber } });
   }
 
   private async putIn(tx: Tx, row: Entry, quantity: number, now: Date, actorId?: string) {
@@ -704,7 +736,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
   /** The store runs a waiting reverse now, whether its automatic rerun is on or paused. */
   async run(grnNumber: string, context: ActorContext) {
     return this.whileWaiting(grnNumber, async (tx) => {
-      await this.settle(tx, grnNumber, context.actorId);
+      await this.settle(tx, grnNumber, context.actorId, { force: true });
       await this.audit(tx, grnNumber, 'ERP_GRN_RUN', context);
     });
   }
@@ -715,7 +747,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
       await tx.grnEntry.updateMany({ data: { rerunActive: active }, where: { grnNumber } });
 
       if (active) {
-        await this.settle(tx, grnNumber, context.actorId);
+        await this.settle(tx, grnNumber, context.actorId, { force: true });
       }
 
       await this.audit(tx, grnNumber, active ? 'ERP_GRN_RERUN_ON' : 'ERP_GRN_RERUN_OFF', context);
@@ -745,6 +777,10 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
     const why = said ? `${CLOSE_REASONS[reason]}: ${said}` : CLOSE_REASONS[reason];
 
     return this.whileWaiting(grnNumber, async (tx, rows) => {
+      const now = new Date();
+
+      // Only what is still owed is written off, and stamped as closed by them; rows already done
+      // keep their own stamp.
       for (const row of rows) {
         const remaining = remainingOf(row);
 
@@ -752,21 +788,113 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
           data: {
             acceptedQty: row.acceptedQty ?? 0,
             rejectedQty: round(toNumber(row.rejectedQty ?? 0) + remaining),
-            ...(remaining > 0 ? { rejectionReason: why } : {}),
+            ...(remaining > 0
+              ? {
+                  closedAt: now,
+                  rejectionReason: why,
+                  verifiedAt: now,
+                  verifiedBy: context.actorId ?? null,
+                }
+              : {}),
           },
           where: { id: row.id },
         });
       }
 
-      await tx.grnEntry.updateMany({
-        data: {
-          status: GrnEntryStatus.CLOSED,
-          verifiedAt: new Date(),
-          verifiedBy: context.actorId ?? null,
-        },
-        where: { grnNumber },
-      });
+      const status = grnStatus(await this.findGrn(tx, grnNumber));
+      await tx.grnEntry.updateMany({ data: { status }, where: { grnNumber } });
       await this.audit(tx, grnNumber, 'ERP_GRN_CLOSE', context, { reason: why });
+    });
+  }
+
+  /**
+   * The storeman scanned a pack of the goods-in (2026-12-04): its batch, and its expiry when the
+   * barcode carries one, must be on the GRN as the ERP sent it. That batch is ticked off and may
+   * leave the store. A batch on two items of the GRN answers with the items to pick from.
+   */
+  async scanBatch(
+    grnNumber: string,
+    code: string,
+    itemId: string | undefined,
+    context: ActorContext,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockGrn(tx, grnNumber);
+      const goodsIn = (await this.findGrn(tx, grnNumber)).filter((row) => row.flag === 0);
+
+      if (goodsIn.length === 0) {
+        throw new BadRequestException(`GRN ${grnNumber} brings nothing in, so there is no scan`);
+      }
+
+      const read = readScan(
+        code,
+        goodsIn.map((row) => row.batchNumber),
+      );
+
+      if (!read.batch) {
+        throw new BadRequestException(
+          read.scanned
+            ? `Batch ${read.scanned} is not on GRN ${grnNumber}. Ask the ERP team to correct the GRN, or scan the right pack.`
+            : `No batch on GRN ${grnNumber} matches “${code.trim()}”. Scan the pack’s GS1 barcode, or type its batch number.`,
+        );
+      }
+
+      const ofBatch = goodsIn.filter(
+        (row) => row.batchNumber.toLowerCase() === read.batch!.toLowerCase(),
+      );
+      const dated = ofBatch.filter((row) => sameExpiry(row.expiryDate, read));
+
+      if (dated.length === 0) {
+        throw new BadRequestException(
+          `Batch ${read.batch} expires on ${indiaDate(ofBatch[0]!.expiryDate.toISOString())} on GRN ${grnNumber}, but the pack says ${packExpiry(read)}. Ask the ERP team to correct the GRN.`,
+        );
+      }
+
+      const names = new Map(
+        (
+          await tx.item.findMany({
+            select: { id: true, itemName: true },
+            where: { id: { in: [...new Set(dated.map((row) => row.itemId))] } },
+          })
+        ).map((item) => [item.id, item.itemName]),
+      );
+      const picked = itemId ? dated.filter((row) => row.itemId === itemId) : dated;
+      const itemIds = [...new Set(picked.map((row) => row.itemId))];
+
+      if (itemIds.length === 0) {
+        throw new BadRequestException(`Batch ${read.batch} on GRN ${grnNumber} is not that item`);
+      }
+
+      if (itemIds.length > 1) {
+        return {
+          choices: itemIds
+            .map((id) => ({ itemId: id, itemName: names.get(id) ?? '' }))
+            .sort((a, b) => a.itemName.localeCompare(b.itemName)),
+          grn: toGrnResponse(await this.findGrn(tx, grnNumber)),
+        };
+      }
+
+      const fresh = picked.filter((row) => !row.scannedAt);
+
+      if (fresh.length > 0) {
+        await tx.grnEntry.updateMany({
+          data: { scannedAt: new Date(), scannedBy: context.actorId ?? null },
+          where: { id: { in: fresh.map((row) => row.id) } },
+        });
+        await this.audit(tx, grnNumber, 'ERP_GRN_SCAN', context, {
+          batch: picked[0]!.batchNumber,
+          itemCode: picked[0]!.itemCode,
+        });
+      }
+
+      return {
+        grn: toGrnResponse(await this.findGrn(tx, grnNumber)),
+        scanned: {
+          already: fresh.length === 0,
+          batch: picked[0]!.batchNumber,
+          item_name: names.get(itemIds[0]!) ?? picked[0]!.itemName,
+        },
+      };
     });
   }
 
@@ -825,7 +953,13 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
             ],
           }
         : {}),
-      ...(query.verifiedSince ? { verifiedAt: { gte: new Date(query.verifiedSince) } } : {}),
+      // Done since then. A GRN waiting again keeps its done rows' stamps, but is not done.
+      ...(query.verifiedSince
+        ? {
+            status: query.status ?? { not: GrnEntryStatus.PENDING },
+            verifiedAt: { gte: new Date(query.verifiedSince) },
+          }
+        : {}),
       createdAt: receivedBetween(query.receivedFrom, query.receivedTo),
     };
     const latest = query.verifiedSince
@@ -1033,6 +1167,25 @@ function unprocessable(grnNumber: string, errors: string[]) {
 
 const amount = (value: Prisma.Decimal | null) => (value === null ? null : toNumber(value));
 
+/** dd/mm/yyyy from YYYY-MM-DD. */
+const indiaDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+
+/** The pack's expiry as printed: a whole month when the barcode gave no day. */
+const packExpiry = (read: ScanRead) =>
+  read.expiryMonthOnly
+    ? `${read.expiry!.slice(5, 7)}/${read.expiry!.slice(0, 4)}`
+    : indiaDate(read.expiry!);
+
+/** A batch's expiry agrees with the pack's (any day of the month for a month-only pack). */
+function sameExpiry(expiryDate: Date, read: ScanRead) {
+  const iso = expiryDate.toISOString().slice(0, 10);
+
+  return (
+    !read.expiry ||
+    (read.expiryMonthOnly ? iso.slice(0, 7) === read.expiry.slice(0, 7) : iso === read.expiry)
+  );
+}
+
 /** One row as the ERP sent it, in its own field names, with what moved and what still waits. */
 function toRow(row: Entry) {
   return {
@@ -1059,6 +1212,8 @@ function toRow(row: Entry) {
     rejection_reason: row.rejectionReason,
     requisition: row.requisitionNumber,
     row_id: row.id,
+    // Goods in: when the storeman scanned the batch in; null while it waits.
+    scanned_at: row.flag === 0 ? row.scannedAt : null,
     supplier: row.vendorCode,
     transaction_number: row.transactionNumber,
     transaction_qty: toNumber(row.sentQty),
@@ -1075,6 +1230,15 @@ function toGrnResponse(rows: Entry[]) {
   const earliest = rows.reduce((a, b) => (b.createdAt < a.createdAt ? b : a));
   const mapped = rows.map(toRow);
   const total = (pick: (row: ReturnType<typeof toRow>) => number) => sum(mapped.map(pick));
+  const latest = (picked: Entry[]) =>
+    picked.length ? picked.reduce((a, b) => (b.verifiedAt! > a.verifiedAt! ? b : a)) : undefined;
+  // When it was last done (its latest row's stamp, which the ERP's verifiedSince reads), and by
+  // whom: the store admin who closed it when CLOSED, else whoever finished it. Nothing while it
+  // waits.
+  const done =
+    first.status === GrnEntryStatus.PENDING ? undefined : latest(rows.filter((r) => r.verifiedAt));
+  const doneBy =
+    first.status === GrnEntryStatus.CLOSED ? latest(rows.filter((r) => r.closedAt)) : done;
 
   return {
     grn_No: first.grnNumber,
@@ -1088,6 +1252,10 @@ function toGrnResponse(rows: Entry[]) {
     store_code: first.storeCode,
     store_id: first.storeId,
     store_name: first.store.storeName,
+    // Goods-in batches still waiting for the storeman's scan: they cannot leave the store.
+    to_scan: new Set(
+      rows.filter((row) => row.flag === 0 && !row.scannedAt).map((row) => batchScanKey(row)),
+    ).size,
     transaction_number: earliest.transactionNumber,
     totals: {
       accepted_qty: total((row) => row.accepted_qty),
@@ -1095,8 +1263,8 @@ function toGrnResponse(rows: Entry[]) {
       rejected_qty: total((row) => row.rejected_qty),
       transaction_qty: total((row) => row.transaction_qty),
     },
-    verified_at: first.verifiedAt,
-    verified_by: first.verifier,
+    verified_at: done?.verifiedAt ?? null,
+    verified_by: doneBy?.verifier ?? null,
   };
 }
 

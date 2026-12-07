@@ -3,6 +3,7 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InventoryLocationType, ItemType, TransferStatus } from '@prisma/client';
 import { test } from 'vitest';
 import type { AuditLogService } from '../common/audit/audit-log.service';
+import type { StoreArrival, StoreArrivals } from '../common/store-arrivals';
 import type { CreateTransferDto } from './dto/create-transfer.dto';
 import { stockKey } from './transfers.helpers';
 import type { TransfersRepository } from './transfers.repository';
@@ -48,8 +49,14 @@ const located = (hospitalId: string, isActive = true) => ({ hospitalId, isActive
 
 // Location h1 has store s1, kitchen k1, restaurants r1/r2 and counter c1; r9 belongs to h2.
 // `balances` is the stock on hand; a dispatch decrements it as the real guarded update does.
-function setup(balances: Balance[], transfers: Transfer[] = []) {
+// `held`: batches the location owes the vendor (an ERP return still waiting).
+function setup(
+  balances: Balance[],
+  transfers: Transfer[] = [],
+  held: Array<{ batchNumber: string; itemId: string }> = [],
+) {
   const ledger: Array<Record<string, unknown>> = [];
+  const arrivals: StoreArrival[] = [];
   let transactions = 0;
   const hospitals: Record<string, { isActive: boolean }> = { h1: { isActive: true } };
   const places: Record<string, { hospitalId: string; isActive: boolean }> = {
@@ -109,7 +116,33 @@ function setup(balances: Balance[], transfers: Transfer[] = []) {
     findUserNames: () => Promise.resolve([]),
     transaction: <T>(handler: (client: unknown) => Promise<T>) => {
       transactions += 1;
-      return handler({ $queryRaw: () => Promise.resolve([]) });
+      // Every goods-in batch scanned in at the store (erp-grns int spec covers the unscanned).
+      return handler({
+        // addStock's upsert puts quantity back on its row (values: … location 2, item 3,
+        // batch 5, quantity 8); any other raw query (row locks, scans) reads nothing.
+        $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) => {
+          if (!strings.join('').includes('INSERT INTO stock_balances')) return Promise.resolve([]);
+          const row = balances.find(
+            (balance) =>
+              balance.locationId === values[2] &&
+              balance.itemId === values[3] &&
+              balance.batchNumber === values[5],
+          )!;
+          row.availableQty += values[8] as number;
+          return Promise.resolve([{ availableQty: row.availableQty, id: row.id }]);
+        },
+        grnEntry: {
+          findMany: () =>
+            Promise.resolve(
+              held.map((batch) => ({
+                ...batch,
+                acceptedQty: 0,
+                rejectedQty: 0,
+                sentQty: 1,
+              })),
+            ),
+        },
+      });
     },
     update: (id: string, data: { status: TransferStatus }) => {
       const transfer = find(id)!;
@@ -121,9 +154,15 @@ function setup(balances: Balance[], transfers: Transfer[] = []) {
     { record: () => Promise.resolve() } as unknown as AuditLogService,
     repository as unknown as TransfersRepository,
     {} as unknown as PrismaService,
+    {
+      arrived: (batches: StoreArrival[]) => {
+        arrivals.push(...batches);
+        return Promise.resolve();
+      },
+    } as unknown as StoreArrivals,
   );
 
-  return { balances, ledger, service, transactions: () => transactions, transfers };
+  return { arrivals, balances, ledger, service, transactions: () => transactions, transfers };
 }
 
 const storeCoke = (availableQty: number, batchNumber = 'B1'): Balance => ({
@@ -366,14 +405,97 @@ test('dispatch needs the dispatch grant for that source', async () => {
   );
 });
 
-test('only a draft may be cancelled, and a cancelled one is never dispatched', async () => {
-  const { service } = setup([storeCoke(10)]);
+test('a cancelled draft moves no stock, is not cancelled twice and is never dispatched', async () => {
+  const { ledger, service } = setup([storeCoke(10)]);
   await service.create(fromStore([cokeLine(1)]), sender);
 
   assert.equal((await service.cancel('t1', sender)).status, TransferStatus.CANCELLED);
+  assert.equal(ledger.length, 0);
   await assert.rejects(
     service.cancel('t1', sender),
-    refusedWith(/^Only draft transfers can be cancelled$/),
+    refusedWith(/^Only a draft, or a sent transfer not yet received, can be cancelled$/),
   );
   await assert.rejects(service.dispatch('t1', sender), refusedWith(/^Only draft transfers/));
+});
+
+test('a sent transfer nobody received yet is recalled: its stock goes back where it was taken', async () => {
+  const { arrivals, balances, ledger, service } = setup([storeCoke(10)]);
+  await service.create(fromStore([cokeLine(4)]), sender);
+  await service.dispatch('t1', sender);
+  assert.equal(balances[0]?.availableQty, 6);
+
+  assert.equal((await service.cancel('t1', sender)).status, TransferStatus.CANCELLED);
+
+  assert.equal(balances[0]?.availableQty, 10);
+  assert.deepEqual(
+    [ledger[1]?.qtyIn, ledger[1]?.balanceAfter, ledger[1]?.transactionType, ledger[1]?.locationId],
+    [4, 10, 'TRANSFER_RECALL_IN', 's1'],
+  );
+  // Back in the store: an ERP return waiting for the batch hears of it.
+  assert.deepEqual(arrivals, [{ batchNumber: 'B1', itemId: 'coke', storeId: 's1' }]);
+});
+
+test('a received transfer is neither cancelled nor recalled', async () => {
+  const { service, transfers } = setup([storeCoke(10)]);
+  await service.create(fromStore([cokeLine(4)]), sender);
+  await service.dispatch('t1', sender);
+  transfers[0]!.status = TransferStatus.ACKNOWLEDGED;
+
+  await assert.rejects(service.cancel('t1', sender), refusedWith(/^Only a draft, or a sent/));
+});
+
+test('whoever may send from the source cancels or recalls; anyone else needs TRANSFER_CANCEL', async () => {
+  const { service, transfers } = setup([storeCoke(10)]);
+  await service.create(fromStore([cokeLine(1)]), sender);
+
+  await assert.rejects(
+    service.cancel('t1', { permissions: ['TRANSFER_CREATE', 'KITCHEN_TRANSFER_DISPATCH'] }),
+    (error: unknown) => error instanceof ForbiddenException,
+  );
+  assert.equal(transfers[0]?.status, TransferStatus.DRAFT);
+  assert.equal(
+    (await service.cancel('t1', { permissions: ['TRANSFER_CANCEL'] })).status,
+    TransferStatus.CANCELLED,
+  );
+});
+
+test('an expired batch is not sent to a restaurant or counter, made or dispatched', async () => {
+  const expired = { ...storeCoke(10), expiryDate: day('2020-01-31') };
+  const expiredLine = cokeLine(1, { expiryDate: '2020-01-31' });
+  const refusal = /^Coke: batch B1 expired on 2020-01-31. It cannot be sent out: discard it.$/;
+
+  await assert.rejects(
+    setup([expired]).service.create(fromStore([expiredLine]), sender),
+    refusedWith(refusal),
+  );
+  await assert.rejects(
+    setup([expired]).service.create(
+      fromStore([expiredLine], { destinationId: 'c1', destinationType: 'COUNTER' }),
+      sender,
+    ),
+    refusedWith(refusal),
+  );
+
+  // Made while it was good, then expired: the dispatch checks again.
+  const { service, transfers } = setup([storeCoke(10)]);
+  await service.create(fromStore([cokeLine(1)]), sender);
+  transfers[0]!.lines[0]!.expiryDate = day('2020-01-31');
+  await assert.rejects(service.dispatch('t1', sender), refusedWith(refusal));
+});
+
+test('a batch on hold for a vendor return stays at the store', async () => {
+  const held = [{ batchNumber: 'B1', itemId: 'coke' }];
+  const refusal = /^Coke: batch B1 is on hold for a return to the vendor./;
+
+  await assert.rejects(
+    setup([storeCoke(10)], [], held).service.create(fromStore([cokeLine(1)]), sender),
+    refusedWith(refusal),
+  );
+  // Another batch of the same item is free to go.
+  const free = setup([storeCoke(10, 'B2')], [], held);
+  await free.service.create(fromStore([cokeLine(1, { batchNumber: 'B2' })]), sender);
+  assert.equal(
+    (await free.service.dispatch('t1', sender)).status,
+    TransferStatus.PENDING_ACKNOWLEDGEMENT,
+  );
 });

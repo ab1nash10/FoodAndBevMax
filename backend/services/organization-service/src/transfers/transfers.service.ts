@@ -4,6 +4,7 @@ import {
   ItemType,
   Prisma,
   StockReferenceType,
+  StockTransactionType,
   TransferStatus,
 } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
@@ -18,6 +19,11 @@ import { holdsPermission, worksAt } from '../common/permission-holders';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { lockRow } from '../common/row-lock';
 import type { ActorContext } from '../common/request-context';
+import { addStock } from '../common/stock-balances';
+import { StoreArrivals, type StoreArrival } from '../common/store-arrivals';
+import { batchScanKey, unscannedBatches, type BatchKey } from '../erp-grns/batch-scans';
+import { batchKey, heldForReturn } from '../erp-grns/held-batches';
+import { siteToday } from '../pos/pos-pricing';
 import { CreateTransferDto, CreateTransferLineDto } from './dto/create-transfer.dto';
 import { ListTransfersQueryDto } from './dto/list-transfers-query.dto';
 import { TransfersRepository, TransferWithRelations } from './transfers.repository';
@@ -45,6 +51,7 @@ export class TransfersService {
     private readonly auditLog: AuditLogService,
     private readonly transfers: TransfersRepository,
     private readonly prisma: PrismaService,
+    private readonly arrivals: StoreArrivals,
   ) {}
 
   async list(query: ListTransfersQueryDto) {
@@ -173,6 +180,8 @@ export class TransfersService {
         businessDate,
         tx,
       );
+      await assertScannedIn(tx, dto.sourceType, dto.sourceId, lines);
+      await assertSendable(tx, dto, lines);
 
       const transfer = await this.transfers.create(
         {
@@ -254,6 +263,10 @@ export class TransfersService {
         },
         tx,
       );
+      const named = existing.lines.map((line) => ({ ...line, itemName: line.item.itemName }));
+      await assertScannedIn(tx, existing.sourceType, existing.sourceId, named);
+      // Checked again: a batch may have expired, or gone on hold, since the draft was made.
+      await assertSendable(tx, existing, named);
 
       for (const line of existing.lines) {
         const balance = await this.findSourceBalanceForLine(
@@ -333,13 +346,78 @@ export class TransfersService {
     });
   }
 
+  /**
+   * Cancels a draft, or recalls a sent transfer nobody has received yet: its stock goes back to
+   * the source. Under the transfer's lock, which acknowledging also takes, so a transfer is
+   * either received or recalled, never both. Whoever may send from the source may cancel or
+   * recall what it sent (a cashier's return to the store too), as may TRANSFER_CANCEL holders.
+   */
   async cancel(id: string, context: ActorContext) {
-    return this.transfers.transaction(async (tx) => {
+    const arrivals: StoreArrival[] = [];
+    const result = await this.transfers.transaction(async (tx) => {
       await lockRow(tx, 'transfers', id);
       const existing = await this.findActiveTransfer(id, tx);
 
-      if (existing.status !== TransferStatus.DRAFT) {
-        throw new BadRequestException('Only draft transfers can be cancelled');
+      if (!context.permissions?.includes('TRANSFER_CANCEL')) {
+        assertCanMoveStockFrom(existing.sourceType, 'DISPATCH', context.permissions);
+      }
+
+      if (existing.status === TransferStatus.PENDING_ACKNOWLEDGEMENT) {
+        const itemType = transferItemType(existing.sourceType, existing.destinationType);
+
+        for (const line of existing.lines) {
+          const sentQty = toNumber(line.sentQty);
+          // The exact row dispatch took it from (findSourceBalanceForLine's key).
+          const balance = await addStock(
+            tx,
+            {
+              ...stockBalanceKey(line, existing.businessDate),
+              hospitalId: existing.hospitalId,
+              itemType,
+              locationId: existing.sourceId,
+              locationType: existing.sourceType,
+            },
+            sentQty,
+            context.actorId,
+          );
+
+          await this.transfers.createStockLedger(
+            {
+              balanceAfter: toNumber(balance.availableQty),
+              batchNumber: line.batchNumber,
+              businessDate: existing.businessDate,
+              createdBy: context.actorId,
+              expiryDate: line.expiryDate,
+              hospitalId: existing.hospitalId,
+              itemId: line.itemId,
+              itemType: stockItemType(line.item),
+              locationId: existing.sourceId,
+              locationType: existing.sourceType,
+              qtyIn: sentQty,
+              qtyOut: 0,
+              referenceId: existing.id,
+              referenceType: StockReferenceType.TRANSFER,
+              remarks: 'Recalled before it was received',
+              transactionDateTime: new Date(),
+              transactionType: StockTransactionType.TRANSFER_RECALL_IN,
+              updatedBy: context.actorId,
+            },
+            tx,
+          );
+
+          // Back in a store: an ERP return waiting for this batch may now go through.
+          if (existing.sourceType === InventoryLocationType.STORE && line.batchNumber) {
+            arrivals.push({
+              batchNumber: line.batchNumber,
+              itemId: line.itemId,
+              storeId: existing.sourceId,
+            });
+          }
+        }
+      } else if (existing.status !== TransferStatus.DRAFT) {
+        throw new BadRequestException(
+          'Only a draft, or a sent transfer not yet received, can be cancelled',
+        );
       }
 
       const cancelled = await this.transfers.update(
@@ -361,12 +439,19 @@ export class TransfersService {
           ipAddress: context.ipAddress,
           newValue: toTransferResponse(cancelled),
           oldValue: toTransferResponse(existing),
+          ...(existing.status === TransferStatus.PENDING_ACKNOWLEDGEMENT
+            ? { summary: 'Recalled before it was received: its stock is back at the source' }
+            : {}),
         },
         tx,
       );
 
       return toTransferResponse(cancelled);
     });
+
+    await this.arrivals.arrived(arrivals);
+
+    return result;
   }
 
   private async assertTransferHeader(dto: CreateTransferDto, client: TransferClient) {
@@ -598,6 +683,69 @@ export class TransfersService {
     }
 
     return prepared;
+  }
+}
+
+/**
+ * A store's batch leaves only once the storeman has scanned in its ERP goods-in (the user,
+ * 2026-12-04). Checked when the transfer is made and again when it is dispatched.
+ */
+async function assertScannedIn(
+  client: TransferClient,
+  sourceType: InventoryLocationType,
+  storeId: string,
+  lines: Array<BatchKey & { itemName: string }>,
+) {
+  if (sourceType !== InventoryLocationType.STORE) return;
+
+  const waiting = (
+    await unscannedBatches(
+      client,
+      [storeId],
+      lines.map((line) => line.itemId),
+    )
+  ).get(storeId);
+  const line = waiting && lines.find((candidate) => waiting.has(batchScanKey(candidate)));
+
+  if (line) {
+    throw new BadRequestException(
+      `${line.itemName}: batch ${line.batchNumber} has not been scanned in at the store yet. Scan it on its ERP GRN (Inventory → ERP GRNs), then send it.`,
+    );
+  }
+}
+
+/**
+ * What may not leave for a counter or a restaurant, where it would only sit unsold: an expired
+ * batch (by the site's date, as the till sells), or one on hold for an ERP return to the vendor.
+ * Either may still go back to a store, the way out for both.
+ */
+async function assertSendable(
+  client: TransferClient,
+  transfer: { destinationType: InventoryLocationType; hospitalId: string },
+  lines: Array<BatchKey & { expiryDate: Date | null; itemName: string }>,
+) {
+  if (transfer.destinationType === InventoryLocationType.STORE) return;
+
+  const today = siteToday();
+  const expired = lines.find((line) => line.expiryDate && line.expiryDate < today);
+
+  if (expired) {
+    throw new BadRequestException(
+      `${expired.itemName}: batch ${expired.batchNumber ?? ''} expired on ${expired.expiryDate!.toISOString().slice(0, 10)}. It cannot be sent out: discard it.`,
+    );
+  }
+
+  const held = await heldForReturn(
+    client,
+    transfer.hospitalId,
+    lines.filter((line) => line.batchNumber).map((line) => line.itemId),
+  );
+  const onHold = lines.find((line) => held.has(batchKey(line.itemId, line.batchNumber)));
+
+  if (onHold) {
+    throw new BadRequestException(
+      `${onHold.itemName}: batch ${onHold.batchNumber ?? ''} is on hold for a return to the vendor. It cannot be sent out until the ERP return is settled.`,
+    );
   }
 }
 

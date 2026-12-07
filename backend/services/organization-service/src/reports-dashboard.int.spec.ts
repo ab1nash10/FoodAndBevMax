@@ -17,6 +17,7 @@ import {
   run,
   shape,
   startHarness,
+  stockCounter,
   type Body,
   type Harness,
 } from './testing/int-harness.js';
@@ -162,6 +163,15 @@ describe.skipIf(!databaseUrl)('reports and dashboard (integration)', { timeout: 
     });
     fx.restaurantId = idOf(restaurant);
     fx.restaurantName = restaurant.restaurantName as string;
+    // The restaurant's counter, which its till below takes as its own.
+    const counter = await ok('POST', '/counters', {
+      counterCode: `RC${run}`,
+      counterName: `Int Till ${run}`,
+      hospitalId: fx.hospitalId,
+      restaurantId: fx.restaurantId,
+    });
+    fx.counterId = idOf(counter);
+    fx.counterCode = counter.counterCode as string;
     // This run's browser is the till of a POS device for the restaurant, set up by name.
     await ok('POST', '/pos-devices', {
       code: `RT${run}`,
@@ -223,14 +233,9 @@ describe.skipIf(!databaseUrl)('reports and dashboard (integration)', { timeout: 
       }),
     );
 
-    const counter = await ok('POST', '/counters', {
-      counterCode: `RC${run}`,
-      counterName: `Int Till ${run}`,
-      hospitalId: fx.hospitalId,
-      restaurantId: fx.restaurantId,
-    });
-    fx.counterId = idOf(counter);
-    fx.counterCode = counter.counterCode as string;
+    // A and B are MRP: the till sells them by the batch on the counter's shelf.
+    const shelfA = await stockCounter(h, fx.counterId, fx.itemA, `RDA-${run}`, 50);
+    const shelfB = await stockCounter(h, fx.counterId, fx.itemB, `RDB-${run}`, 50);
 
     // Staff get 10% off discountable items at this restaurant.
     await ok('PUT', `/pos/staff-discounts/${fx.restaurantId}`, {
@@ -263,8 +268,8 @@ describe.skipIf(!databaseUrl)('reports and dashboard (integration)', { timeout: 
     );
 
     const shift = await ok('POST', '/pos/shifts', { counterId: fx.counterId, openingCash: 0 });
-    const A = (quantity: number) => ({ menuId: fx.menuA, quantity });
-    const B = (quantity: number) => ({ menuId: fx.menuB, quantity });
+    const A = (quantity: number) => ({ ...shelfA, menuId: fx.menuA, quantity });
+    const B = (quantity: number) => ({ ...shelfB, menuId: fx.menuB, quantity });
     const bill = async (name: string, lines: Body[], extra: Body) => {
       bills[name] = await ok('POST', '/pos/orders', {
         channel: 'COUNTER',

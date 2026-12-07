@@ -18,6 +18,7 @@ import { itemsLabel, qty, total } from '../common/audit/audit-summary';
 import { stockItemType } from '../common/item-classification';
 import { getOrderBy, getPageMeta, getPagination } from '../common/pagination';
 import type { ActorContext } from '../common/request-context';
+import { lockRow } from '../common/row-lock';
 import { StoreArrivals, type StoreArrival } from '../common/store-arrivals';
 import {
   CreateTransferAcknowledgementDto,
@@ -174,6 +175,8 @@ export class TransferAcknowledgementsService {
     const arrivals: StoreArrival[] = [];
     const created = await this.acknowledgements
       .transaction(async (tx) => {
+        // The transfer's lock, as its recall takes: received or recalled, never both.
+        await lockRow(tx, 'transfers', dto.transferId);
         const transfer = await this.findTransferForAcknowledgement(dto.transferId, tx, context);
         const existing = await this.acknowledgements.findExistingForTransfer(dto.transferId, tx);
 

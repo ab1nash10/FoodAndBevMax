@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { isUUID } from 'class-validator';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { getOrderBy, getPageMeta, getPagination } from '../common/pagination';
 import { handlePrismaError } from '../common/prisma-errors';
@@ -86,10 +87,25 @@ export class CountersService {
       }),
       this.counters.count({ where }),
     ]);
-    const shifts = await this.counters.shiftsAndTills(items);
+    const [shifts, tills] = await Promise.all([
+      this.counters.shiftsAndTills(items),
+      // Old counters hold free text there ("TILL-1"), not a device's id: only ids are looked up.
+      this.counters.posDeviceNames([
+        ...new Set(
+          items.flatMap((counter) =>
+            counter.posDeviceId && isUUID(counter.posDeviceId) ? [counter.posDeviceId] : [],
+          ),
+        ),
+      ]),
+    ]);
 
     return {
-      items: items.map((counter) => ({ ...toCounterResponse(counter), ...shifts.get(counter.id) })),
+      items: items.map((counter) => ({
+        ...toCounterResponse(counter),
+        /** Its till's name: how a counter is told apart on screen (its own name stays here). */
+        posDeviceName: (counter.posDeviceId && tills.get(counter.posDeviceId)) || null,
+        ...shifts.get(counter.id),
+      })),
       meta: getPageMeta(page, limit, total),
     };
   }

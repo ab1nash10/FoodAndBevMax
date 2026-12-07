@@ -8,6 +8,7 @@ import {
 import { test } from 'vitest';
 import type { AuditLogService } from '../common/audit/audit-log.service';
 import type { PosDevicesRepository } from './pos-devices.repository';
+import { freeCounterCode } from './device-counters';
 import { PosDevicesService } from './pos-devices.service';
 
 interface Device {
@@ -43,6 +44,8 @@ const entityName = (id: string | null) => (id ? { entityName: id, id } : null);
 function serviceWith(devices: Device[]) {
   const audits: string[] = [];
   const synced: Array<{ id: string; restaurantIds: string[] }> = [];
+  // Counter syncs, in order: the device, and whether it let go of counters (a delete: all).
+  const counterSyncs: Array<[string, 'add' | 'all' | 'release']> = [];
   const withRelations = (device: Device) => ({
     ...device,
     hospital: {
@@ -134,6 +137,8 @@ function serviceWith(devices: Device[]) {
       const device = devices.find((entry) => entry.id === id && !entry.deletedAt);
       return device ? withRelations(device) : null;
     },
+    count: () => devices.filter((entry) => !entry.deletedAt).length,
+    findMany: () => devices.filter((entry) => !entry.deletedAt).map(withRelations),
     findActiveHospital: (id: string) => hospitals.find((entry) => entry.id === id) ?? null,
     findActiveRestaurants: (ids: string[], hospitalId: string) =>
       restaurants.filter((entry) => ids.includes(entry.id) && entry.hospitalId === hospitalId),
@@ -149,6 +154,33 @@ function serviceWith(devices: Device[]) {
           entry.id !== excludeId,
       );
       return device ? withRelations(device) : null;
+    },
+    // Each restaurant it serves has its counter, named after the device; the first sync makes it.
+    findCounters: (ids: string[]) =>
+      devices
+        .filter((entry) => ids.includes(entry.id))
+        .flatMap((entry) =>
+          entry.restaurantIds.map((restaurantId) => ({
+            counterCode: entry.code,
+            counterName: entry.name,
+            hasTill: false,
+            id: `counter-${entry.id}-${restaurantId}`,
+            isActive: true,
+            openShift: null,
+            posDeviceId: entry.id,
+            restaurant: { restaurantName: restaurantId },
+            restaurantId,
+          })),
+        ),
+    releaseCounters: (id: string) => {
+      counterSyncs.push([id, 'all']);
+      return [];
+    },
+    syncCounters: (entry: { id: string }, _actorId: string, release: boolean) => {
+      counterSyncs.push([entry.id, release ? 'release' : 'add']);
+      return counterSyncs.filter(([id]) => id === entry.id).length === 1
+        ? [{ after: { hospitalId: 'saket', id: `counter-${entry.id}` }, before: null }]
+        : [];
     },
     softDeleteChildren: (id: string) => {
       devices.find((entry) => entry.id === id)!.restaurantIds = [];
@@ -188,7 +220,7 @@ function serviceWith(devices: Device[]) {
     repository as unknown as PosDevicesRepository,
   );
 
-  return { audits, service, synced };
+  return { audits, counterSyncs, service, synced };
 }
 
 const device = (overrides: Partial<Device>): Device => ({
@@ -423,4 +455,49 @@ test('a device lists who may open its till, each with their own computer, once a
     moved.users.map((user) => [user.userId, user.enrolled]),
     [['cashier-1', false]],
   );
+});
+
+test('a new counter code takes the device code, numbered on when a counter has it', () => {
+  assert.equal(freeCounterCode(' pos-01 ', new Set()), 'POS-01');
+  assert.equal(freeCounterCode('POS-01', new Set(['POS-01', 'POS-01-2'])), 'POS-01-3');
+});
+
+test('every save gives the device its counters; only a changed restaurant list lets any go', async () => {
+  const { audits, counterSyncs, service } = serviceWith([]);
+
+  const created = await service.create(
+    { code: 'Q', hospitalId: 'saket', name: 'Till', restaurantIds: ['cafe'] },
+    actor,
+  );
+  assert.deepEqual(counterSyncs, [[created.id, 'add']]);
+  // The counter it got is logged, and the device shows it, with its shift.
+  assert.deepEqual(audits, ['COUNTER_CREATE', 'POS_DEVICE_CREATE']);
+  assert.deepEqual(created.counters, [
+    {
+      counterCode: 'Q',
+      counterName: 'Till',
+      hasTill: false,
+      id: `counter-${created.id}-cafe`,
+      isActive: true,
+      openShift: null,
+      restaurant: { restaurantName: 'cafe' },
+      restaurantId: 'cafe',
+    },
+  ]);
+  assert.deepEqual((await service.getById(created.id)).counters, created.counters);
+  assert.deepEqual(
+    (await service.list({})).items.map((entry) => entry.counters.length),
+    [1],
+  );
+
+  // A save that keeps its restaurants still fills in a missing counter, and lets none go.
+  await service.update(created.id, { name: 'Renamed' }, actor);
+  await service.update(created.id, { restaurantIds: [] }, actor);
+  assert.deepEqual(counterSyncs.slice(1), [
+    [created.id, 'add'],
+    [created.id, 'release'],
+  ]);
+
+  await service.remove(created.id, actor);
+  assert.deepEqual(counterSyncs.at(-1), [created.id, 'all']);
 });

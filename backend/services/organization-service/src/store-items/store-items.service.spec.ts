@@ -30,10 +30,12 @@ function setup(items: Item[], mappings: Mapping[] = [], received: string[] = [])
     s2: { isActive: false },
   };
   const tx = {
-    grnLine: {
+    // Goods come in by ERP GRN; the old in-app GRN lines are history only.
+    grnEntry: {
       count: ({ where }: { where: { itemId: string } }) =>
         Promise.resolve(received.filter((itemId) => itemId === where.itemId).length),
     },
+    grnLine: { count: () => Promise.resolve(0) },
     item: {
       findFirst: ({ where }: { where: { id: string } }) =>
         Promise.resolve(items.find((item) => item.id === where.id) ?? null),
@@ -174,7 +176,7 @@ test('removing the last mapping of an item never received gives its type back', 
   );
 });
 
-test('an item once received on a GRN stays MRP after its mapping is removed', async () => {
+test('an item once received on an ERP GRN stays MRP after its mapping is removed', async () => {
   const { items, service } = setup([item('chips')], [], ['chips']);
   await service.create(map('chips'), actor);
 

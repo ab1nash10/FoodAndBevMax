@@ -13,19 +13,25 @@ import { assertMayChangeLegalEntity, type ActorContext } from '../common/request
 import { CreatePosDeviceDto } from './dto/create-pos-device.dto';
 import { ListPosDevicesQueryDto } from './dto/list-pos-devices-query.dto';
 import { UpdatePosDeviceDto } from './dto/update-pos-device.dto';
+import type { CounterChange } from './device-counters';
 import { PosDevicesRepository, PosDeviceWithRelations } from './pos-devices.repository';
 import { assertActiveLegalEntity } from '../legal-entities/legal-entity-guards';
 import { computerName } from '../pos/computer-name';
 
 type PosDeviceClient = Prisma.TransactionClient;
+type DeviceCounters = Awaited<ReturnType<PosDevicesRepository['findCounters']>>;
 
 function uniqueIds(ids: string[] | undefined): string[] {
   return [...new Set(ids ?? [])];
 }
 
-function toPosDeviceResponse(posDevice: PosDeviceWithRelations) {
+function toPosDeviceResponse(posDevice: PosDeviceWithRelations, counters: DeviceCounters = []) {
   return {
     code: posDevice.code,
+    // Where its till bills: one counter per restaurant it serves, made or linked as it is saved.
+    counters: counters
+      .filter((counter) => counter.posDeviceId === posDevice.id)
+      .map(({ posDeviceId: _posDeviceId, ...counter }) => counter),
     createdAt: posDevice.createdAt,
     deletedAt: posDevice.deletedAt,
     hostName: posDevice.hostName,
@@ -133,8 +139,10 @@ export class PosDevicesService {
       this.posDevices.count({ where }),
     ]);
 
+    const counters = await this.posDevices.findCounters(items.map((item) => item.id));
+
     return {
-      items: items.map(toPosDeviceResponse),
+      items: items.map((item) => toPosDeviceResponse(item, counters)),
       meta: getPageMeta(page, limit, total),
     };
   }
@@ -144,7 +152,7 @@ export class PosDevicesService {
   }
 
   async getById(id: string) {
-    return toPosDeviceResponse(await this.findActivePosDevice(id));
+    return this.withCounters(await this.findActivePosDevice(id));
   }
 
   async create(dto: CreatePosDeviceDto, context: ActorContext) {
@@ -186,6 +194,11 @@ export class PosDevicesService {
         }
 
         await assertPosEntitiesMatch(tx, { posDeviceId: posDevice.id });
+        await this.recordCounterChanges(
+          await this.posDevices.syncCounters(posDevice, context.actorId, false, tx),
+          context,
+          tx,
+        );
 
         const mappedPosDevice = await this.findActivePosDevice(posDevice.id, tx);
 
@@ -205,7 +218,7 @@ export class PosDevicesService {
         return mappedPosDevice;
       });
 
-      return toPosDeviceResponse(created);
+      return await this.withCounters(created);
     } catch (error) {
       handlePrismaError(error, 'POS device');
     }
@@ -302,6 +315,12 @@ export class PosDevicesService {
 
         // Its restaurants, or its own entity or location, may have changed.
         await assertPosEntitiesMatch(tx, { posDeviceId: id });
+        // Every save fills in a counter it lacks; only a new restaurant list lets any go.
+        await this.recordCounterChanges(
+          await this.posDevices.syncCounters(posDevice, context.actorId, shouldSyncRestaurants, tx),
+          context,
+          tx,
+        );
 
         const mappedPosDevice = await this.findActivePosDevice(posDevice.id, tx);
 
@@ -325,7 +344,7 @@ export class PosDevicesService {
         return mappedPosDevice;
       });
 
-      return toPosDeviceResponse(updated);
+      return await this.withCounters(updated);
     } catch (error) {
       handlePrismaError(error, 'POS device');
     }
@@ -337,6 +356,11 @@ export class PosDevicesService {
     await this.posDevices.transaction(async (tx) => {
       const deletedAt = new Date();
 
+      await this.recordCounterChanges(
+        await this.posDevices.releaseCounters(id, context.actorId, tx),
+        context,
+        tx,
+      );
       await this.posDevices.softDeleteChildren(
         id,
         {
@@ -369,6 +393,33 @@ export class PosDevicesService {
     });
 
     return { id };
+  }
+
+  private async withCounters(posDevice: PosDeviceWithRelations) {
+    return toPosDeviceResponse(posDevice, await this.posDevices.findCounters([posDevice.id]));
+  }
+
+  /** Each counter a save made, linked, switched on or let go of, in the audit log. */
+  private async recordCounterChanges(
+    changes: CounterChange[],
+    context: ActorContext,
+    tx: PosDeviceClient,
+  ): Promise<void> {
+    for (const { after, before } of changes) {
+      await this.auditLog.record(
+        {
+          action: before ? 'COUNTER_UPDATE' : 'COUNTER_CREATE',
+          actorId: context.actorId,
+          entityId: after.id,
+          entityName: 'counters',
+          hospitalId: after.hospitalId,
+          ipAddress: context.ipAddress,
+          newValue: after,
+          oldValue: before ?? undefined,
+        },
+        tx,
+      );
+    }
   }
 
   private async assertActiveHospital(id: string, client: PosDeviceClient): Promise<void> {

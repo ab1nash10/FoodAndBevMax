@@ -42,6 +42,7 @@ function serviceWith(world: World, counters: StoredCounter[] = []) {
   const actions: string[] = [];
   const audits: Audit[] = [];
   const listed: unknown[] = [];
+  const deviceLookups: string[][] = [];
   const updates: string[] = [];
   const fail: { next?: Error } = {};
   const failIfAsked = () => {
@@ -89,6 +90,11 @@ function serviceWith(world: World, counters: StoredCounter[] = []) {
       listed.push(args);
       return counters.map((counter) => withRelations(counter));
     },
+    posDeviceNames: (ids: string[]) => {
+      // Old counters hold free text there ("TILL-1"): only device ids are looked up.
+      deviceLookups.push(ids);
+      return new Map(ids.filter((id) => id === TILL_ID).map((id) => [id, 'Doctor Lounge till']));
+    },
     shiftsAndTills: () => new Map(),
     transaction: <T>(handler: (tx: unknown) => Promise<T>) => handler({}),
     update: (
@@ -119,9 +125,10 @@ function serviceWith(world: World, counters: StoredCounter[] = []) {
     repository as unknown as CountersRepository,
   );
 
-  return { actions, audits, counters, fail, listed, service, updates };
+  return { actions, audits, counters, deviceLookups, fail, listed, service, updates };
 }
 
+const TILL_ID = '6f1c2b0e-4a5d-4c8e-9b7a-1d2e3f4a5b6c';
 const actor = { actorId: 'user-1', ipAddress: '127.0.0.1' };
 const world: World = {
   hospitals: { closed: false, saket: true, vaishali: true },
@@ -356,6 +363,22 @@ test('the list shows live counters of live hospitals and restaurants, newest fir
   assert.deepEqual(listed[1], { where });
   assert.deepEqual(page.meta, { limit: 20, page: 1, total: 3, totalPages: 1 });
   assert.equal(page.items.length, 1);
+});
+
+test("a listed counter is named by its till: the counter's own name is never shown", async () => {
+  const { deviceLookups, service } = serviceWith(world, [
+    { ...counter('c1', 'C1'), posDeviceId: TILL_ID },
+    { ...counter('c2', 'C2'), posDeviceId: 'TILL-1' },
+    counter('c3', 'C3'),
+  ]);
+
+  const page = await service.list({});
+
+  assert.deepEqual(
+    page.items.map((item) => item.posDeviceName),
+    ['Doctor Lounge till', null, null],
+  );
+  assert.deepEqual(deviceLookups, [[TILL_ID]]);
 });
 
 test('the list filters by hospital, restaurant and status, and searches codes and names', async () => {

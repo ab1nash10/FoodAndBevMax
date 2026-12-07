@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Hospital, Prisma, Restaurant } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { counterShiftStates } from '../counters/counters.repository';
+import { releaseDeviceCounters, syncDeviceCounters } from './device-counters';
 
 export const posDeviceInclude = {
   hospital: true,
@@ -121,6 +123,43 @@ export class PosDevicesRepository {
         ...(excludeId ? { id: { not: excludeId } } : {}),
       },
     });
+  }
+
+  /** The devices' own counters, each with its restaurant, open shift and whether a till reaches it. */
+  async findCounters(posDeviceIds: string[]) {
+    const counters = await this.prisma.counter.findMany({
+      orderBy: [{ restaurant: { restaurantName: 'asc' } }, { createdAt: 'asc' }],
+      select: {
+        counterCode: true,
+        counterName: true,
+        id: true,
+        isActive: true,
+        posDeviceId: true,
+        restaurant: { select: { restaurantName: true } },
+        restaurantId: true,
+      },
+      where: { deletedAt: null, posDeviceId: { in: posDeviceIds } },
+    });
+    const states = await counterShiftStates(this.prisma, counters);
+
+    return counters.map((counter) => ({ ...counter, ...states.get(counter.id)! }));
+  }
+
+  syncCounters(
+    posDevice: { code: string; id: string; name: string },
+    actorId: string | undefined,
+    release: boolean,
+    client: Prisma.TransactionClient,
+  ) {
+    return syncDeviceCounters(client, posDevice, actorId, { release });
+  }
+
+  releaseCounters(
+    posDeviceId: string,
+    actorId: string | undefined,
+    client: Prisma.TransactionClient,
+  ) {
+    return releaseDeviceCounters(client, posDeviceId, actorId);
   }
 
   async findMany(args: Prisma.PosDeviceFindManyArgs): Promise<PosDeviceWithRelations[]> {

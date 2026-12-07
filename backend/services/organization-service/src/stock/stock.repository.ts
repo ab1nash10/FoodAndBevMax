@@ -9,6 +9,7 @@ import {
   Store,
 } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { unscannedBatches } from '../erp-grns/batch-scans';
 
 /** The record a ledger row came from, as a person finds it: its number and its page. */
 export interface ReferenceDocument {
@@ -69,6 +70,11 @@ export type StockBalanceWithRelations = Prisma.StockBalanceGetPayload<{
 @Injectable()
 export class StockRepository {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Store batches still waiting for the storeman's scan of their ERP goods-in, by store. */
+  findUnscannedBatches(storeIds: string[], itemIds: string[]) {
+    return unscannedBatches(this.prisma, storeIds, itemIds);
+  }
 
   async countBalances(args: Prisma.StockBalanceCountArgs): Promise<number> {
     return this.prisma.stockBalance.count(args);

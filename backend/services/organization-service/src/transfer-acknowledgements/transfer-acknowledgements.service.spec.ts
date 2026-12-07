@@ -77,6 +77,7 @@ function setup(transfer: Transfer | null, alreadyAcknowledged = false, raced = f
   const credits: Credit[] = [];
   const ledger: Array<Record<string, unknown>> = [];
   const lineUpdates: Array<[string, Record<string, unknown>]> = [];
+  const locks: string[] = [];
   const savedLines: unknown[] = [];
   let header: { hospitalId: string; id: string; status: TransferAcknowledgementStatus } | null =
     null;
@@ -102,7 +103,16 @@ function setup(transfer: Transfer | null, alreadyAcknowledged = false, raced = f
     findActiveById: () => Promise.resolve(header && { ...header, lines: [], transfer: transfer! }),
     findActiveTransfer: () => Promise.resolve(transfer),
     findExistingForTransfer: () => Promise.resolve(alreadyAcknowledged ? transfer : null),
-    transaction: <T>(handler: (client: unknown) => Promise<T>) => handler({}),
+    // Records the transfer's row lock (it serializes a receipt with a recall of the same transfer).
+    transaction: <T>(handler: (client: unknown) => Promise<T>) =>
+      handler({
+        $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) => {
+          if (strings.join('').includes('FOR UPDATE')) {
+            locks.push(values.find((value) => typeof value === 'string')!);
+          }
+          return Promise.resolve([]);
+        },
+      }),
     updateTransfer: (_id: string, data: { status: TransferStatus }) => {
       transfer!.status = data.status;
       return Promise.resolve();
@@ -128,7 +138,7 @@ function setup(transfer: Transfer | null, alreadyAcknowledged = false, raced = f
     { arrived: () => Promise.resolve(), listen: () => undefined } as unknown as StoreArrivals,
   );
 
-  return { credits, ledger, lineUpdates, savedLines, service };
+  return { credits, ledger, lineUpdates, locks, savedLines, service };
 }
 
 const receiver = { actorId: 'user-1', permissions: ['TRANSFER_ACKNOWLEDGE'] };
@@ -146,9 +156,12 @@ const refusedWith = (pattern: RegExp) => (error: unknown) =>
 
 test('taking everything sent is ACCEPTED_FULL: the restaurant is credited, nothing goes back', async () => {
   const transfer = pending([coke(10)]);
-  const { credits, ledger, lineUpdates, service } = setup(transfer);
+  const { credits, ledger, lineUpdates, locks, service } = setup(transfer);
 
   const acknowledgement = await service.create(receipt(take(10)), receiver);
+
+  // Under the transfer's lock, which its recall also takes: received or recalled, never both.
+  assert.deepEqual(locks, [transfer.id]);
 
   assert.equal(acknowledgement.status, TransferAcknowledgementStatus.ACCEPTED_FULL);
   assert.equal(transfer.status, TransferStatus.ACKNOWLEDGED);

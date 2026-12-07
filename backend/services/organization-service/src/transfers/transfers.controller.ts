@@ -114,8 +114,15 @@ export class TransfersController {
   }
 
   @Patch(':id/cancel')
-  @Permissions('TRANSFER_CANCEL')
-  @ApiOperation({ summary: 'Cancel draft transfer' })
+  @Permissions(
+    'TRANSFER_CANCEL',
+    'TRANSFER_DISPATCH',
+    'KITCHEN_TRANSFER_DISPATCH',
+    'RESTAURANT_TRANSFER_SEND',
+  )
+  @ApiOperation({
+    summary: 'Cancel a draft, or recall a sent transfer not yet received (its stock goes back)',
+  })
   @ApiParam({ name: 'id' })
   @ApiOkResponse({ description: 'Transfer cancelled successfully.' })
   async cancel(
@@ -127,6 +134,7 @@ export class TransfersController {
       data: await this.transfers.cancel(id, {
         actorId: getActorId(user),
         ipAddress: getIpAddress(request),
+        permissions: user?.permissions,
       }),
       message: 'Success',
       success: true,

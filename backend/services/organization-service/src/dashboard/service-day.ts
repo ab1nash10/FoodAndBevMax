@@ -124,10 +124,9 @@ export function itemSummary(items: unknown): string {
     : '';
 }
 
-/** Where an order goes: a room and bed, a table, or its counter. */
+/** Where an order goes: a room and bed, a table, or the counter (never named on screen). */
 export function whereServed(order: {
   bedNumber: string | null;
-  counter?: { counterName: string } | null;
   roomNumber: string | null;
   tableName: string | null;
 }): string {
@@ -136,7 +135,7 @@ export function whereServed(order: {
   }
   if (order.tableName) return `Table ${order.tableName}`;
 
-  return order.counter?.counterName ?? 'Counter';
+  return 'Counter';
 }
 
 /**

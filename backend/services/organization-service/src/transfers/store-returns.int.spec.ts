@@ -112,6 +112,40 @@ describe.skipIf(!databaseUrl)(
       return { id, token: h.signFor({ id, sessionVersion: 0 }) };
     }
 
+    /** A user at the location with only these permissions. */
+    const withOnly = async (label: string, codes: string[]) => {
+      const role = `Int ${label} ${run}`;
+      await h.rawQuery(
+        `INSERT INTO roles (id, name, location_scope, status, updated_at)
+       VALUES (gen_random_uuid(), $1, 'SINGLE', 'ACTIVE', now())`,
+        role,
+      );
+      await h.rawQuery(
+        `INSERT INTO role_permissions (id, role_id, permission_id, updated_at)
+       SELECT gen_random_uuid(), r.id, p.id, now() FROM roles r, permissions p
+        WHERE r.name = $1 AND p.code = ANY($2)`,
+        role,
+        codes,
+      );
+      const id = randomUUID();
+      await h.rawQuery(
+        `INSERT INTO users (id, employee_code, name, mobile, status, hospital_id, updated_at)
+       VALUES ($1::uuid, $2, $3, $4, 'ACTIVE', $5::uuid, now())`,
+        id,
+        `${label}-${run}`,
+        `${label} ${run}`,
+        `8${String(Date.now()).slice(-8)}${Math.floor(Math.random() * 10)}`,
+        fx.hospitalId,
+      );
+      await h.rawQuery(
+        `INSERT INTO user_roles (id, user_id, role_id, updated_at)
+       SELECT gen_random_uuid(), $1::uuid, id, now() FROM roles WHERE name = $2`,
+        id,
+        role,
+      );
+      return h.signFor({ id, sessionVersion: 0 });
+    };
+
     beforeAll(async () => {
       h = await startHarness();
       // The oldest restaurant at a location with a Main Store, where returns and ERP GRNs land.
@@ -258,39 +292,6 @@ describe.skipIf(!databaseUrl)(
     });
 
     it('a store keeper who may post GRNs counts a return in; restaurant staff find the store', async () => {
-      /** A user at the location with only these permissions. */
-      const withOnly = async (label: string, codes: string[]) => {
-        const role = `Int ${label} ${run}`;
-        await h.rawQuery(
-          `INSERT INTO roles (id, name, location_scope, status, updated_at)
-         VALUES (gen_random_uuid(), $1, 'SINGLE', 'ACTIVE', now())`,
-          role,
-        );
-        await h.rawQuery(
-          `INSERT INTO role_permissions (id, role_id, permission_id, updated_at)
-         SELECT gen_random_uuid(), r.id, p.id, now() FROM roles r, permissions p
-          WHERE r.name = $1 AND p.code = ANY($2)`,
-          role,
-          codes,
-        );
-        const id = randomUUID();
-        await h.rawQuery(
-          `INSERT INTO users (id, employee_code, name, mobile, status, hospital_id, updated_at)
-         VALUES ($1::uuid, $2, $3, $4, 'ACTIVE', $5::uuid, now())`,
-          id,
-          `${label}-${run}`,
-          `${label} ${run}`,
-          `8${String(Date.now()).slice(-8)}${Math.floor(Math.random() * 10)}`,
-          fx.hospitalId,
-        );
-        await h.rawQuery(
-          `INSERT INTO user_roles (id, user_id, role_id, updated_at)
-         SELECT gen_random_uuid(), $1::uuid, id, now() FROM roles WHERE name = $2`,
-          id,
-          role,
-        );
-        return h.signFor({ id, sessionVersion: 0 });
-      };
       const keeper = await withOnly('Keeper', ['GRN_POST']);
       const cafe = await withOnly('Cafe', ['RESTAURANT_TRANSFER_SEND']);
 
@@ -323,6 +324,103 @@ describe.skipIf(!databaseUrl)(
         `/transfers/${idOf((await transfer(store(), restaurant(), batch, 1)).data)}/dispatch`,
       );
       expect((await acknowledge(delivery, 1, 0, keeper)).status).toBe(403);
+    });
+
+    it('what was sent and not yet received is recalled by its sender: the stock goes back', async () => {
+      const cafe = await withOnly('Sender', ['RESTAURANT_TRANSFER_SEND', 'TRANSFER_VIEW']);
+      const batch = await stockBatch('RC', 5);
+      await acknowledge(
+        await h.ok(
+          'PATCH',
+          `/transfers/${idOf((await transfer(store(), restaurant(), batch, 5)).data)}/dispatch`,
+        ),
+        5,
+        0,
+      );
+      const returnBody = (sentQty: number) => ({
+        businessDate: today,
+        destinationId: fx.storeId,
+        destinationType: 'STORE',
+        hospitalId: fx.hospitalId,
+        items: [{ ...batch, itemId: fx.itemId, sentQty }],
+        sourceId: fx.restaurantId,
+        sourceType: 'RESTAURANT',
+        transferDate: new Date().toISOString(),
+      });
+
+      // Restaurant staff send 3 back; before the store counts them in, they take them back.
+      const draft = await h.api('POST', '/transfers', returnBody(3), cafe);
+      expect(draft.status).toBe(201);
+      const sent = await h.api('PATCH', `/transfers/${idOf(draft.data)}/dispatch`, {}, cafe);
+      expect(await qtyAt(fx.restaurantId, batch.batchNumber)).toBe(2);
+      // Only those who may send from the restaurant (or cancel transfers) recall it.
+      expect(
+        (await h.api('PATCH', `/transfers/${idOf(sent.data)}/cancel`, {}, operators.otherToken))
+          .status,
+      ).toBe(403);
+      const recalled = await h.api('PATCH', `/transfers/${idOf(sent.data)}/cancel`, {}, cafe);
+      expect([recalled.status, recalled.data.status]).toEqual([200, 'CANCELLED']);
+      expect(await qtyAt(fx.restaurantId, batch.batchNumber)).toBe(5);
+      const [recallRow] = await h.rawQuery<{ qty: string; type: string }>(
+        `SELECT qty_in::text AS qty, transaction_type::text AS type FROM stock_ledgers
+          WHERE reference_id = $1::uuid AND qty_in > 0`,
+        idOf(sent.data),
+      );
+      expect([recallRow?.type, Number(recallRow?.qty)]).toEqual(['TRANSFER_RECALL_IN', 3]);
+      // Recalled, it is no longer there to count in.
+      const late = await acknowledge(sent.data, 3, 0);
+      expect([late.status, late.body.message]).toEqual([
+        400,
+        'Only pending transfers can be acknowledged',
+      ]);
+
+      // A draft whose dispatch failed is the sender's to cancel too.
+      const stuck = await h.api('POST', '/transfers', returnBody(1), cafe);
+      expect(
+        (await h.api('PATCH', `/transfers/${idOf(stuck.data)}/cancel`, {}, cafe)).data.status,
+      ).toBe('CANCELLED');
+
+      // Once counted in, it stays counted in.
+      const counted = await h.ok(
+        'PATCH',
+        `/transfers/${idOf((await transfer(restaurant(), store(), batch, 1)).data)}/dispatch`,
+      );
+      await acknowledge(counted, 1, 0);
+      const tooLate = await h.api('PATCH', `/transfers/${idOf(counted)}/cancel`);
+      expect([tooLate.status, tooLate.body.message]).toEqual([
+        400,
+        'Only a draft, or a sent transfer not yet received, can be cancelled',
+      ]);
+    });
+
+    it('an expired batch stays at the store: it is not sent out, only discarded', async () => {
+      const batchNumber = `EXP-${run}`;
+      await h.rawQuery(
+        `INSERT INTO stock_balances (stock_balance_id, hospital_id, location_type, location_id,
+           item_id, item_type, batch_number, expiry_date, available_qty, last_updated_on,
+           created_at, updated_at)
+         VALUES (gen_random_uuid(), $1::uuid, 'STORE', $2::uuid, $3::uuid, 'MRP', $4,
+           '2020-01-31', 4, now(), now(), now())`,
+        fx.hospitalId,
+        fx.storeId,
+        fx.itemId,
+        batchNumber,
+      );
+      const refused = await transfer(
+        store(),
+        restaurant(),
+        { batchNumber, expiryDate: '2020-01-31' },
+        1,
+      );
+      // Item names are saved in title case, so the name part is matched loosely.
+      expect(refused.status).toBe(400);
+      expect(refused.body.message).toMatch(
+        new RegExp(
+          `^Returns cola ${run}: batch ${batchNumber} expired on 2020-01-31\\. It cannot be sent out: discard it\\.$`,
+          'i',
+        ),
+      );
+      expect(await qtyAt(fx.storeId, batchNumber)).toBe(4);
     });
 
     it('a return names its batch, and only a restaurant or counter sends stock to a store', async () => {

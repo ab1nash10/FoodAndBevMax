@@ -65,10 +65,37 @@ export async function listOnTill(
 }
 
 /**
+ * Puts `qty` of a batch straight onto a counter's shelf (no transfer), for tills to sell: an MRP
+ * item sells only from its counter's stock, by batch. Returns the batch as a till line names it.
+ */
+export async function stockCounter(
+  h: Pick<Harness, 'rawQuery'>,
+  counterId: string,
+  itemId: string,
+  batchNumber: string,
+  qty: number,
+  expiryDate = day(60),
+): Promise<{ batchNumber: string; expiryDate: string }> {
+  await h.rawQuery(
+    `INSERT INTO stock_balances (stock_balance_id, hospital_id, location_type, location_id,
+       item_id, item_type, batch_number, expiry_date, available_qty, updated_at)
+     SELECT gen_random_uuid(), c.hospital_id, 'COUNTER', c.id, $2::uuid, 'MRP', $3, $4::date, $5, now()
+       FROM counters c WHERE c.id = $1::uuid`,
+    counterId,
+    itemId,
+    batchNumber,
+    expiryDate,
+    qty,
+  );
+  return { batchNumber, expiryDate };
+}
+
+/**
  * Puts `qty` of a batch into a store, as stock comes in. A location's Main Store gets it the way
  * the ERP sends goods in: a signed POST /erp/grns (GRN `grnNumber`, from `supplier`). Any other
  * store (the seeded "Main F&B Store" has no ERP feed) gets the balance and its GRN_IN ledger line
- * written directly.
+ * written directly. The storeman's scan of a goods-in is done too unless `scanned` is false: a
+ * batch leaves a store only once scanned.
  */
 export async function receiveStock(
   h: Pick<Harness, 'app' | 'baseUrl' | 'rawQuery'>,
@@ -78,6 +105,8 @@ export async function receiveStock(
     grnNumber?: string;
     itemId: string;
     qty: number;
+    /** False: the batch waits for the storeman's scan. */
+    scanned?: boolean;
     storeId: string;
     supplier?: string;
   },
@@ -160,6 +189,13 @@ export async function receiveStock(
   });
   if (!response.ok) {
     throw new Error(`POST /erp/grns -> ${response.status} ${await response.text()}`);
+  }
+  if (stock.scanned !== false) {
+    await h.rawQuery(
+      `UPDATE grn_entries SET scanned_at = now()
+        WHERE grn_number = $1 AND flag = 0 AND scanned_at IS NULL`,
+      stock.grnNumber ?? `INT-${batchNumber}`,
+    );
   }
   return { batchNumber, expiryDate };
 }

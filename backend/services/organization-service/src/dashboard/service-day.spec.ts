@@ -102,11 +102,10 @@ test('a kitchen ticket names its dishes and where it goes', () => {
   assert.equal(
     whereServed({
       bedNumber: null,
-      counter: { counterName: 'Counter 1' },
       roomNumber: null,
       tableName: null,
     }),
-    'Counter 1',
+    'Counter',
   );
 });
 

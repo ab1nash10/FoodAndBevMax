@@ -21,6 +21,7 @@ function fakeTx(items: FakeItem[], usage: Record<string, number> = {}) {
   ]);
   const count = (key: string) => () => Promise.resolve(usage[key] ?? 0);
   return {
+    grnEntry: { count: count('grnEntries') },
     grnLine: { count: count('grnLines') },
     item: {
       findFirst: ({ where }: { where: Record<string, unknown> }) =>
@@ -95,6 +96,9 @@ test('removing the last mapping of an unused item clears its type, but not once 
   assert.equal(items[0]?.itemType, ItemType.MRP, 'still mapped to another store');
   await releaseItemTypeIfUnused(fakeTx(items, { ledgers: 3 }), 'samosa', ItemType.MRP);
   assert.equal(items[0]?.itemType, ItemType.MRP, 'it has stock history');
+  // Goods come in by ERP GRN now: one on record (even one not yet put away) means it was received.
+  await releaseItemTypeIfUnused(fakeTx(items, { grnEntries: 1 }), 'samosa', ItemType.MRP);
+  assert.equal(items[0]?.itemType, ItemType.MRP, 'it came in on an ERP GRN');
   await releaseItemTypeIfUnused(fakeTx(items), 'samosa', ItemType.MRP);
   assert.equal(items[0]?.itemType, null);
 });

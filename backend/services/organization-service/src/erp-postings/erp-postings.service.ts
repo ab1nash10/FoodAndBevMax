@@ -63,14 +63,18 @@ export class ErpPostingsService {
     @Optional() private readonly auditLog?: AuditLogService,
   ) {}
 
-  /** How many shifts with bills on the restaurant's day a Supervisor has not approved yet. */
+  /**
+   * How many shifts whose money the restaurant's day holds a Supervisor has not approved yet: the
+   * shifts its bills were made in, and those its Pay later bills' payments were collected in.
+   */
   private async unapprovedShifts(day: { businessDate: Date; restaurantId: string }) {
-    const shifts = await this.prisma.restaurantOrder.findMany({
-      distinct: ['shiftId'],
-      select: { shiftId: true },
-      where: { ...day, shiftId: { not: null } },
+    const bills = await this.prisma.restaurantOrder.findMany({
+      select: { collectedShiftId: true, shiftId: true },
+      where: { ...day, OR: [{ shiftId: { not: null } }, { collectedShiftId: { not: null } }] },
     });
-    const ids = shifts.map((shift) => shift.shiftId!);
+    const ids = [...new Set(bills.flatMap((bill) => [bill.shiftId, bill.collectedShiftId]))].filter(
+      (id): id is string => Boolean(id),
+    );
     const approved = ids.length
       ? await this.prisma.shiftReconciliation.count({
           where: { shiftId: { in: ids }, status: ShiftReconciliationStatus.APPROVED },
@@ -93,7 +97,27 @@ export class ErpPostingsService {
     return Boolean(token && url);
   }
 
+  /**
+   * A send still PENDING past STALE_MS died with its process (a send gives up on the ERP after 60
+   * s): it is FAILED, and the day can be sent again. Done whenever postings are read or sent, so
+   * none is left PENDING on the log for good. The ERP may have got it: check there first.
+   */
+  private async endStale(where: Prisma.ErpPostingWhereInput = {}) {
+    await this.prisma.erpPosting.updateMany({
+      data: {
+        error: 'Stopped before the ERP answered: check the ERP has it before sending again.',
+        status: ErpPostingStatus.FAILED,
+      },
+      where: {
+        ...where,
+        createdAt: { lt: new Date(Date.now() - STALE_MS) },
+        status: ErpPostingStatus.PENDING,
+      },
+    });
+  }
+
   async list(query: ErpPostingQueryDto, allowed: string[] | null) {
+    await this.endStale();
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const where: Prisma.ErpPostingWhereInput = {
@@ -173,14 +197,7 @@ export class ErpPostingsService {
       );
     }
 
-    await this.prisma.erpPosting.updateMany({
-      data: { error: 'Stopped before the ERP answered.', status: ErpPostingStatus.FAILED },
-      where: {
-        ...day,
-        createdAt: { lt: new Date(Date.now() - STALE_MS) },
-        status: ErpPostingStatus.PENDING,
-      },
-    });
+    await this.endStale(day);
 
     if (!dto.resend) {
       const sent = await this.prisma.erpPosting.findFirst({
@@ -272,6 +289,8 @@ export class ErpPostingsService {
       };
     }
 
+    // What the ERP said, always: a send ends within TIMEOUT_MS, well inside STALE_MS, so only a
+    // process that died leaves one PENDING for endStale.
     const done = await this.prisma.erpPosting.update({
       data: { ...outcome, durationMs: Date.now() - started },
       select: summarySelect,

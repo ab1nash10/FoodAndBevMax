@@ -4,8 +4,8 @@ import { Prisma } from '@prisma/client';
 const primaryKey = {
   counter_shifts: 'id',
   counters: 'id',
-  grns: 'grn_id',
   kitchen_productions: 'kitchen_production_id',
+  online_payments: 'id',
   restaurant_orders: 'id',
   transfers: 'transfer_id',
   users: 'id',
@@ -17,8 +17,8 @@ type LockableTable = keyof typeof primaryKey;
  * Holds the document's row lock until the transaction ends.
  *
  * Posting, dispatching, cancelling, editing and deleting all read the status and then act on it.
- * Under READ COMMITTED two concurrent requests (a double click, a retry) both saw DRAFT, so a GRN
- * or production was credited to stock twice, or a transfer debited twice. Taken first, the lock
+ * Under READ COMMITTED two concurrent requests (a double click, a retry) both saw DRAFT, so a
+ * production was credited to stock twice, or a transfer debited twice. Taken first, the lock
  * makes the second request wait and then read the status the first one committed.
  */
 export async function lockRow(

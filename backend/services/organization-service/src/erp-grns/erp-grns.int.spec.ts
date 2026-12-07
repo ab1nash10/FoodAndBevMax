@@ -384,6 +384,8 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
       rejection_reason: null,
       requisition: '918590',
       row_id: expect.stringMatching(uuid) as unknown,
+      // Waiting for the storeman's scan.
+      scanned_at: null,
       supplier: 'CAGR0008',
       transaction_number: number,
       transaction_qty: 40,
@@ -442,19 +444,54 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     ]);
   });
 
+  // The user (2026-12-05): the same GRN again, even the same rows, is received again and adds up.
   it('the same GRN sent twice at once goes into stock twice, one after the other', async () => {
     const grnNumber = newGrnNumber();
     const batch = `D-${run}`;
-    const both = await Promise.all([
-      send(grn(grnNumber, [{ batch, qty: 7 }])),
-      send(grn(grnNumber, [{ batch, qty: 7 }])),
-    ]);
+    const rows = grn(grnNumber, [{ batch, qty: 7 }]);
+    const both = await Promise.all([send(rows), send(rows)]);
     expect(both.map((r) => r.status)).toEqual([200, 200]);
     expect(await storeQty(batch)).toBe(14);
+
+    // Once more with the same signed headers: received again, with a number of its own.
+    const timestamp = formatErpTimestamp(new Date());
+    const third = await send(rows, { timestamp });
+    const fourth = await send(rows, { timestamp });
+    expect([third.status, fourth.status]).toEqual([200, 200]);
+    expect(new Set([...both, third, fourth].map((r) => r.body.transaction_number)).size).toBe(4);
+    expect(await storeQty(batch)).toBe(28);
     expect((await readBack(grnNumber)).totals).toMatchObject({
-      accepted_qty: 14,
-      transaction_qty: 14,
+      accepted_qty: 28,
+      transaction_qty: 28,
     });
+  });
+
+  it('a paused return stays paused when the ERP sends more of its GRN', async () => {
+    const batch = `Q-${run}`;
+    const reverse = newGrnNumber();
+    await waitingReverse(reverse, batch, 4);
+    await autoRerun(reverse, false);
+
+    // Goods of the batch on the paused GRN's own number come in and stay in the store.
+    await send(grn(reverse, [{ batch, qty: 3 }]));
+    expect(await storeQty(batch)).toBe(3);
+    expect(await readBack(reverse)).toMatchObject({
+      rerun_active: false,
+      status: 'PENDING',
+      totals: { pending_qty: 4 },
+    });
+    // Every row says paused, the new ones too.
+    expect(
+      await h.rawQuery(
+        'SELECT DISTINCT rerun_active FROM grn_entries WHERE grn_number = $1',
+        reverse,
+      ),
+    ).toEqual([{ rerun_active: false }]);
+
+    // A new return on it is the ERP's own instruction: it takes what the store holds on arrival.
+    await send(grn(reverse, [{ batch, qty: 1 }], { flag: 1 }));
+    expect(await storeQty(batch)).toBe(2);
+    expect((await readBack(reverse)).totals).toMatchObject({ pending_qty: 4 });
   });
 
   it('takes the sample as the ERP writes it: text numbers, India time, location by name', async () => {
@@ -767,9 +804,40 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     expect((await runNow(reverse)).status).toBe(409);
 
     // The ERP sends the closed GRN's number again: the goods come into stock, and the GRN stays
-    // closed, by whoever closed it.
+    // closed, by whoever closed it. The new row is done by the ERP's call, not by them.
     await send(grn(reverse, [{ batch: `${batch}-again`, qty: 1 }]));
     expect(await storeQty(`${batch}-again`)).toBe(1);
+    expect(await readBack(reverse)).toMatchObject({
+      status: 'CLOSED',
+      verified_by: closed.verified_by,
+    });
+    const stamps = async () =>
+      h.rawQuery<{ batch_number: string; verified_by: string | null }>(
+        'SELECT batch_number, verified_by FROM grn_entries WHERE grn_number = $1 ORDER BY created_at',
+        reverse,
+      );
+    const closer = (await stamps())[0]!.verified_by;
+    expect(closer).not.toBeNull();
+    expect((await stamps()).find((row) => row.batch_number === `${batch}-again`)).toMatchObject({
+      verified_by: null,
+    });
+
+    // A return on its number that the store can't cover: it waits again (as the user decided),
+    // the earlier rows keep who closed them, and the ERP's verified list leaves it out meanwhile.
+    const owedBatch = `${batch}-owed`;
+    await send(grn(reverse, [{ batch: owedBatch, qty: 2 }], { flag: 1 }));
+    expect(await readBack(reverse)).toMatchObject({ status: 'PENDING', verified_at: null });
+    expect((await stamps())[0]!.verified_by).toBe(closer);
+    const verifiedSince = (
+      await erp(
+        'GET',
+        `/erp/grns?verifiedSince=${encodeURIComponent(String(closed.verified_at))}&limit=100`,
+      )
+    ).data.items as Body[];
+    expect(verifiedSince.map((g) => g.grn_No)).not.toContain(reverse);
+
+    // The batch comes in and the return takes it: closed again, still by the one who closed it.
+    await send(grn(newGrnNumber(), [{ batch: owedBatch, qty: 2 }]));
     expect(await readBack(reverse)).toMatchObject({
       status: 'CLOSED',
       verified_by: closed.verified_by,
@@ -844,5 +912,131 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
       200,
       [{ batch, owed: 1, part_item_code: fx.itemCode, requested: 9, returned: 8 }],
     ]);
+  });
+
+  describe('the storeman scans each batch of a delivery in with the barcode gun', () => {
+    const scan = (grnNumber: string, code: string, itemId?: string) =>
+      h.api('POST', `/grn-entries/${encodeURIComponent(grnNumber)}/scan`, { code, itemId });
+    /** A GS1 barcode as the gun types it: product, expiry (YYMMDD), then the batch. */
+    const gs1 = (batch: string, expiry: string) =>
+      `]C1010890123456789017${expiry.slice(2, 4)}${expiry.slice(5, 7)}${expiry.slice(8, 10)}10${batch}`;
+    const scannedOf = async (grnNumber: string): Promise<Record<string, boolean>> =>
+      Object.fromEntries(
+        ((await h.ok('GET', `/grn-entries/${grnNumber}`)).rows as Body[]).map((row) => [
+          String(row.batch),
+          row.scanned_at !== null,
+        ]),
+      );
+
+    it('a scan of the pack ticks its batch off; the GRN counts what is left to scan', async () => {
+      const grnNumber = newGrnNumber();
+      const [a, b] = [`SA-${run}`, `SB-${run}`];
+      await send(
+        grn(grnNumber, [
+          { batch: a, qty: 4 },
+          { batch: b, qty: 2, expiry: day(120) },
+        ]),
+      );
+      // The stock is in the store already; only leaving it waits for the scan.
+      expect(await storeQty(a)).toBe(4);
+      expect((await h.ok('GET', `/grn-entries/${grnNumber}`)).to_scan).toBe(2);
+
+      const first = await scan(grnNumber, gs1(a, day(90)));
+      expect(first.status).toBe(200);
+      expect(first.data).toMatchObject({
+        grn: { to_scan: 1 },
+        scanned: { already: false, batch: a, item_name: fx.itemName },
+      });
+      expect(await scannedOf(grnNumber)).toEqual({ [a]: true, [b]: false });
+
+      // Twice is fine: it says so and changes nothing.
+      expect((await scan(grnNumber, gs1(a, day(90)))).data).toMatchObject({
+        scanned: { already: true, batch: a },
+      });
+
+      // A pack the GRN does not list, or whose expiry disagrees with the ERP's, is not ticked.
+      const stranger = await scan(grnNumber, gs1(`ZZ-${run}`, day(90)));
+      expect([stranger.status, stranger.body.message]).toEqual([
+        400,
+        `Batch ZZ-${run} is not on GRN ${grnNumber}. Ask the ERP team to correct the GRN, or scan the right pack.`,
+      ]);
+      const wrongDate = await scan(grnNumber, gs1(b, day(100)));
+      expect(wrongDate.status).toBe(400);
+      expect(wrongDate.body.message).toContain(`Batch ${b} expires on`);
+      expect(wrongDate.body.message).toContain('but the pack says');
+      expect(await scannedOf(grnNumber)).toEqual({ [a]: true, [b]: false });
+
+      // A barcode that will not scan: the batch typed by hand does the same.
+      expect((await scan(grnNumber, ` ${b.toLowerCase()} `)).data).toMatchObject({
+        grn: { to_scan: 0 },
+        scanned: { already: false, batch: b },
+      });
+      expect(await scannedOf(grnNumber)).toEqual({ [a]: true, [b]: true });
+    });
+
+    it('a batch not scanned in yet cannot leave the Main Store; the stock list says so', async () => {
+      const grnNumber = newGrnNumber();
+      const batch = `SN-${run}`;
+      await send(grn(grnNumber, [{ batch, qty: 5 }]));
+      const restaurant = await h.ok('POST', '/restaurants', {
+        hospitalId: fx.hospitalId,
+        restaurantName: `Scan Cafe ${run}`,
+      });
+      const storeRow = async () =>
+        (
+          (
+            await h.ok(
+              'GET',
+              `/stock-balances?locationId=${fx.storeId}&itemId=${fx.itemId}&limit=100`,
+            )
+          ).items as Body[]
+        ).find((row) => row.batchNumber === batch);
+      const sendOut = () =>
+        h.api('POST', '/transfers', {
+          businessDate: day(0),
+          destinationId: restaurant.id,
+          destinationType: 'RESTAURANT',
+          hospitalId: fx.hospitalId,
+          items: [{ batchNumber: batch, expiryDate: day(90), itemId: fx.itemId, sentQty: 2 }],
+          sourceId: fx.storeId,
+          sourceType: 'STORE',
+          transferDate: new Date().toISOString(),
+        });
+
+      expect(await storeRow()).toMatchObject({ availableQty: 5, awaitingScan: true });
+      const refused = await sendOut();
+      expect([refused.status, refused.body.message]).toEqual([
+        400,
+        `${fx.itemName}: batch ${batch} has not been scanned in at the store yet. Scan it on its ERP GRN (Inventory → ERP GRNs), then send it.`,
+      ]);
+
+      await h.ok('POST', `/grn-entries/${grnNumber}/scan`, { code: batch });
+      expect(await storeRow()).toMatchObject({ awaitingScan: false });
+      const sent = await sendOut();
+      expect(sent.status).toBe(201);
+      expect((await h.api('PATCH', `/transfers/${sent.data.id as string}/dispatch`)).status).toBe(
+        200,
+      );
+      expect(await storeQty(batch)).toBe(3);
+    });
+
+    it('a batch on two items of the GRN asks which item the pack is', async () => {
+      const grnNumber = newGrnNumber();
+      const batch = `SD-${run}`;
+      await send([
+        ...grn(grnNumber, [{ batch, qty: 1 }]),
+        ...grn(grnNumber, [{ batch, qty: 1 }], { part_item_code: fx.item2Code }),
+      ]);
+
+      const ask = await scan(grnNumber, batch);
+      expect(ask.status).toBe(200);
+      const choices = ask.data.choices as Body[];
+      expect(choices.map((choice) => choice.itemId).sort()).toEqual([fx.itemId, fx.item2Id].sort());
+      expect(choices).toContainEqual({ itemId: fx.itemId, itemName: fx.itemName });
+      expect(ask.data.grn).toMatchObject({ to_scan: 2 });
+
+      const picked = await scan(grnNumber, batch, fx.item2Id);
+      expect(picked.data).toMatchObject({ grn: { to_scan: 1 }, scanned: { batch } });
+    });
   });
 });

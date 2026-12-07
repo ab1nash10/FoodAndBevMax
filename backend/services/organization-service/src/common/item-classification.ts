@@ -123,17 +123,20 @@ export async function releaseItemTypeIfUnused(
   itemId: string,
   type: ItemType,
 ): Promise<void> {
-  const [mappings, documents, ledgers] = await Promise.all([
+  // Received means either GRN kind: the old in-app GRNs (history) or the ERP GRNs that bring
+  // goods in today, including one still waiting for the storeman's scan (no ledger row yet).
+  const [mappings, documents, erpGrns, ledgers] = await Promise.all([
     type === ItemType.MRP
       ? tx.storeItem.count({ where: { deletedAt: null, itemId } })
       : tx.kitchenItem.count({ where: { deletedAt: null, itemId } }),
     type === ItemType.MRP
       ? tx.grnLine.count({ where: { itemId } })
       : tx.kitchenProductionLine.count({ where: { itemId } }),
+    type === ItemType.MRP ? tx.grnEntry.count({ where: { itemId } }) : 0,
     tx.stockLedger.count({ where: { itemId } }),
   ]);
 
-  if (mappings + documents + ledgers === 0) {
+  if (mappings + documents + erpGrns + ledgers === 0) {
     await tx.item.updateMany({
       data: { itemType: null },
       where: {
