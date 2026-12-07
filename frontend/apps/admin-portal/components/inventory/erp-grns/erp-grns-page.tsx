@@ -10,7 +10,7 @@ import {
 } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileInput, Loader2, Pause, Play, RotateCw, XCircle } from 'lucide-react';
+import { FileInput, Loader2, Pause, Play, RotateCw, ScanBarcode, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
@@ -265,6 +265,11 @@ export function ErpGrnsPageClient({ log = false }: Readonly<{ log?: boolean }> =
                       {grn.rerun_active ? 'Rerun on' : 'Rerun paused'}
                     </span>
                   ) : null}
+                  {grn.to_scan > 0 ? (
+                    <span className="mt-1 block text-[12px] text-ds-status-pending-fg">
+                      {grn.to_scan} to scan
+                    </span>
+                  ) : null}
                 </>
               ),
               className: 'w-[120px]',
@@ -491,6 +496,10 @@ function ErpGrnPanel({
         </div>
       ) : null}
 
+      {grn.rows.some((row) => row.flag === 0) ? (
+        <ScanBatches canScan={canManage} grn={grn} />
+      ) : null}
+
       <ul aria-label="Items" className="mt-4 space-y-4">
         {[...byItem(grn.rows)].map(([itemCode, rows]) => (
           <li data-item={itemCode} key={itemCode}>
@@ -565,6 +574,118 @@ function ErpGrnPanel({
   );
 }
 
+/**
+ * The storeman's barcode gun on a delivery: each pack scanned (or a batch number typed when a
+ * barcode will not read) ticks its batch off. A batch leaves the store only once scanned.
+ */
+function ScanBatches({ canScan, grn }: Readonly<{ canScan: boolean; grn: GrnEntry }>) {
+  const queryClient = useQueryClient();
+  const [code, setCode] = useState('');
+  const [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null);
+  const [choices, setChoices] = useState<{
+    code: string;
+    items: Array<{ itemId: string; itemName: string }>;
+  } | null>(null);
+  const scan = useMutation({
+    mutationFn: async (sent: { code: string; itemId?: string }) =>
+      (await grnEntriesApi.scanGrnBatch(grn.grn_No, sent.code, sent.itemId)).data,
+    onError: (error) => setSaid({ bad: true, text: getApiErrorMessage(error) }),
+    onSuccess: (result, sent) => {
+      setChoices(result.choices ? { code: sent.code, items: result.choices } : null);
+      setSaid(
+        result.scanned
+          ? {
+              bad: false,
+              text: `Batch ${result.scanned.batch} of ${result.scanned.item_name} ${result.scanned.already ? 'was already scanned in' : 'scanned in'}.`,
+            }
+          : null,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.grnEntries() });
+    },
+  });
+  const send = (sent: { code: string; itemId?: string }) => {
+    setSaid(null);
+    setChoices(null);
+    scan.mutate(sent);
+  };
+
+  return (
+    <div className="mt-4 rounded-card border border-ds-border p-3">
+      <p className="flex items-center gap-2 text-[13px] text-ds-text">
+        <ScanBarcode aria-hidden="true" className="h-4 w-4 text-ds-muted" />
+        {grn.to_scan > 0
+          ? `${grn.to_scan} ${grn.to_scan === 1 ? 'batch' : 'batches'} still to scan. Scan each pack with the barcode gun: a batch not scanned cannot leave the store.`
+          : 'Every batch is scanned in.'}
+      </p>
+      {canScan ? (
+        <form
+          className="mt-2 flex flex-wrap gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const value = code.trim();
+            if (!value || scan.isPending) return;
+            setCode('');
+            send({ code: value });
+          }}
+        >
+          <label className="sr-only" htmlFor="grn-scan">
+            Scan a batch
+          </label>
+          <Input
+            autoComplete="off"
+            autoFocus={grn.to_scan > 0}
+            className="min-w-0 flex-1"
+            id="grn-scan"
+            maxLength={200}
+            onChange={(event) => setCode(event.target.value)}
+            placeholder="Scan the pack's barcode, or type its batch number"
+            value={code}
+          />
+          <Button disabled={!code.trim() || scan.isPending} type="submit" variant="outline">
+            {scan.isPending ? (
+              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+            ) : null}
+            Check batch
+          </Button>
+        </form>
+      ) : null}
+      {choices ? (
+        <div
+          aria-label="Which item is it?"
+          className="mt-2 flex flex-wrap items-center gap-2"
+          role="group"
+        >
+          <span className="text-[12.5px] text-ds-text-2">
+            This batch number is on more than one item. Which one is it?
+          </span>
+          {choices.items.map((item) => (
+            <Button
+              key={item.itemId}
+              onClick={() => send({ code: choices.code, itemId: item.itemId })}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {item.itemName}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      {said ? (
+        <p
+          className={cn(
+            'mt-2 text-[13px]',
+            said.bad ? 'text-ds-status-bad-fg' : 'text-ds-status-ok-fg',
+          )}
+          role={said.bad ? 'alert' : 'status'}
+        >
+          {said.text}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** One batch: what the ERP sent, and how much went into or out of the store. */
 function BatchCard({ row }: Readonly<{ row: GrnEntryRow }>) {
   const fields: Array<[string, string]> = [
@@ -604,7 +725,11 @@ function BatchCard({ row }: Readonly<{ row: GrnEntryRow }>) {
             <Badge className="ml-2 normal-case" variant="info">
               Return
             </Badge>
-          ) : null}
+          ) : (
+            <Badge className="ml-2 normal-case" variant={row.scanned_at ? 'success' : 'warning'}>
+              {row.scanned_at ? 'Scanned' : 'Not scanned'}
+            </Badge>
+          )}
         </p>
         <p className="flex items-baseline gap-1.5">
           <span className="text-[12px] text-ds-muted">

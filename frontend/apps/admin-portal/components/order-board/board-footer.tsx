@@ -14,7 +14,7 @@ const tips = [
 const TIP_MS = 5_000;
 
 /** How it works in three words, a tip that changes every few seconds, and where to ask. */
-export function BoardFooter({ helpCounterName }: Readonly<{ helpCounterName?: string }>) {
+export function BoardFooter() {
   const [tip, setTip] = useState(0);
 
   useEffect(() => {
@@ -45,7 +45,7 @@ export function BoardFooter({ helpCounterName }: Readonly<{ helpCounterName?: st
       </p>
       <p className="flex h-[60px] shrink-0 items-center rounded-full bg-ds-primary-soft px-[26px] text-[21px] text-ds-text-2">
         Can&apos;t see your number?&nbsp;
-        <b className="font-bold text-ds-text">Ask at {helpCounterName ?? 'the counter'}</b>
+        <b className="font-bold text-ds-text">Ask at the counter</b>
       </p>
     </footer>
   );

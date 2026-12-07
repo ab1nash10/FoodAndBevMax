@@ -109,7 +109,7 @@ describe('the order board', () => {
       await act(() => vi.advanceTimersByTimeAsync(3000));
 
       expect(
-        await screen.findByRole('heading', { name: 'No orders right now' }),
+        await screen.findByRole('heading', { name: /^Ready to collect\s*0$/ }),
       ).toBeInTheDocument();
       expect(api.getBoardFeed).toHaveBeenCalledTimes(2);
     } finally {
@@ -117,13 +117,20 @@ describe('the order board', () => {
     }
   });
 
-  it('explains how it works while there are no orders', async () => {
+  // Empty, it is the busy board with nothing on it: guests learn where their number will show,
+  // and the first order lands in place instead of the whole screen changing.
+  it('keeps both columns while there are no orders, each saying what will show there', async () => {
     renderScreen(board('t'));
 
-    expect(await screen.findByRole('heading', { name: 'No orders right now' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'How it works' })).toHaveTextContent(
-      'Order at the kiosk or counter',
-    );
+    expect(
+      await screen.findByRole('heading', { name: /^Ready to collect\s*0$/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Your number appears here')).toBeInTheDocument();
+    const preparing = screen.getByRole('region', { name: 'Preparing' });
+    expect(within(preparing).getByRole('heading', { name: /^Preparing\s*0$/ })).toBeInTheDocument();
+    expect(preparing).toHaveTextContent('Order at the kiosk or counter');
+    // Said once, in the footer: no second "How it works" card.
+    expect(screen.queryByRole('region', { name: 'How it works' })).toBeNull();
     expect(api.getBoardFeed).toHaveBeenCalledWith('r1', 't');
     expect(wakeLock).toHaveBeenCalledWith('screen');
   });
@@ -147,7 +154,7 @@ describe('the order board', () => {
     expect(screen.getByText('Saket')).toBeInTheDocument();
     expect(screen.getByText('LIVE')).toBeInTheDocument();
     expect(screen.getByText('Lunch · till 3:00 PM')).toBeInTheDocument();
-    expect(screen.getByText('Ask at Counter 1')).toBeInTheDocument();
+    expect(screen.getByText('Ask at the counter')).toBeInTheDocument();
   });
 
   it('calls the newest ready order in the banner and lists the rest, newest first', async () => {
@@ -165,7 +172,7 @@ describe('the order board', () => {
     renderScreen(board('t'));
 
     const banner = await screen.findByRole('region', { name: 'Now ready: A1' });
-    expect(banner).toHaveTextContent('Please collect at Counter 1');
+    expect(banner).toHaveTextContent('Please collect at the counter');
     expect(banner).toHaveTextContent('Take away · 2 items');
     const readySide = screen.getByRole('region', { name: 'Ready to collect' });
     expect(within(readySide).getByRole('heading', { name: /Ready to collect/ })).toHaveTextContent(
@@ -175,9 +182,9 @@ describe('the order board', () => {
       'listitem',
     );
     expect(rest.map((tile) => tile.textContent)).toEqual([
-      'A2Ready 3 min agoCounter 1',
+      'A2Ready 3 min ago',
       // Waiting ten minutes or more: the guest is asked to come soon.
-      'A3Collect soonCounter 1',
+      'A3Collect soon',
     ]);
   });
 
@@ -254,7 +261,7 @@ describe('the board tiles', () => {
     );
 
     const [first, second] = screen.getAllByRole('listitem');
-    expect(first).toHaveTextContent('B1Ready just nowCounter 1');
+    expect(first).toHaveTextContent(/^B1Ready just now$/);
     expect(second).toHaveTextContent('B2Ready 4 min agoEat here');
   });
 

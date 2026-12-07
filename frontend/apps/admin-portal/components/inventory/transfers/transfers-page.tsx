@@ -318,17 +318,21 @@ export function TransfersPageClient() {
   });
 
   const cancelMutation = useMutation({
-    mutationFn: (id: string) => organizationApi.cancelTransfer(id),
-    onError(error) {
+    mutationFn: ({ id }: { id: string; recall: boolean }) => organizationApi.cancelTransfer(id),
+    onError(error, { recall }) {
       showToast({
         description: getApiErrorMessage(error),
-        title: 'Transfer was not cancelled',
+        title: recall ? 'Transfer was not recalled' : 'Transfer was not cancelled',
         variant: 'error',
       });
     },
-    onSuccess(_response, id) {
+    onSuccess(_response, { id, recall }) {
       invalidateTransferQueries(queryClient);
-      showToast({ recordId: id, title: 'Transfer cancelled', variant: 'success' });
+      showToast({
+        recordId: id,
+        title: recall ? 'Transfer recalled' : 'Transfer cancelled',
+        variant: 'success',
+      });
     },
   });
 
@@ -447,7 +451,7 @@ export function TransfersPageClient() {
                     title: `Cancel ${selectedTransfer.transferNumber}?`,
                     tone: 'danger',
                   }).then((ok) => {
-                    if (ok) cancelMutation.mutate(selectedTransfer.id);
+                    if (ok) cancelMutation.mutate({ id: selectedTransfer.id, recall: false });
                   });
                 }}
                 type="button"
@@ -464,17 +468,37 @@ export function TransfersPageClient() {
               </Button>
             </>
           ) : selectedTransfer.status === 'PENDING_ACKNOWLEDGEMENT' ? (
-            <Button asChild>
-              <Link
-                href={`/inventory/transfers/${selectedTransfer.id}/acknowledge`}
-                {...prefetchOnIntent(() =>
-                  queryClient.prefetchQuery(transferDetailQuery(selectedTransfer.id)),
-                )}
+            <>
+              <Button
+                className="text-ds-status-bad-fg hover:text-ds-status-bad-fg"
+                disabled={cancelMutation.isPending}
+                onClick={() => {
+                  void confirm({
+                    confirmLabel: 'Recall transfer',
+                    description: `Nobody has received it yet, so its stock goes back to ${sourceName(selectedTransfer)}. This can’t be undone.`,
+                    title: `Recall ${selectedTransfer.transferNumber}?`,
+                    tone: 'danger',
+                  }).then((ok) => {
+                    if (ok) cancelMutation.mutate({ id: selectedTransfer.id, recall: true });
+                  });
+                }}
+                type="button"
+                variant="ghost"
               >
-                <ClipboardCheck aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
-                Acknowledge
-              </Link>
-            </Button>
+                Recall
+              </Button>
+              <Button asChild>
+                <Link
+                  href={`/inventory/transfers/${selectedTransfer.id}/acknowledge`}
+                  {...prefetchOnIntent(() =>
+                    queryClient.prefetchQuery(transferDetailQuery(selectedTransfer.id)),
+                  )}
+                >
+                  <ClipboardCheck aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
+                  Acknowledge
+                </Link>
+              </Button>
+            </>
           ) : undefined
         }
         backHref={hrefWith({ id: null })}

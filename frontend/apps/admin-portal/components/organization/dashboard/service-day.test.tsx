@@ -190,7 +190,8 @@ describe("the day's service", () => {
 
     const counters = within(screen.getByRole('region', { name: 'Counters right now' }));
     const [, first, second] = counters.getAllByRole('row');
-    expect(first).toHaveTextContent('Counter 1');
+    expect(first).toHaveTextContent('Cafe Max');
+    expect(first).not.toHaveTextContent('Counter 1');
     expect(first).toHaveTextContent('Ritu S.');
     expect(first).toHaveTextContent('₹31,640');
     expect(first).toHaveTextContent('Open');

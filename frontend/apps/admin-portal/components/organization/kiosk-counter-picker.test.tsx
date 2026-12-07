@@ -22,8 +22,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 
 const cafe = { id: 'rest-1', kioskCounterId: null, restaurantName: 'Cafe Max' } as Restaurant;
 const counters = [
-  { counterCode: 'C-01', counterName: 'Billing 1', id: 'c1' },
-  { counterCode: 'C-02', counterName: 'Billing 2', id: 'c2' },
+  { counterCode: 'C-01', counterName: 'Billing 1', id: 'c1', posDeviceName: 'Front till' },
+  { counterCode: 'C-02', counterName: 'Billing 2', id: 'c2', posDeviceName: 'Back till' },
 ] as Counter[];
 
 beforeEach(() => {
@@ -37,7 +37,7 @@ describe('the kiosk counter picker', () => {
     renderScreen(<KioskCounterPicker restaurant={cafe} />);
 
     const picker = screen.getByLabelText('Kiosk orders are billed at');
-    expect(await screen.findByRole('option', { name: 'Billing 2 (C-02)' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Back till' })).toBeInTheDocument();
     expect(picker).toHaveValue('');
     expect(api.listCounters).toHaveBeenCalledWith({
       isActive: true,
@@ -50,7 +50,7 @@ describe('the kiosk counter picker', () => {
     api.setRestaurantKioskCounter.mockImplementation(() => reply(cafe));
     const { user } = renderScreen(<KioskCounterPicker restaurant={cafe} />);
 
-    await screen.findByRole('option', { name: 'Billing 1 (C-01)' });
+    await screen.findByRole('option', { name: 'Front till' });
     await user.selectOptions(screen.getByLabelText('Kiosk orders are billed at'), 'c1');
     await waitFor(() => expect(api.setRestaurantKioskCounter).toHaveBeenCalledWith('rest-1', 'c1'));
     expect(await screen.findByText('Kiosk counter saved')).toBeInTheDocument();
@@ -66,7 +66,7 @@ describe('the kiosk counter picker', () => {
       <KioskCounterPicker restaurant={{ ...cafe, kioskCounterId: 'c2' }} />,
     );
 
-    await screen.findByRole('option', { name: 'Billing 1 (C-01)' });
+    await screen.findByRole('option', { name: 'Front till' });
     const picker = screen.getByLabelText('Kiosk orders are billed at');
     await user.selectOptions(picker, 'c1');
 
@@ -78,7 +78,7 @@ describe('the kiosk counter picker', () => {
     signedIn(['RESTAURANT_VIEW']);
     renderScreen(<KioskCounterPicker restaurant={cafe} />);
 
-    await screen.findByRole('option', { name: 'Billing 1 (C-01)' });
+    await screen.findByRole('option', { name: 'Front till' });
     expect(screen.getByLabelText('Kiosk orders are billed at')).toBeDisabled();
   });
 });

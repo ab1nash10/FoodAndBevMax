@@ -1,25 +1,21 @@
 import type { LucideIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { glass } from './board-header';
 
-/** A whole-board message: empty, closed, connecting, or a link problem. */
+/** A whole-board message: closed, connecting, or a link problem. */
 export function BoardMessage({
-  children,
   detail,
   icon: Icon,
   title,
   tone = 'info',
 }: Readonly<{
-  children?: ReactNode;
-  detail?: ReactNode;
+  detail?: string;
   icon: LucideIcon;
   title: string;
-  tone?: 'info' | 'pending' | 'ready';
+  tone?: 'info' | 'pending';
 }>) {
   const toneClass = {
     info: 'text-ds-link',
     pending: 'text-ds-status-pending-fg',
-    ready: 'text-ds-teal-text',
   }[tone];
 
   return (
@@ -37,7 +33,6 @@ export function BoardMessage({
           <p className="mt-[14px] text-[32px] font-medium text-ds-text-3">{detail}</p>
         ) : null}
       </div>
-      {children}
     </div>
   );
 }

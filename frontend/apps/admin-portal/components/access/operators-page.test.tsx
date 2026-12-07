@@ -30,6 +30,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 const role = (id: string, name: string, isOperator = true): AccessRole => ({
   description: null,
   id,
+  isAddOn: false,
   isOperator,
   locationScope: isOperator ? 'SINGLE' : 'MULTI',
   name,

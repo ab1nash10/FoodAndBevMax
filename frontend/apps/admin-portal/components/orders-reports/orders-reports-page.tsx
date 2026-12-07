@@ -66,7 +66,7 @@ export function OrdersReportsPageClient() {
         description="Every bill raised at the counters: its steps, money and payment, the complimentary ones, and amendments made to bills."
         title="Orders & reports"
       />
-      <PaidNotBilled />
+      <RefundsOwed />
       <Panel className="overflow-hidden">
         <SavedViewTabs
           label="Orders and reports views"
@@ -94,22 +94,23 @@ const paidAt = new Intl.DateTimeFormat('en-GB', {
 });
 
 /**
- * Room-service (QR) orders the guest paid for that could not be billed, say an item sold out
- * or the shift ended meanwhile: each is refunded by hand. Shown only while there are any.
+ * Online payments owed back to the guest, worked out by the server: no bill took the money (a QR
+ * or kiosk order that could not be placed, a till payment given up) or its bill was cancelled
+ * since. Each is refunded through its provider by hand. Shown only while there are any.
  */
-function PaidNotBilled() {
+function RefundsOwed() {
   const { scopedHospitalId } = useLocationContext();
   const { hasPermission } = useAuth();
   const confirm = useConfirm();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
-  const queryKey = queryKeys.orderReports('paid-not-billed', scopedHospitalId ?? 'all');
+  const queryKey = queryKeys.orderReports('refunds', scopedHospitalId ?? 'all');
   const query = useQuery({
-    queryFn: async () => (await organizationApi.listPaidNotBilled(scopedHospitalId)).data.items,
+    queryFn: async () => (await organizationApi.listRefunds(scopedHospitalId)).data.items,
     queryKey,
   });
   const refunded = useMutation({
-    mutationFn: (id: string) => organizationApi.markQrOrderRefunded(id),
+    mutationFn: (id: string) => organizationApi.markPaymentRefunded(id),
     onError: (error) =>
       showToast({ description: getApiErrorMessage(error), title: 'Not marked', variant: 'error' }),
     // Also when another admin marked it first (409): the list shows what is still owed.
@@ -124,11 +125,11 @@ function PaidNotBilled() {
     <Panel className="overflow-hidden border-ds-status-bad-fg/30">
       <div className="border-b border-ds-divider bg-ds-status-bad-bg px-4 py-3 text-ds-status-bad-fg">
         <h2 className="text-sm font-bold">
-          Paid, not billed: {items.length} QR {items.length === 1 ? 'order' : 'orders'} to refund
+          Owed back: {items.length} online {items.length === 1 ? 'payment' : 'payments'} to refund
         </h2>
         <p className="text-xs">
-          The guest paid by UPI but the order could not be placed. Refund each through the payment
-          gateway, using its payment reference.
+          The guest paid online, but no bill took the money or its bill was cancelled. Refund each
+          through the payment gateway, using its payment reference.
         </p>
       </div>
       <DataTable
@@ -147,6 +148,7 @@ function PaidNotBilled() {
             key: 'restaurant',
             sortValue: (item) => item.restaurantName,
           },
+          { cell: (item) => item.billNumber ?? '–', header: 'Bill', key: 'bill' },
           { cell: (item) => item.roomNumber ?? '–', header: 'Room', key: 'room' },
           {
             align: 'end',
@@ -163,7 +165,7 @@ function PaidNotBilled() {
             header: 'Payment reference',
             key: 'reference',
           },
-          { cell: (item) => item.reason ?? '–', header: 'Why it was not billed', key: 'reason' },
+          { cell: (item) => item.reason ?? '–', header: 'Why it is owed', key: 'reason' },
           ...(hasPermission('ORDER_AMEND')
             ? [
                 {
@@ -271,14 +273,7 @@ const columns: Column[] = [
   },
   { cell: (row) => <YesNo label="POS order" yes={row.posOrder} />, header: 'POS Order' },
   {
-    cell: (row) => (
-      <span className="whitespace-nowrap">
-        {row.posDevice?.code ?? '–'}
-        {row.counter ? (
-          <span className="block text-[12px] text-ds-muted">{row.counter.counterName}</span>
-        ) : null}
-      </span>
-    ),
+    cell: (row) => <span className="whitespace-nowrap">{row.posDevice?.code ?? '–'}</span>,
     header: 'POS Code',
   },
   { cell: (row) => <YesNo label="In room" yes={row.inRoom} />, header: 'In room' },
@@ -335,7 +330,18 @@ const columns: Column[] = [
     cell: (row) => <span className="block min-w-32 text-[12px]">{row.cancelReason ?? ''}</span>,
     header: 'Cancelled remarks',
   },
-  { cell: (row) => <YesNo label="Refunded" yes={row.refunded} />, header: 'Refunded' },
+  {
+    // Owed back and not yet given: on the refund list above, so not a plain "no".
+    cell: (row) =>
+      row.refundDue ? (
+        <span className="whitespace-nowrap text-[12px] font-semibold text-ds-status-bad-fg">
+          Refund due
+        </span>
+      ) : (
+        <YesNo label="Refunded" yes={row.refunded} />
+      ),
+    header: 'Refunded',
+  },
   {
     cell: (row) => <span className="whitespace-nowrap">{row.restaurant.restaurantName}</span>,
     header: 'Restaurant',
@@ -939,10 +945,7 @@ function BillFacts({ bill }: Readonly<{ bill: AmendableBill }>) {
       <dt className="text-ds-muted">Billed</dt>
       <dd>{formatStepTime(bill.placedAt)}</dd>
       <dt className="text-ds-muted">Restaurant</dt>
-      <dd>
-        {bill.restaurant.restaurantName}
-        {bill.counter ? ` · ${bill.counter.counterName}` : ''}
-      </dd>
+      <dd>{bill.restaurant.restaurantName}</dd>
       <dt className="text-ds-muted">Total</dt>
       <dd className="font-semibold">
         {bill.grandTotal === null ? '–' : formatMoney(bill.grandTotal)}

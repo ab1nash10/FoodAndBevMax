@@ -3,7 +3,7 @@ import {
   type AmendableBill,
   type OrderAmendment,
   type OrderReportRow,
-  type PaidNotBilled,
+  type RefundOwed,
   type PosBill,
 } from '@aahar/api-client';
 import { screen, within } from '@testing-library/react';
@@ -34,8 +34,8 @@ const api = vi.hoisted(() => ({
   listOrderAmendments: vi.fn<Client['listOrderAmendments']>(),
   listOrderReportOperators: vi.fn<Client['listOrderReportOperators']>(),
   listOrderReports: vi.fn<Client['listOrderReports']>(),
-  listPaidNotBilled: vi.fn<Client['listPaidNotBilled']>(),
-  markQrOrderRefunded: vi.fn<Client['markQrOrderRefunded']>(),
+  listRefunds: vi.fn<Client['listRefunds']>(),
+  markPaymentRefunded: vi.fn<Client['markPaymentRefunded']>(),
   listPosDevices: vi.fn<Client['listPosDevices']>(),
   listRestaurants: vi.fn<Client['listRestaurants']>(),
 }));
@@ -89,6 +89,7 @@ const row = (patch: Partial<OrderReportRow> = {}): OrderReportRow => ({
   posOrder: true,
   ready: true,
   readyAt: '2026-11-19T05:20:00.000Z',
+  refundDue: false,
   refunded: false,
   restaurant: { id: 'r1', restaurantName: 'Cafe Max' },
   restaurantId: 'r1',
@@ -114,7 +115,7 @@ beforeEach(() => {
   at('/orders-reports');
   signedIn([]);
   api.listOrderReports.mockImplementation(() => page([row()]));
-  api.listPaidNotBilled.mockImplementation(() => reply({ items: [] }));
+  api.listRefunds.mockImplementation(() => reply({ items: [] }));
   api.listRestaurants.mockImplementation(() =>
     page([{ id: 'r1', restaurantName: 'Cafe Max' }] as never),
   );
@@ -139,7 +140,7 @@ describe('Orders & reports', () => {
     const bill = (await screen.findByText('PPG/2026/0042')).closest('tr')!;
     expect(cellUnder('Final status', bill)).toHaveTextContent('Paid');
     expect(cellUnder('Order', bill)).toHaveTextContent('2 x Veg Sandwich, 1 x Masala Chai');
-    expect(cellUnder('POS Code', bill)).toHaveTextContent('POS-01Counter 1');
+    expect(cellUnder('POS Code', bill)).toHaveTextContent(/^POS-01$/);
     expect(cellUnder('Room', bill)).toHaveTextContent('412 / Bed B');
     expect(cellUnder('Table', bill)).toHaveTextContent('');
     expect(cellUnder('Order time taken', bill)).toHaveTextContent(
@@ -218,6 +219,7 @@ describe('Orders & reports', () => {
           cancelReason: 'Wrong item',
           cancelled: true,
           finalStatus: 'Cancelled',
+          refundDue: true,
           status: 'CANCELLED',
         }),
       ]),
@@ -227,6 +229,8 @@ describe('Orders & reports', () => {
     const bill = (await screen.findByText('PPG/2026/0042')).closest('tr')!;
     expect(within(bill).getByRole('checkbox', { name: 'Not completed' })).not.toBeChecked();
     expect(cellUnder('Cancelled remarks', bill)).toHaveTextContent('Wrong item');
+    // Paid online and not yet given back: owed, not "not refunded".
+    expect(cellUnder('Refunded', bill)).toHaveTextContent('Refund due');
   });
 
   it('lists only complimentary bills on their tab, without the order type filter', async () => {
@@ -299,12 +303,13 @@ describe('Orders & reports', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Reports are unavailable.');
   });
 
-  it('puts QR orders paid but not billed on top, to refund', async () => {
-    api.listPaidNotBilled.mockImplementation(() =>
+  it('puts online payments owed back on top, to refund', async () => {
+    api.listRefunds.mockImplementation(() =>
       reply({
         items: [
           {
             amount: 210,
+            billNumber: null,
             channel: 'ROOM',
             createdAt: '2026-11-19T05:00:00.000Z',
             id: 'q1',
@@ -315,28 +320,46 @@ describe('Orders & reports', () => {
             restaurantName: 'Cafe Max',
             roomNumber: '412',
           },
+          {
+            amount: 58,
+            billNumber: 'PPG/2026/0042',
+            channel: 'COUNTER',
+            createdAt: '2026-11-19T06:00:00.000Z',
+            id: 'p2',
+            paidAt: '2026-11-19T06:01:00.000Z',
+            paymentReference: 'pay_10',
+            provider: 'RAZORPAY',
+            reason: 'Bill PPG/2026/0042 was cancelled: Wrong order',
+            restaurantName: 'Cafe Max',
+            roomNumber: null,
+          },
         ],
       }),
     );
     renderScreen(<OrdersReportsPageClient />);
 
     expect(
-      await screen.findByRole('heading', { name: 'Paid, not billed: 1 QR order to refund' }),
+      await screen.findByRole('heading', { name: 'Owed back: 2 online payments to refund' }),
     ).toBeInTheDocument();
     const refund = screen.getByText('Paneer sold out').closest('tr')!;
     expect(refund).toHaveTextContent('412');
+    // A cancelled bill's payment says which bill it was.
+    expect(
+      screen.getByText('Bill PPG/2026/0042 was cancelled: Wrong order').closest('tr')!,
+    ).toHaveTextContent('PPG/2026/0042');
     expect(refund).toHaveTextContent('₹210.00');
     expect(refund).toHaveTextContent('Razorpay · pay_9');
-    expect(api.listPaidNotBilled).toHaveBeenCalledWith(ppg.id);
+    expect(api.listRefunds).toHaveBeenCalledWith(ppg.id);
     // Seeing the list is not marking refunds: that is for those who amend bills.
     expect(within(refund).queryByRole('button', { name: 'Mark refunded' })).toBeNull();
   });
 
-  it('marks a refunded order, once confirmed, and it leaves the list', async () => {
+  it('marks a refunded payment, once confirmed, and it leaves the list', async () => {
     signedIn(['ORDER_AMEND']);
-    let items: PaidNotBilled[] = [
+    let items: RefundOwed[] = [
       {
         amount: 210,
+        billNumber: null,
         channel: 'ROOM',
         createdAt: '2026-11-19T05:00:00.000Z',
         id: 'q1',
@@ -348,8 +371,8 @@ describe('Orders & reports', () => {
         roomNumber: '412',
       },
     ];
-    api.listPaidNotBilled.mockImplementation(() => reply({ items }));
-    api.markQrOrderRefunded.mockImplementation(() => {
+    api.listRefunds.mockImplementation(() => reply({ items }));
+    api.markPaymentRefunded.mockImplementation(() => {
       items = [];
       return reply({ refunded: true });
     });
@@ -360,7 +383,7 @@ describe('Orders & reports', () => {
     const prompt = await screen.findByRole('dialog', { name: 'Mark ₹210.00 refunded?' });
     await user.click(within(prompt).getByRole('button', { name: 'Mark refunded' }));
 
-    expect(api.markQrOrderRefunded).toHaveBeenCalledWith('q1');
+    expect(api.markPaymentRefunded).toHaveBeenCalledWith('q1');
     await screen.findByText('Marked refunded.');
     expect(screen.queryByText('Paneer sold out')).toBeNull();
   });

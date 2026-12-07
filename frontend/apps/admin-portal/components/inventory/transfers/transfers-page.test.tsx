@@ -274,6 +274,20 @@ describe('an open transfer', () => {
     await waitFor(() => expect(api.cancelTransfer).toHaveBeenCalledWith('tr-1'));
   });
 
+  it('recalls a sent transfer nobody has received yet, once confirmed', async () => {
+    api.cancelTransfer.mockReturnValue(reply({ ...pending, status: 'CANCELLED' }));
+    at('/inventory/transfers', 'id=tr-2');
+    const { user } = renderScreen(<TransfersPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'Recall' }));
+    const prompt = await screen.findByRole('dialog', { name: 'Recall TR-002?' });
+    expect(prompt).toHaveTextContent('its stock goes back to Main Store');
+    await user.click(within(prompt).getByRole('button', { name: 'Recall transfer' }));
+
+    await waitFor(() => expect(api.cancelTransfer).toHaveBeenCalledWith('tr-2'));
+    expect(await screen.findByText('Transfer recalled')).toBeInTheDocument();
+  });
+
   it('shows why dispatching failed', async () => {
     api.dispatchTransfer.mockRejectedValue(new Error('Not enough Rice in Main Store'));
     at('/inventory/transfers', 'id=tr-1');

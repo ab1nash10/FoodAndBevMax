@@ -36,6 +36,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 const superAdminRole: AccessRole = {
   description: null,
   id: 'r-super',
+  isAddOn: false,
   isOperator: false,
   locationScope: 'ALL',
   name: 'Super Admin',
@@ -44,6 +45,7 @@ const superAdminRole: AccessRole = {
 const storeManager: AccessRole = {
   description: null,
   id: 'r-store',
+  isAddOn: false,
   isOperator: false,
   locationScope: 'MULTI',
   name: 'Store Manager',
@@ -53,6 +55,7 @@ const storeManager: AccessRole = {
 const kitchenOperator: AccessRole = {
   description: null,
   id: 'r-kitchen',
+  isAddOn: false,
   isOperator: true,
   locationScope: 'SINGLE',
   name: 'Kitchen Operator',

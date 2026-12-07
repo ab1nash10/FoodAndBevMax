@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { useToast } from '@/components/toast-provider';
 import { Input, Label, Skeleton } from '@/components/ui';
-import { Modal, SegmentedControl } from '@/components/ui-controls';
+import { Modal, SegmentedControl, TimeSelect } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -175,21 +175,20 @@ export function ShiftSettingsPanel({
                   </div>
                   <div className="grid gap-1">
                     <Label htmlFor={`shift-from-${index}`}>From</Label>
-                    <Input
+                    <TimeSelect
                       disabled={!canEdit}
                       id={`shift-from-${index}`}
-                      onChange={(event) => setTiming(index, { startTime: event.target.value })}
-                      type="time"
+                      onChange={(startTime) => setTiming(index, { startTime })}
                       value={timing.startTime}
                     />
                   </div>
                   <div className="grid gap-1">
                     <Label htmlFor={`shift-to-${index}`}>To</Label>
-                    <Input
+                    <TimeSelect
+                      after={timing.startTime || undefined}
                       disabled={!canEdit}
                       id={`shift-to-${index}`}
-                      onChange={(event) => setTiming(index, { endTime: event.target.value })}
-                      type="time"
+                      onChange={(endTime) => setTiming(index, { endTime })}
                       value={timing.endTime}
                     />
                   </div>

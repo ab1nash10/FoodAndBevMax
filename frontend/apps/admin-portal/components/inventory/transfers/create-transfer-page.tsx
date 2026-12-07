@@ -163,7 +163,7 @@ export function CreateTransferPageClient() {
   const destinationOptions = isToCounter
     ? (countersQuery.data ?? []).map((counter) => ({
         id: counter.id,
-        name: `${counter.restaurant.restaurantName} · ${counter.counterName}`,
+        name: counter.restaurant.restaurantName,
       }))
     : (restaurantsQuery.data ?? [])
         .filter((restaurant) => restaurant.id !== selectedSourceId)
@@ -178,7 +178,12 @@ export function CreateTransferPageClient() {
   const receiverName =
     receiversQuery.data?.find((receiver) => receiver.id === header.receiverId)?.name ?? null;
   const stockQuery = useSourceStock(selectedSourceType, selectedSourceId, selectedBusinessDate);
-  const stockOptions = useMemo(() => stockQuery.data ?? [], [stockQuery.data]);
+  // A store batch the storeman has not scanned in yet cannot leave the store (2026-12-04).
+  const stockOptions = useMemo(
+    () => (stockQuery.data ?? []).filter((stock) => !stock.awaitingScan),
+    [stockQuery.data],
+  );
+  const awaitingScan = (stockQuery.data ?? []).length - stockOptions.length;
   const stockMap = useMemo(
     () => new Map(stockOptions.map((stock) => [stock.id, stock])),
     [stockOptions],
@@ -1044,8 +1049,9 @@ export function CreateTransferPageClient() {
                   (isToCounter ? countersQuery.data : restaurantsQuery.data) &&
                   destinationOptions.length === 0 ? (
                     isToCounter ? (
-                      <SetupNotice href="/masters/counters/new" linkLabel="Create a counter">
-                        This location has no active counter to send stock to yet.
+                      <SetupNotice href="/masters/pos" linkLabel="Add a POS device">
+                        This location has no active counter to send stock to yet: each POS device
+                        gets one in every restaurant it serves.
                       </SetupNotice>
                     ) : (
                       <SetupNotice href="/masters/restaurants/new" linkLabel="Create a restaurant">
@@ -1121,6 +1127,13 @@ export function CreateTransferPageClient() {
                       : 'Batches are picked first-expiry-first-out (FEFO)'}
                   </span>
                 </div>
+                {awaitingScan > 0 ? (
+                  <p className="rounded-xl bg-ds-status-pending-bg px-3 py-2 text-[12.5px] text-ds-status-pending-fg">
+                    {awaitingScan === 1
+                      ? '1 batch at this store is not scanned in yet, so it cannot be sent. Scan it on its ERP GRN (Inventory → ERP GRNs).'
+                      : `${awaitingScan} batches at this store are not scanned in yet, so they cannot be sent. Scan them on their ERP GRNs (Inventory → ERP GRNs).`}
+                  </p>
+                ) : null}
                 <div className="relative">
                   <label
                     className={cn(

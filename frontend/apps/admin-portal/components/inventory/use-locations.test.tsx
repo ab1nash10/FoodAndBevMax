@@ -61,7 +61,7 @@ describe('naming stock locations', () => {
 
     expect(await screen.findByText(/^Main Store \/masters\/stores/)).toBeInTheDocument();
     // A counter has no list of its own to link to.
-    expect(screen.getByText('Cafeteria · Counter 1 no link')).toBeInTheDocument();
+    expect(screen.getByText('Cafeteria counter no link')).toBeInTheDocument();
   });
 
   it('falls back to the kind of place, never a raw id, for one it does not know', async () => {

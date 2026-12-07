@@ -3,6 +3,7 @@
 import {
   UNDELIVERED_REASONS,
   type Delivery,
+  type MachinePaymentState,
   type OrderStatus,
   type UndeliveredReason,
 } from '@aahar/api-client';
@@ -15,7 +16,9 @@ import {
   Check,
   ChevronLeft,
   Clock,
+  CreditCard,
   MessageSquare,
+  QrCode,
   Undo2,
   UtensilsCrossed,
   Volume2,
@@ -53,6 +56,14 @@ const ACTIVE: OrderStatus[] = ['PLACED', 'PREPARING', 'READY'];
 
 /** Still theirs to take: not delivered, cancelled or given back. */
 const isActive = (order: Delivery) => !order.undeliveredReason && ACTIVE.includes(order.status);
+
+/** How often a payment waiting on the steward's machine is asked about. */
+const PAYMENT_CHECK_MS = 3_000;
+const rupees = new Intl.NumberFormat('en-IN', {
+  currency: 'INR',
+  minimumFractionDigits: 2,
+  style: 'currency',
+});
 
 export interface DeliveryAlert {
   kind: 'new' | 'ready';
@@ -337,6 +348,122 @@ function CodeDelivery({
   );
 }
 
+/**
+ * A Pay later bill, taken at the bed on the steward's Pine Labs machine before Delivered: its
+ * total goes to the machine (a card, or the machine's UPI QR), checked every few seconds until
+ * the guest pays; paid, it is on the bill and the order comes back with nothing to collect.
+ */
+function MachineCollect({
+  collect,
+  onCollected,
+  orderId,
+}: Readonly<{
+  collect: NonNullable<Delivery['collect']>;
+  onCollected: () => void;
+  orderId: string;
+}>) {
+  const queryClient = useQueryClient();
+  const key = ['machine-payment', orderId];
+  const state = useQuery({
+    queryFn: async () => (await organizationApi.getMachinePayment(orderId)).data,
+    queryKey: key,
+    refetchInterval: (query) =>
+      query.state.data?.payment?.status === 'PENDING' ? PAYMENT_CHECK_MS : false,
+  });
+  const saved = (next: MachinePaymentState) => queryClient.setQueryData(key, next);
+  const start = useMutation({
+    mutationFn: async (mode: 'CARD' | 'UPI') =>
+      (await organizationApi.startMachinePayment(orderId, mode)).data,
+    onSuccess: saved,
+  });
+  const cancel = useMutation({
+    mutationFn: async () => (await organizationApi.cancelMachinePayment(orderId)).data,
+    onSuccess: saved,
+  });
+  const collected = state.data?.collected ?? false;
+  const status = state.data?.payment?.status;
+  const error = start.error ?? cancel.error;
+
+  // Paid: the order comes back with nothing to collect, and Delivered takes its place.
+  useEffect(() => {
+    if (collected) onCollected();
+  }, [collected, onCollected]);
+
+  if (collected) {
+    return (
+      <p className="flex items-center justify-center gap-2 py-2 text-[15px] font-semibold text-ds-status-ok-fg">
+        <Check aria-hidden="true" className="h-5 w-5" strokeWidth={2.4} />
+        Paid
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5">
+      {status === 'PENDING' ? (
+        <>
+          <p className="flex items-center gap-2 text-[15px] font-semibold" role="status">
+            <CreditCard aria-hidden="true" className="h-5 w-5 shrink-0 text-ds-link" />
+            {`Waiting for the guest to pay on ${collect.machineName}`}
+          </p>
+          <p className="text-[13px] text-ds-muted">
+            {`${rupees.format(collect.amount)} is on the machine.`}
+          </p>
+          <Button
+            className="h-11 w-full"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+            type="button"
+            variant="outline"
+          >
+            Cancel payment
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="text-[15px] font-bold">
+            {`Collect ${rupees.format(collect.amount)} on ${collect.machineName}`}
+          </p>
+          {status === 'CANCELLED' || status === 'EXPIRED' ? (
+            <p className="text-[13px] text-ds-muted">
+              Not paid on the machine. Try again, or the guest pays at the till.
+            </p>
+          ) : null}
+          <div className="flex gap-2">
+            <Button
+              className="h-14 flex-1 text-[17px]"
+              disabled={start.isPending || state.isLoading}
+              onClick={() => start.mutate('CARD')}
+              type="button"
+            >
+              <CreditCard aria-hidden="true" className="h-5 w-5" />
+              Card
+            </Button>
+            <Button
+              className="h-14 flex-1 text-[17px]"
+              disabled={start.isPending || state.isLoading}
+              onClick={() => start.mutate('UPI')}
+              type="button"
+              variant="outline"
+            >
+              <QrCode aria-hidden="true" className="h-5 w-5" />
+              UPI QR
+            </Button>
+          </div>
+        </>
+      )}
+      {error ? (
+        <p
+          className="rounded-[12px] bg-ds-status-bad-bg px-3 py-2 text-[14px] text-ds-status-bad-fg"
+          role="alert"
+        >
+          {getApiErrorMessage(error)}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function ReadyCard({
   now,
   onDelivered,
@@ -379,7 +506,16 @@ function ReadyCard({
         <Items order={order} />
       </div>
       {order.instructions ? <Instructions text={order.instructions} /> : null}
-      {order.needsCode ? (
+      {order.collect ? (
+        // Paid at the bed first: the order's own view takes it on the machine.
+        <ViewLink
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-[12px] bg-ds-primary text-[16px] font-semibold text-white"
+          patch={{ order: order.id }}
+        >
+          <CreditCard aria-hidden="true" className="h-5 w-5" />
+          {`Collect ${rupees.format(order.collect.amount)}`}
+        </ViewLink>
+      ) : order.needsCode ? (
         <CodeDelivery onDone={onDelivered} order={order} />
       ) : (
         <Button className="h-12 w-full text-[16px]" onClick={onDelivered} type="button">
@@ -476,12 +612,14 @@ function ListView({
 function OrderView({
   isGivingBack,
   now,
+  onCollected,
   onDelivered,
   onGiveBack,
   order,
 }: Readonly<{
   isGivingBack: boolean;
   now: number;
+  onCollected: () => void;
   onDelivered: () => void;
   onGiveBack: (reason: UndeliveredReason) => void;
   order: Delivery;
@@ -551,7 +689,13 @@ function OrderView({
           </fieldset>
         ) : (
           <>
-            {isReady && order.needsCode ? (
+            {isReady && order.collect ? (
+              <MachineCollect
+                collect={order.collect}
+                onCollected={onCollected}
+                orderId={order.id}
+              />
+            ) : isReady && order.needsCode ? (
               <CodeDelivery big onDone={onDelivered} order={order} />
             ) : isReady ? (
               <Button className="h-14 w-full text-[17px]" onClick={onDelivered} type="button">
@@ -876,6 +1020,7 @@ export function MyDeliveriesPageClient() {
       <OrderView
         isGivingBack={giveBack.isPending}
         now={now}
+        onCollected={refresh}
         onDelivered={() => delivered(opened)}
         onGiveBack={(reason) => giveBack.mutate({ id: opened.id, reason })}
         order={opened}

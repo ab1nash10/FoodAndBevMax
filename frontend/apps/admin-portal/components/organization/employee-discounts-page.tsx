@@ -26,7 +26,7 @@ import {
 import { formatDate } from '@/components/master-data/shared/utils';
 import { useToast } from '@/components/toast-provider';
 import { Field, Input, Label, Panel, Select } from '@/components/ui';
-import { Modal, SegmentedControl } from '@/components/ui-controls';
+import { Modal, SegmentedControl, TimeSelect } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { useUrlNumberParam, useUrlParam, useUrlSearchParam } from '@/lib/use-url-state';
@@ -436,18 +436,17 @@ export function EmployeeDiscountsPageClient() {
           {values.specialTimings ? (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="From" name="discount-from" required>
-                <Input
+                <TimeSelect
                   id="discount-from"
-                  onChange={(event) => set({ startTime: event.target.value })}
-                  type="time"
+                  onChange={(startTime) => set({ startTime })}
                   value={values.startTime}
                 />
               </Field>
               <Field label="To" name="discount-to" required>
-                <Input
+                <TimeSelect
+                  after={values.startTime || undefined}
                   id="discount-to"
-                  onChange={(event) => set({ endTime: event.target.value })}
-                  type="time"
+                  onChange={(endTime) => set({ endTime })}
                   value={values.endTime}
                 />
               </Field>

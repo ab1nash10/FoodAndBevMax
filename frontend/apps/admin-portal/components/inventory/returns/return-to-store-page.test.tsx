@@ -110,6 +110,17 @@ describe('returning stock to the store', () => {
     expect(qty('Water bottle, batch W-1')).toHaveValue(null);
   });
 
+  it('from the till’s expired list, fills in every expired batch to go back', async () => {
+    at('/inventory/returns/new', 'restaurant=rest-1&expired=1');
+    api.listRestaurantStock.mockReturnValue(page([water, { ...chips, status: 'EXPIRED' }]));
+    renderScreen(<ReturnToStorePageClient />);
+
+    expect(await screen.findByDisplayValue('5')).toBe(qty('Chips, batch C-1'));
+    expect(qty('Water bottle, batch W-1')).toHaveValue(null);
+    const stock = within(screen.getByRole('region', { name: 'Stock at Cafeteria' }));
+    expect(stock.getByText('Expired')).toBeInTheDocument();
+  });
+
   it('will not send back more than the restaurant holds', async () => {
     const { user } = renderScreen(<ReturnToStorePageClient />);
     await screen.findByText('Water bottle');
@@ -176,11 +187,9 @@ describe('returning stock to the store', () => {
 
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'From' }),
-      await screen.findByRole('option', { name: 'Counter 1' }),
+      await screen.findByRole('option', { name: 'The counter' }),
     );
-    const stock = within(
-      await screen.findByRole('region', { name: 'Stock at Cafeteria · Counter 1' }),
-    );
+    const stock = within(await screen.findByRole('region', { name: 'Stock at Cafeteria counter' }));
     expect(await stock.findByText('Water bottle')).toBeInTheDocument();
     expect(api.listCounters).toHaveBeenCalledWith(
       expect.objectContaining({ restaurantId: 'rest-1' }),

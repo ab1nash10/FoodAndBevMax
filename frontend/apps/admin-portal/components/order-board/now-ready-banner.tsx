@@ -32,7 +32,7 @@ export function NowReadyBanner({
             NOW READY
           </span>
           <p className="mt-[22px] line-clamp-2 text-[36px] font-semibold leading-tight tracking-[-0.01em]">
-            Please collect at {order.counterName ?? 'the counter'}
+            Please collect at the counter
           </p>
           {details ? <p className="mt-[10px] text-[24px] text-white/90">{details}</p> : null}
         </div>

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as LocationModule from '@/components/location-context';
 import type * as ApiModule from '@/lib/api';
 import { signedIn } from '@/test/auth';
-import { page, renderScreen } from '@/test/harness';
+import { page, renderScreen, reply } from '@/test/harness';
 import { atLocation, ppg } from '@/test/location';
 import { at } from '@/test/next-navigation';
 import { RoomsPageClient } from './rooms-page';
@@ -21,6 +21,7 @@ type Client = typeof ApiModule.organizationApi;
 // The API calls the screen makes, each a typed stand-in.
 const api = vi.hoisted(() => ({
   createRoom: vi.fn<Client['createRoom']>(),
+  getQrRoom: vi.fn<Client['getQrRoom']>(),
   listRestaurants: vi.fn<Client['listRestaurants']>(),
   listRooms: vi.fn<Client['listRooms']>(),
   updateRoom: vi.fn<Client['updateRoom']>(),
@@ -29,6 +30,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
   organizationApi: api,
+  publicOrganizationApi: api,
 }));
 // jsdom has no canvas to draw a QR on.
 vi.mock('qrcode', () => ({
@@ -49,6 +51,20 @@ const bed = (overrides: Partial<Room> = {}): Room => ({
   ...overrides,
 });
 
+const qrRoom = (names: string[]) => ({
+  locationAddress: null,
+  locationName: 'Patparganj',
+  restaurants: names.map((restaurantName, index) => ({
+    id: `q${index}`,
+    open: true,
+    opensAt: null,
+    readyMinutes: null,
+    restaurantName,
+    token: 'board-token',
+  })),
+  roomName: 'PG-ECO-06 (EWS)',
+});
+
 function listOf(rooms: Room[]) {
   api.listRooms.mockImplementation((query) =>
     // The counts above the list ask with limit 0 and read only the total.
@@ -65,6 +81,8 @@ beforeEach(() => {
   at('/masters/rooms');
   atLocation(ppg);
   signedIn(['ROOM_VIEW', 'ROOM_CREATE', 'ROOM_UPDATE']);
+  // The restaurants a bed's QR offers: those at its location with In-room dining on.
+  api.getQrRoom.mockImplementation(() => reply(qrRoom(['Cafe Max'])));
   // The QR's site address comes from the portal's own route.
   vi.stubGlobal(
     'fetch',
@@ -306,6 +324,43 @@ describe('Rooms & tables', () => {
       expect(within(dialog).getByRole('textbox', { name: 'Ordering link' })).toHaveValue(
         'http://10.70.11.47:3000/fandb/order/room/r1',
       ),
+    );
+  });
+
+  it("names the In-room dining restaurants on a bed's QR and on the sheet it prints", async () => {
+    api.getQrRoom.mockImplementation(() => reply(qrRoom(['Cafe Max', 'Food Court'])));
+    listOf([bed()]);
+    // The print window, a blank page of its own; jsdom decodes no pictures.
+    const sheet = document.implementation.createHTMLDocument('');
+    vi.stubGlobal('open', () => ({ document: sheet, focus: vi.fn(), print: vi.fn() }));
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: () => Promise.resolve(),
+    });
+    const { user } = renderScreen(<RoomsPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'QR code for PG-ECO-06 (EWS)' }));
+    const dialog = screen.getByRole('dialog', { name: 'PG-ECO-06 (EWS) · R-000001' });
+
+    expect(await within(dialog).findByText(/Cafe Max and Food Court/)).toBeInTheDocument();
+    expect(api.getQrRoom).toHaveBeenCalledWith('r1');
+    await user.click(await within(dialog).findByRole('button', { name: /Print QR/ }));
+
+    expect(sheet.querySelector('h1')?.textContent).toBe(
+      'Cafe Max and Food Court · PG-ECO-06 (EWS)',
+    );
+  });
+
+  it('warns on a bed QR when no restaurant at its location has In-room dining on', async () => {
+    api.getQrRoom.mockImplementation(() => reply(qrRoom([])));
+    listOf([bed()]);
+    const { user } = renderScreen(<RoomsPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'QR code for PG-ECO-06 (EWS)' }));
+    const dialog = screen.getByRole('dialog', { name: 'PG-ECO-06 (EWS) · R-000001' });
+
+    expect(await within(dialog).findByRole('status')).toHaveTextContent(
+      'No restaurant at this location has In-room dining on, so this QR has nothing to order from. Switch it on in Restaurants.',
     );
   });
 

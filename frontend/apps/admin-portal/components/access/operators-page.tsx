@@ -294,6 +294,7 @@ export function OperatorsPageClient() {
         <UserDialog
           noun="operator"
           onClose={() => setEditing(undefined)}
+          operatorRoles={types.filter((role) => role.isAddOn)}
           roles={types}
           user={editing}
         />

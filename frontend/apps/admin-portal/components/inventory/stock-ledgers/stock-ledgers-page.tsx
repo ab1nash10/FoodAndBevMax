@@ -66,9 +66,9 @@ const stockTransactionTypes: StockTransactionType[] = [
   'KITCHEN_PRODUCTION_IN',
   'KITCHEN_TRANSFER_OUT',
   'RESTAURANT_TRANSFER_IN',
-  'RESTAURANT_RECEIVE_IN',
   'STORE_TO_RESTAURANT_OUT',
   'TRANSFER_REJECTED_RETURN_IN',
+  'TRANSFER_RECALL_IN',
   'COUNTER_RECEIVE_IN',
   'SALE_OUT',
   'SALE_CANCEL_IN',
@@ -86,7 +86,6 @@ const transactionLabels: Partial<Record<StockTransactionType, string>> = {
   GRN_RETURN_OUT: 'GRN return to vendor',
   KITCHEN_PRODUCTION_IN: 'Kitchen production',
   KITCHEN_TRANSFER_OUT: 'Kitchen transfer out',
-  RESTAURANT_RECEIVE_IN: 'Restaurant receipt',
   RESTAURANT_TRANSFER_IN: 'Restaurant transfer in',
   RESTAURANT_RETURN_OUT: 'Returned to store',
   RESTAURANT_TRANSFER_OUT: 'Restaurant transfer out',
@@ -95,6 +94,7 @@ const transactionLabels: Partial<Record<StockTransactionType, string>> = {
   STORE_RETURN_IN: 'Return counted in',
   STORE_TO_RESTAURANT_OUT: 'Store transfer out',
   TRANSFER_REJECTED_RETURN_IN: 'Rejected transfer return',
+  TRANSFER_RECALL_IN: 'Transfer recalled',
 };
 
 // The table's names, one line each: the Location column already says store, kitchen or restaurant.
@@ -104,13 +104,13 @@ const shortTransactionLabels: Partial<Record<StockTransactionType, string>> = {
   GRN_RETURN_OUT: 'Returned to vendor',
   KITCHEN_PRODUCTION_IN: 'Production',
   KITCHEN_TRANSFER_OUT: 'Transfer out',
-  RESTAURANT_RECEIVE_IN: 'Received',
   RESTAURANT_TRANSFER_IN: 'Transfer in',
   RESTAURANT_RETURN_OUT: 'Returned to store',
   RESTAURANT_TRANSFER_OUT: 'Transfer out',
   STORE_RETURN_IN: 'Return counted in',
   STORE_TO_RESTAURANT_OUT: 'Transfer out',
   TRANSFER_REJECTED_RETURN_IN: 'Returned',
+  TRANSFER_RECALL_IN: 'Recalled',
 };
 
 const referenceLabels: Partial<Record<StockReferenceType, string>> = {

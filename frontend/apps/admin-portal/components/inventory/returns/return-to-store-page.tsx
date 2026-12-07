@@ -41,6 +41,8 @@ export function ReturnToStorePageClient() {
   const [restaurantId, setRestaurantId] = useUrlParam('restaurant');
   // Empty: the restaurant's own stock.
   const [counterId, setCounterId] = useUrlParam('counter');
+  // The till's expired list links here with expired=1: every expired batch goes back in full.
+  const [expiredParam] = useUrlParam('expired');
   const { hasPermission } = useAuth();
   const seesCounters = hasPermission('COUNTER_VIEW') && hasPermission('COUNTER_STOCK_VIEW');
   const [pickedHospitalId, setPickedHospitalId] = useState('');
@@ -70,9 +72,8 @@ export function ReturnToStorePageClient() {
       ).data.items,
     queryKey: queryKeys.counters('return-options', restaurantId),
   });
-  const counterName = countersQuery.data?.find((counter) => counter.id === counterId)?.counterName;
   const sourceId = counterId || restaurantId;
-  const sourceName = counterId ? `${restaurantName} · ${counterName ?? 'counter'}` : restaurantName;
+  const sourceName = counterId ? `${restaurantName} counter` : restaurantName;
   // ponytail: first 100 batches, oldest expiry first; page it if a restaurant ever holds more.
   const stockQuery = useQuery({
     enabled: Boolean(sourceId),
@@ -95,7 +96,9 @@ export function ReturnToStorePageClient() {
       : queryKeys.restaurantStock('return', restaurantId),
   });
   const rows = (stockQuery.data ?? []).map((stock) => {
-    const raw = quantities[stock.id] ?? '';
+    const raw =
+      quantities[stock.id] ??
+      (expiredParam === '1' && stock.status === 'EXPIRED' ? String(stock.availableQty) : '');
     const qty = Number(raw);
     const error =
       raw === ''
@@ -246,7 +249,7 @@ export function ReturnToStorePageClient() {
               <option value="">The restaurant</option>
               {(countersQuery.data ?? []).map((counter) => (
                 <option key={counter.id} value={counter.id}>
-                  {counter.counterName}
+                  {counter.posDeviceName ?? 'The counter'}
                 </option>
               ))}
             </Select>
@@ -288,6 +291,11 @@ export function ReturnToStorePageClient() {
                           </td>
                           <td className={cn(tableStyles.td, 'text-ds-text-2')}>
                             {formatDateOnly(stock.expiryDate)}
+                            {stock.status === 'EXPIRED' ? (
+                              <span className="block text-xs font-bold text-ds-status-bad-fg">
+                                Expired
+                              </span>
+                            ) : null}
                           </td>
                           <td className={cn(tableStyles.td, tableStyles.num, 'text-right')}>
                             {formatQuantity(stock.availableQty)}

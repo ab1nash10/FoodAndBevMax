@@ -493,6 +493,7 @@ export function UsersRolesPageClient() {
         <UserDialog
           noun="admin"
           onClose={() => setEditingUser(undefined)}
+          operatorRoles={(rolesQuery.data?.items ?? []).filter((role) => role.isAddOn)}
           roles={roles.filter((role) => isSuperAdmin || role.name !== SUPER_ADMIN_ROLE)}
           user={editingUser}
         />

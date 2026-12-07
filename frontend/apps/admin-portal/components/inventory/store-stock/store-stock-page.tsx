@@ -96,7 +96,7 @@ function ExpiryProgress({ date }: Readonly<{ date: string }>) {
 export function StoreStockPageClient() {
   const { isLoadingLocations, scopedHospitalId } = useLocationContext();
   // Phones show four of the nine columns; a row that spans them all has to say so.
-  const columns = useIsPhone() ? 4 : 9;
+  const columns = useIsPhone() ? 4 : 8;
   const [page, setPage] = useUrlNumberParam('page');
   const [limit, setLimit] = useListLimit(setPage);
   // Queries and the URL wait for a pause in typing; the box updates at once.
@@ -315,12 +315,9 @@ export function StoreStockPageClient() {
                   <span className="sr-only">Batches</span>
                 </th>
                 <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[15%]')}>Store</th>
-                <th className={cn(tableStyles.th, 'sm:w-[19%]')}>Item</th>
+                <th className={cn(tableStyles.th, 'sm:w-[28%]')}>Item</th>
                 <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[11%]')}>Category</th>
                 <th className={cn(tableStyles.th, 'w-20 text-right sm:w-[11%]')}>Available</th>
-                <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[9%] text-right')}>
-                  Reserved
-                </th>
                 <th className={cn(tableStyles.th, tableStyles.phoneHidden, 'w-[7%] text-right')}>
                   Batches
                 </th>
@@ -410,16 +407,6 @@ export function StoreStockPageClient() {
                             'text-right text-ds-text-2',
                           )}
                         >
-                          {formatQuantity(summary.totalReservedQty)}
-                        </td>
-                        <td
-                          className={cn(
-                            tableStyles.td,
-                            tableStyles.num,
-                            tableStyles.phoneHidden,
-                            'text-right text-ds-text-2',
-                          )}
-                        >
                           {summary.batchCount}
                         </td>
                         <td
@@ -459,7 +446,6 @@ export function StoreStockPageClient() {
                                       <th className={cn(tableStyles.th, 'text-right')}>
                                         Available
                                       </th>
-                                      <th className={cn(tableStyles.th, 'text-right')}>Reserved</th>
                                       <th className={tableStyles.th}>Status</th>
                                       <th className={tableStyles.th}>
                                         <span className="sr-only">Actions</span>
@@ -485,14 +471,6 @@ export function StoreStockPageClient() {
                                           )}
                                         >
                                           {formatQuantity(batch.availableQty)}
-                                        </td>
-                                        <td
-                                          className={cn(
-                                            'px-4 py-2.5 text-right text-ds-text-2',
-                                            tableStyles.num,
-                                          )}
-                                        >
-                                          {formatQuantity(batch.reservedQty)}
                                         </td>
                                         <td className="px-4 py-2.5">
                                           <StatusChip status={batch.status} />

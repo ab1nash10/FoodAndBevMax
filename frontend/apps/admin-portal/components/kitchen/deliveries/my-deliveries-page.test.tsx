@@ -12,9 +12,12 @@ vi.mock('@/components/auth-provider', () => import('@/test/auth'));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   organizationApi: {
+    cancelMachinePayment: vi.fn(),
+    getMachinePayment: vi.fn(),
     listMyDeliveries: vi.fn(),
     markOrderDelivered: vi.fn(),
     markOrderNotDelivered: vi.fn(),
+    startMachinePayment: vi.fn(),
   },
 }));
 
@@ -26,6 +29,7 @@ const order = (patch: Partial<Delivery>): Delivery => ({
   bedNumber: 'B',
   billNumber: null,
   channel: 'ROOM',
+  collect: null,
   deliveredAt: null,
   needsCode: false,
   id: 'o-1',
@@ -250,5 +254,91 @@ describe('when to ring', () => {
     // Given back, then given to them again.
     const givenBack = { ...ready, undeliveredReason: 'Patient not in room' };
     expect(newAlerts([givenBack], [ready])).toEqual([{ kind: 'ready', order: ready }]);
+  });
+});
+
+describe('a Pay later bill collected at the bed on the steward’s Pine Labs machine', () => {
+  const owing = order({ collect: { amount: 150, machineName: 'Ward EDC 1' } });
+  const payment = (status: 'CANCELLED' | 'PAID' | 'PENDING') => ({
+    amount: 150,
+    id: 'pay-1',
+    machineReference: '77001',
+    paidReference: null,
+    paymentMode: 'CARD' as const,
+    paymentUrl: '',
+    provider: 'PINELABS' as const,
+    status,
+  });
+
+  beforeEach(() => {
+    api.listMyDeliveries.mockReturnValue(reply([owing]));
+    api.getMachinePayment.mockReturnValue(reply({ collected: false, payment: null }));
+    api.startMachinePayment.mockReturnValue(
+      reply({ collected: false, payment: payment('PENDING') }),
+    );
+  });
+
+  it('asks for the payment first: Collect opens the order instead of Delivered', async () => {
+    const { user } = renderScreen(<MyDeliveriesPageClient />);
+
+    const readyList = await waitFor(() => section('Ready to take'));
+    expect(readyList.queryByRole('button', { name: 'Delivered' })).toBeNull();
+    await user.click(await readyList.findByRole('link', { name: 'Collect ₹150.00' }));
+
+    expect(await screen.findByText('Collect ₹150.00 on Ward EDC 1')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delivered' })).toBeNull();
+  });
+
+  it('sends it to the machine, waits for the guest, and opens Delivered once paid', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    at('/deliveries?order=o-1');
+    const { user } = renderScreen(<MyDeliveriesPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'Card' }));
+    expect(api.startMachinePayment).toHaveBeenCalledWith('o-1', 'CARD');
+    expect(
+      await screen.findByText('Waiting for the guest to pay on Ward EDC 1'),
+    ).toBeInTheDocument();
+
+    // Paid on the machine: collected onto the bill, and the order comes back with nothing due.
+    api.getMachinePayment.mockReturnValue(reply({ collected: true, payment: payment('PAID') }));
+    api.listMyDeliveries.mockReturnValue(reply([{ ...owing, collect: null }]));
+    act(() => {
+      vi.advanceTimersByTime(3_100);
+    });
+
+    expect(await screen.findByRole('button', { name: 'Delivered' })).toBeInTheDocument();
+  });
+
+  it('lets a waiting payment go, and says it was not paid', async () => {
+    at('/deliveries?order=o-1');
+    api.cancelMachinePayment.mockReturnValue(
+      reply({ collected: false, payment: payment('CANCELLED') }),
+    );
+    const { user } = renderScreen(<MyDeliveriesPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'UPI QR' }));
+    expect(api.startMachinePayment).toHaveBeenCalledWith('o-1', 'UPI');
+    await user.click(await screen.findByRole('button', { name: 'Cancel payment' }));
+
+    expect(api.cancelMachinePayment).toHaveBeenCalledWith('o-1');
+    expect(
+      await screen.findByText('Not paid on the machine. Try again, or the guest pays at the till.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Card' })).toBeEnabled();
+  });
+
+  it('says why it could not be sent, such as no shift open at the till', async () => {
+    at('/deliveries?order=o-1');
+    api.startMachinePayment.mockRejectedValue(
+      new Error('No shift is open at the Cafe till where this bill was made.'),
+    );
+    const { user } = renderScreen(<MyDeliveriesPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'Card' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No shift is open at the Cafe till where this bill was made.',
+    );
   });
 });

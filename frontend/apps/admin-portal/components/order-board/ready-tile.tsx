@@ -30,8 +30,6 @@ export function ReadyTile({ order }: Readonly<{ order: ReadyTileView }>) {
             <ServiceIcon className="h-[20px] w-[20px] shrink-0" type={order.serviceType} />
             <span className="truncate">{serviceLabels[order.serviceType]}</span>
           </p>
-        ) : order.counterName ? (
-          <p className="truncate text-ds-text-3">{order.counterName}</p>
         ) : null}
       </div>
     </li>

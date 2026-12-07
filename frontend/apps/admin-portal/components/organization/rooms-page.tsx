@@ -53,7 +53,7 @@ import { activeFilterToBoolean } from '@/components/organization/shared/utils';
 import { useToast } from '@/components/toast-provider';
 import { Field, Input, Panel, Select } from '@/components/ui';
 import { FilterSelect, Modal, SavedViewTabs } from '@/components/ui-controls';
-import { getApiErrorMessage, organizationApi } from '@/lib/api';
+import { getApiErrorMessage, organizationApi, publicOrganizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import {
   useOnScopeChange,
@@ -749,6 +749,17 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
     staleTime: 0,
   });
   const table = room?.restaurant ?? null;
+  // A bed's QR offers the restaurants at its location with In-room dining on, as the guest sees them.
+  const bedRestaurantsQuery = useQuery({
+    enabled: room !== null && !table,
+    queryFn: async () => (await publicOrganizationApi.getQrRoom(room!.id)).data,
+    queryKey: ['qr-room', room?.id],
+    // An inactive room's QR is refused: no names then, and no waiting on retries.
+    retry: false,
+    select: (qrRoom) => qrRoom.restaurants.map((restaurant) => restaurant.restaurantName),
+  });
+  const restaurantNames = table ? [table.restaurantName] : (bedRestaurantsQuery.data ?? []);
+  const restaurantList = new Intl.ListFormat('en-GB').format(restaurantNames);
   const url =
     room && originQuery.data
       ? (table ? tableOrderUrl : roomOrderUrl)(originQuery.data, room.id)
@@ -789,7 +800,7 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
     style.textContent =
       'body{align-items:center;display:flex;flex-direction:column;font-family:Arial,sans-serif;justify-content:center;min-height:90vh;text-align:center}img{height:72mm;width:72mm}h1{font-size:24pt;margin:12px 0 4px}p{font-size:12pt}';
     const heading = doc.createElement('h1');
-    heading.textContent = table ? `${table.restaurantName} · ${room.roomName}` : room.roomName;
+    heading.textContent = restaurantList ? `${restaurantList} · ${room.roomName}` : room.roomName;
     const picture = doc.createElement('img');
     picture.alt = `QR code for ${room.roomName}`;
     picture.src = image;
@@ -808,7 +819,9 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
       description={
         table
           ? `Scanned on a phone, it opens ${table.restaurantName}'s menu with this table filled in; the guest pays by UPI.`
-          : 'Scanned on a phone, it opens the menu with this room filled in; the guest pays by UPI.'
+          : restaurantList
+            ? `Scanned on a phone, it offers In-room dining from ${restaurantList} with this room filled in; the guest pays by UPI.`
+            : 'Scanned on a phone, it opens the menu with this room filled in; the guest pays by UPI.'
       }
       onClose={onClose}
       open={room !== null}
@@ -825,6 +838,15 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
             the menu. Switch it on in Restaurants.
           </p>
         ) : null}
+        {bedRestaurantsQuery.data?.length === 0 ? (
+          <p
+            className="rounded-xl bg-ds-status-pending-bg px-3 py-2.5 text-ds-status-pending-fg"
+            role="status"
+          >
+            No restaurant at this location has In-room dining on, so this QR has nothing to order
+            from. Switch it on in Restaurants.
+          </p>
+        ) : null}
         {image ? (
           <Image
             alt={`QR code for ${room?.roomName ?? 'room'}`}
@@ -839,7 +861,8 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
             {originQuery.isError ? getApiErrorMessage(originQuery.error) : 'Preparing QR…'}
           </p>
         )}
-        {url && image ? (
+        {/* Printing waits for the restaurant names that go on the sheet. */}
+        {url && image && !bedRestaurantsQuery.isLoading ? (
           <>
             <input
               aria-label="Ordering link"

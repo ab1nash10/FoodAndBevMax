@@ -23,6 +23,7 @@ interface FormValues {
   isActive: boolean;
   mobile: string;
   name: string;
+  operatorRoleId: string;
   roleId: string;
 }
 
@@ -34,6 +35,8 @@ function toFormValues(user: AccessUser | null): FormValues {
     isActive: user ? user.status === 'ACTIVE' : true,
     mobile: user?.mobile ?? '',
     name: user?.name ?? '',
+    // The main role comes first; an operator role held beside it after.
+    operatorRoleId: user?.roles.slice(1).find((role) => role.isAddOn)?.id ?? '',
     roleId: user?.roles[0]?.id ?? '',
   };
 }
@@ -63,12 +66,15 @@ function Toggle({
 export function UserDialog({
   noun = 'user',
   onClose,
+  operatorRoles = [],
   roles,
   user,
 }: Readonly<{
   /** What the person is called in the title and messages: "admin", "operator". */
   noun?: string;
   onClose: () => void;
+  /** The roles one of which may be held beside a main role that is not one of them. */
+  operatorRoles?: AccessRole[];
   roles: AccessRole[];
   user: AccessUser | null;
 }>) {
@@ -101,6 +107,8 @@ export function UserDialog({
   const contactLocked = Boolean(credentialsLockedUntil) || isSelf;
 
   const selectedRole = roles.find((role) => role.id === values.roleId);
+  // One operator role beside an admin-side role; never beside another operator role.
+  const offersOperatorRole = operatorRoles.length > 0 && selectedRole?.isAddOn === false;
   const scope = selectedRole?.locationScope;
   const isSingle = scope === 'SINGLE';
   // Only an ALL-scope role makes location selection meaningless. With no role chosen yet the
@@ -226,6 +234,10 @@ export function UserDialog({
       hospitalIds,
       mobile: values.mobile,
       name: values.name.trim(),
+      // Not offered (an operator role chosen as the main role): any held beside it comes off.
+      operatorRoleId: operatorRoles.length
+        ? (offersOperatorRole && values.operatorRoleId) || null
+        : undefined,
       roleId: values.roleId,
       status: values.isActive ? 'ACTIVE' : 'DISABLED',
     };
@@ -369,6 +381,23 @@ export function UserDialog({
               ))}
             </Select>
           </Field>
+
+          {offersOperatorRole ? (
+            <Field label="Operator role" name="operatorRoleId">
+              <Select
+                id="operatorRoleId"
+                onChange={(event) => update('operatorRoleId', event.target.value)}
+                value={values.operatorRoleId}
+              >
+                <option value="">None</option>
+                {operatorRoles.map((role) => (
+                  <option key={role.id} value={role.id}>
+                    {role.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
 
           {/* Required for an all-locations role; otherwise the first assigned location is the default. */}
           <Field label="Default location" name="location" required={scope === 'ALL'}>

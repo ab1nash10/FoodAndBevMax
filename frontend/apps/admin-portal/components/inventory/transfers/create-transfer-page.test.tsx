@@ -171,6 +171,23 @@ describe('a new transfer', () => {
     expect(screen.getByRole('status')).toHaveTextContent('All lines are within available stock.');
   });
 
+  it('sends no batch the storeman has not scanned in yet, and says why', async () => {
+    api.listStockBalances.mockReturnValue(page([riceStock[0]!, batch({ awaitingScan: true })]));
+    const { user } = renderScreen(<CreateTransferPageClient />);
+    await chooseRoute(user);
+    await addRice(user, '8');
+
+    // Only R-NEW can go: R-OLD waits for its scan.
+    const items = within(screen.getByRole('region', { name: 'Items' }));
+    expect(items.getByText(/^R-NEW · exp/)).toBeInTheDocument();
+    expect(items.getByText('10')).toBeInTheDocument();
+    expect(
+      items.getByText(
+        '1 batch at this store is not scanned in yet, so it cannot be sent. Scan it on its ERP GRN (Inventory → ERP GRNs).',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('will not send more than the store holds', async () => {
     const { user } = renderScreen(<CreateTransferPageClient />);
     await chooseRoute(user);

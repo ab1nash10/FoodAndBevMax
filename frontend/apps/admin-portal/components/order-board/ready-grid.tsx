@@ -1,3 +1,4 @@
+import { BellRing } from 'lucide-react';
 import { HOLD_MINUTES, type ReadyTileView } from '@/lib/order-board/rules';
 import { glass } from './board-header';
 import { ReadyTile } from './ready-tile';
@@ -24,9 +25,14 @@ export function ReadyHeading({ total }: Readonly<{ total: number }>) {
 export function ReadyEmpty() {
   return (
     <div className={`grid flex-1 place-items-center rounded-[40px] text-center ${glass}`}>
-      <div>
-        <p className="text-[44px] font-bold">Your number appears here</p>
-        <p className="mt-[12px] text-[26px] text-ds-text-3">the moment it is ready to collect</p>
+      <div className="flex flex-col items-center gap-[22px]">
+        <span className="grid h-[112px] w-[112px] place-items-center rounded-[36px] bg-ds-status-ok-bg text-ds-teal-text">
+          <BellRing aria-hidden="true" className="h-[56px] w-[56px]" strokeWidth={2} />
+        </span>
+        <div>
+          <p className="text-[48px] font-bold tracking-[-0.02em]">Your number appears here</p>
+          <p className="mt-[10px] text-[28px] text-ds-text-3">the moment it is ready to collect</p>
+        </div>
       </div>
     </div>
   );

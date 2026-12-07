@@ -8,15 +8,32 @@ import { OrderKeyButton } from '@/components/order-key-button';
 import { KioskCounterPicker } from '@/components/organization/kiosk-counter-picker';
 import { useToast } from '@/components/toast-provider';
 import { Panel, Select, Skeleton } from '@/components/ui';
+import { Modal } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { withBasePath } from '@/lib/base-path';
 import { restaurantDetailQuery } from '@/lib/detail-queries';
 import { queryKeys } from '@/lib/query-keys';
-import type { OrderSource, OrderStatus, RestaurantOrder } from '@aahar/api-client';
+import type {
+  OrderSource,
+  OrderStatus,
+  Restaurant,
+  RestaurantOrder,
+  StewardMachine,
+} from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, ExternalLink, MonitorSmartphone, RefreshCw, Tv, Undo2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import {
+  Copy,
+  ExternalLink,
+  KeyRound,
+  type LucideIcon,
+  MonitorSmartphone,
+  Printer,
+  RefreshCw,
+  Tv,
+  Undo2,
+} from 'lucide-react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 
 // The kitchen and the TV see a new order within this.
 const REFRESH_MS = 5000;
@@ -43,6 +60,13 @@ const sourceLabels: Record<OrderSource, string> = {
   QR: 'QR',
 };
 
+/**
+ * A room bill on Pay later, its payment still to be taken: its steward takes a Pine Labs machine
+ * to collect it at the bed (where the location has one set up), and it is delivered once paid.
+ */
+const payLaterDue = (order: RestaurantOrder) =>
+  order.channel === 'ROOM' && order.paymentMode === 'PAY_LATER' && !order.collectedAt;
+
 function minutesSince(iso: string, now: number): string {
   const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000));
 
@@ -62,115 +86,230 @@ function useNow(): number {
   return now;
 }
 
-function BoardLinkControls({ restaurantId }: Readonly<{ restaurantId: string }>) {
+/** One thing set up from the panel: its name, what it is for, and its buttons. */
+function Setting({
+  children,
+  description,
+  icon: Icon,
+  title,
+}: Readonly<{ children: ReactNode; description: string; icon: LucideIcon; title: string }>) {
+  const id = useId();
+
+  return (
+    <section
+      aria-labelledby={id}
+      className="flex gap-3.5 rounded-2xl border border-ds-border bg-ds-surface p-4"
+    >
+      <span
+        aria-hidden="true"
+        className="grid size-9 shrink-0 place-items-center rounded-xl bg-ds-primary-soft text-ds-link"
+      >
+        <Icon className="h-4 w-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h3 className="text-sm font-semibold text-ds-text" id={id}>
+          {title}
+        </h3>
+        <p className="mt-0.5 text-xs leading-relaxed text-ds-muted">{description}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">{children}</div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The restaurant's screens, set up once and then left alone: the TV board and the kiosk (one
+ * secret between them), the kitchen printer (its own, the user 2026-12-04) and the order key. In a
+ * side panel so the page itself is the orders (the user, 2026-12-05: the header was cluttered);
+ * nothing here is asked for until it opens.
+ */
+function ScreensPanel({
+  onClose,
+  restaurant,
+  restaurantId,
+}: Readonly<{ onClose: () => void; restaurant?: Restaurant; restaurantId: string }>) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const confirm = useConfirm();
-  const linkQuery = useQuery({
+  const boardQuery = useQuery({
     queryFn: async () =>
       (await organizationApi.getRestaurantBoardLink(restaurantId)).data.boardToken,
     queryKey: queryKeys.restaurantBoardLink(restaurantId),
     staleTime: Infinity,
   });
-  const resetMutation = useMutation({
+  const printerQuery = useQuery({
+    queryFn: async () =>
+      (await organizationApi.getRestaurantKitchenPrinterLink(restaurantId)).data.token,
+    queryKey: queryKeys.restaurantKitchenPrinterLink(restaurantId),
+    staleTime: Infinity,
+  });
+  const notReplaced = (error: unknown) =>
+    showToast({
+      description: getApiErrorMessage(error),
+      title: 'Link not replaced',
+      variant: 'error',
+    });
+  const newBoard = useMutation({
     mutationFn: async () =>
       (await organizationApi.getRestaurantBoardLink(restaurantId, true)).data.boardToken,
-    onError(error) {
-      showToast({
-        description: getApiErrorMessage(error),
-        title: 'Link not replaced',
-        variant: 'error',
-      });
-    },
+    onError: notReplaced,
     onSuccess(token) {
       queryClient.setQueryData(queryKeys.restaurantBoardLink(restaurantId), token);
       showToast({ description: 'The old TV link no longer works.', title: 'New TV link ready' });
     },
   });
-  const url = linkQuery.data
-    ? `${window.location.origin}${withBasePath(`/board/${restaurantId}?token=${linkQuery.data}`)}`
-    : null;
+  const newPrinter = useMutation({
+    mutationFn: async () =>
+      (await organizationApi.getRestaurantKitchenPrinterLink(restaurantId, true)).data.token,
+    onError: notReplaced,
+    onSuccess(token) {
+      queryClient.setQueryData(queryKeys.restaurantKitchenPrinterLink(restaurantId), token);
+      showToast({
+        description: 'The old kitchen printer link no longer prints.',
+        title: 'New kitchen printer link ready',
+      });
+    },
+  });
+  const link = (path: string, token: string | undefined) =>
+    token
+      ? `${window.location.origin}${withBasePath(`/${path}/${restaurantId}?token=${token}`)}`
+      : null;
+  const boardUrl = link('board', boardQuery.data);
   // The self-service kiosk opens with the same secret as the TV board.
-  const kioskUrl = linkQuery.data
-    ? `${window.location.origin}${withBasePath(`/kiosk/${restaurantId}?token=${linkQuery.data}`)}`
-    : null;
+  const kioskUrl = link('kiosk', boardQuery.data);
+  const printerUrl = link('kitchen-printer', printerQuery.data);
 
-  return (
-    <div className="flex flex-wrap items-center gap-2">
+  // Open, Copy link and (for a link of its own) New link: the same three in every section.
+  const buttons = (
+    url: string | null,
+    copied: { description: string; title: string },
+    renew?: { description: string; pending: boolean; run: () => void; title: string },
+  ) => (
+    <>
       <Button
         disabled={!url}
         onClick={() => url && window.open(url, '_blank', 'noopener')}
+        size="sm"
         type="button"
       >
-        <Tv aria-hidden="true" className="h-4 w-4" />
-        Open TV board
+        Open
         <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
       </Button>
       <Button
         disabled={!url}
         onClick={() => {
-          if (!url) return;
-          void navigator.clipboard
-            .writeText(url)
-            .then(() =>
-              showToast({ description: 'Open it in the TV’s browser.', title: 'TV link copied' }),
-            );
+          if (url) void navigator.clipboard.writeText(url).then(() => showToast(copied));
         }}
+        size="sm"
         type="button"
         variant="outline"
       >
         <Copy aria-hidden="true" className="h-4 w-4" />
         Copy link
       </Button>
-      <Button
-        disabled={!kioskUrl}
-        onClick={() => kioskUrl && window.open(kioskUrl, '_blank', 'noopener')}
-        type="button"
-        variant="outline"
-      >
-        <MonitorSmartphone aria-hidden="true" className="h-4 w-4" />
-        Open kiosk
-        <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
-      </Button>
-      <Button
-        aria-label="Copy kiosk link"
-        disabled={!kioskUrl}
-        onClick={() => {
-          if (!kioskUrl) return;
-          void navigator.clipboard.writeText(kioskUrl).then(() =>
-            showToast({
-              description: 'Open it full screen in the kiosk’s browser.',
-              title: 'Kiosk link copied',
-            }),
-          );
-        }}
-        size="icon"
-        title="Copy kiosk link"
-        type="button"
-        variant="outline"
-      >
-        <Copy aria-hidden="true" className="h-4 w-4" />
-      </Button>
-      <Button
-        disabled={!url || resetMutation.isPending}
-        onClick={() =>
-          void confirm({
-            confirmLabel: 'Make new link',
-            description: 'TV boards and kiosks using the current link will stop working.',
-            title: 'Make a new TV and kiosk link?',
-            tone: 'danger',
-          }).then((confirmed) => {
-            if (confirmed) resetMutation.mutate();
-          })
-        }
-        title="Make a new link and turn the current one off"
-        type="button"
-        variant="ghost"
-      >
-        <RefreshCw aria-hidden="true" className="h-4 w-4" />
-        New link
-      </Button>
-    </div>
+      {renew ? (
+        <Button
+          disabled={!url || renew.pending}
+          onClick={() =>
+            void confirm({
+              confirmLabel: 'Make new link',
+              description: renew.description,
+              title: renew.title,
+              tone: 'danger',
+            }).then((confirmed) => {
+              if (confirmed) renew.run();
+            })
+          }
+          size="sm"
+          title="Make a new link and turn the current one off"
+          type="button"
+          variant="ghost"
+        >
+          <RefreshCw aria-hidden="true" className="h-4 w-4" />
+          New link
+        </Button>
+      ) : null}
+    </>
+  );
+
+  return (
+    <Modal
+      description="Set up once on each device: open its link there, or copy it across."
+      onClose={onClose}
+      open
+      side
+      title="Screens & links"
+    >
+      <div className="space-y-3">
+        <Setting
+          description="Order numbers being made and ready to collect, on the TV by the counter."
+          icon={Tv}
+          title="TV board"
+        >
+          {buttons(
+            boardUrl,
+            { description: 'Open it in the TV’s browser.', title: 'TV link copied' },
+            {
+              description: 'TV boards and kiosks using the current link will stop working.',
+              pending: newBoard.isPending,
+              run: () => newBoard.mutate(),
+              title: 'Make a new TV and kiosk link?',
+            },
+          )}
+        </Setting>
+        <Setting
+          description="Guests order and pay here. It shares the TV board’s link."
+          icon={MonitorSmartphone}
+          title="Kiosk"
+        >
+          {buttons(kioskUrl, {
+            description: 'Open it full screen in the kiosk’s browser.',
+            title: 'Kiosk link copied',
+          })}
+          {/* The kiosk takes paid orders only once a counter is picked, and while its shift is open. */}
+          {restaurant ? (
+            <KioskCounterPicker
+              className="mt-2 basis-full"
+              key={restaurant.id}
+              restaurant={restaurant}
+            />
+          ) : null}
+        </Setting>
+        <Setting
+          description="Prints each new order’s ticket, from Chrome on the computer the kitchen printer is set up on."
+          icon={Printer}
+          title="Kitchen printer"
+        >
+          {buttons(
+            printerUrl,
+            {
+              description: 'Open it in Chrome on the computer the kitchen printer is set up on.',
+              title: 'Kitchen printer link copied',
+            },
+            {
+              description: 'The kitchen printer using the current link will stop printing.',
+              pending: newPrinter.isPending,
+              run: () => newPrinter.mutate(),
+              title: 'Make a new kitchen printer link?',
+            },
+          )}
+        </Setting>
+        <Setting
+          description="Lets other apps (QR ordering, outside kiosks) send orders here. Shown once; a new key turns the old one off."
+          icon={KeyRound}
+          title="Order key"
+        >
+          <OrderKeyButton
+            issue={async () =>
+              (await organizationApi.issueRestaurantOrderKey(restaurantId)).data.apiKey
+            }
+            label="Order key"
+            name={restaurant?.restaurantName ?? 'this restaurant'}
+            usage="lets this restaurant's kiosks, QR ordering and other apps send orders here"
+          />
+        </Setting>
+      </div>
+    </Modal>
   );
 }
 
@@ -179,6 +318,7 @@ type Steward = { employeeCode: string; id: string; name: string };
 function OrderCard({
   canUpdate,
   isPending,
+  machines,
   now,
   onMove,
   onSteward,
@@ -188,8 +328,10 @@ function OrderCard({
 }: Readonly<{
   canUpdate: boolean;
   isPending: boolean;
-  /** Set when the user may give orders to stewards. */
-  onSteward?: (stewardId: string | null) => void;
+  /** The location's Pine Labs machines a steward may carry (none set up: the till collects). */
+  machines: StewardMachine[];
+  /** Set when the user may give orders to stewards; machineId for a Pay later bill still due. */
+  onSteward?: (stewardId: string | null, machineId?: string) => void;
   stewards: Steward[];
   next?: { label: string; status: OrderStatus };
   now: number;
@@ -199,6 +341,14 @@ function OrderCard({
   const confirm = useConfirm();
   // Someone answers for every room delivery: Delivered waits for a steward.
   const needsSteward = order.channel === 'ROOM' && next?.status === 'COLLECTED' && !order.stewardId;
+  // A Pay later bill still due goes with the Pine Labs machine its steward collects it on.
+  const takesMachine = payLaterDue(order) && machines.length > 0;
+  const [picked, setPicked] = useState<string | null>(null);
+  const machineId =
+    picked ?? order.stewardMachineId ?? (machines.length === 1 ? machines[0]!.id : '');
+  // Given with a machine, it is delivered once paid (on the machine, or at the till).
+  const unpaid =
+    next?.status === 'COLLECTED' && payLaterDue(order) && Boolean(order.stewardMachineId);
 
   return (
     <li className="rounded-md border border-ds-border bg-ds-surface p-3 shadow-sm">
@@ -247,25 +397,64 @@ function OrderCard({
           Couldn’t deliver: {order.undeliveredReason}. Give it to a steward again or cancel it.
         </p>
       ) : null}
-      {/* Stewards take orders to rooms; a counter order is picked up and needs none. */}
-      {order.channel !== 'ROOM' ? null : onSteward ? (
-        <label className="mt-2 flex items-center gap-2 text-xs font-semibold text-ds-text-3">
-          Steward
-          <Select
-            aria-label={`Steward for order ${order.orderNumber}`}
-            className="h-8 min-w-0 flex-1 text-xs"
-            disabled={isPending}
-            onChange={(event) => onSteward(event.target.value || null)}
-            value={order.stewardId ?? ''}
-          >
-            <option value="">None</option>
-            {stewards.map((steward) => (
-              <option key={steward.id} value={steward.id}>
-                {steward.name} ({steward.employeeCode})
-              </option>
-            ))}
-          </Select>
-        </label>
+      {/* Stewards take orders to rooms; a counter order is picked up and needs none. Given to one
+          from In kitchen on (the user, 2026-12-05), not while it waits in Active; Ready keeps the
+          picker for an order a steward brought back. */}
+      {order.channel !== 'ROOM' || order.status === 'PLACED' ? null : onSteward ? (
+        <div className="mt-2 space-y-1.5">
+          {takesMachine ? (
+            <label className="flex items-center gap-2 text-xs font-semibold text-ds-text-3">
+              Machine
+              <Select
+                aria-label={`Pine Labs machine for order ${order.orderNumber}`}
+                className="h-8 min-w-0 flex-1 text-xs"
+                disabled={isPending}
+                onChange={(event) => {
+                  const id = event.target.value;
+
+                  setPicked(id);
+                  // Given already: the steward took another machine, saved at once.
+                  if (order.stewardId && id) onSteward(order.stewardId, id);
+                }}
+                value={machineId}
+              >
+                <option value="">Choose…</option>
+                {machines.map((machine) => (
+                  <option key={machine.id} value={machine.id}>
+                    {machine.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          ) : null}
+          <label className="flex items-center gap-2 text-xs font-semibold text-ds-text-3">
+            Steward
+            <Select
+              aria-label={`Steward for order ${order.orderNumber}`}
+              className="h-8 min-w-0 flex-1 text-xs"
+              disabled={isPending || (takesMachine && !machineId)}
+              onChange={(event) => {
+                const stewardId = event.target.value || null;
+
+                if (takesMachine && stewardId) onSteward(stewardId, machineId);
+                else onSteward(stewardId);
+              }}
+              value={order.stewardId ?? ''}
+            >
+              <option value="">None</option>
+              {stewards.map((steward) => (
+                <option key={steward.id} value={steward.id}>
+                  {steward.name} ({steward.employeeCode})
+                </option>
+              ))}
+            </Select>
+          </label>
+          {takesMachine && !machineId ? (
+            <p className="text-xs text-ds-text-3">
+              Pick the Pine Labs machine first: the steward collects the bill on it.
+            </p>
+          ) : null}
+        </div>
       ) : order.stewardName ? (
         <p className="mt-2 text-xs text-ds-text-3">
           Steward: <span className="font-semibold text-ds-text">{order.stewardName}</span>
@@ -275,10 +464,10 @@ function OrderCard({
         <div className="mt-3 flex flex-wrap gap-2">
           {next ? (
             <Button
-              disabled={isPending || needsSteward}
+              disabled={isPending || needsSteward || unpaid}
               onClick={() => onMove(next.status)}
               size="sm"
-              title={needsSteward ? 'Choose a steward first' : undefined}
+              title={needsSteward ? 'Choose a steward first' : unpaid ? 'Not paid yet' : undefined}
               type="button"
             >
               {next.status === 'COLLECTED' && order.channel === 'ROOM'
@@ -291,6 +480,11 @@ function OrderCard({
           {needsSteward ? (
             <p className="basis-full text-xs text-ds-text-3">
               Choose a steward first: they take it to the room.
+            </p>
+          ) : unpaid ? (
+            <p className="basis-full text-xs text-ds-text-3">
+              Not paid yet: the steward collects it on their Pine Labs machine, or the till collects
+              it.
             </p>
           ) : null}
           {order.status === 'READY' ? (
@@ -361,9 +555,26 @@ export function OrderBoard({
     queryKey: queryKeys.restaurantOrders('stewards', restaurantId),
     staleTime: 60_000,
   });
+  // Asked only while a Pay later room bill waits to be collected.
+  const machinesQuery = useQuery({
+    enabled: canAssign && orders.some(payLaterDue),
+    queryFn: async () => (await organizationApi.listStewardMachines(restaurantId)).data,
+    queryKey: queryKeys.restaurantOrders('steward-machines', restaurantId),
+    staleTime: 60_000,
+  });
   const stewardMutation = useMutation({
-    mutationFn: ({ id, stewardId }: { id: string; stewardId: string | null }) =>
-      organizationApi.setOrderSteward(id, stewardId),
+    mutationFn: ({
+      id,
+      machineId,
+      stewardId,
+    }: {
+      id: string;
+      machineId?: string;
+      stewardId: string | null;
+    }) =>
+      machineId
+        ? organizationApi.setOrderSteward(id, stewardId, machineId)
+        : organizationApi.setOrderSteward(id, stewardId),
     onError(error) {
       showToast({
         description: getApiErrorMessage(error),
@@ -412,12 +623,14 @@ export function OrderBoard({
                     (stewardMutation.isPending && stewardMutation.variables?.id === order.id)
                   }
                   key={order.id}
+                  machines={machinesQuery.data ?? []}
                   next={column.next}
                   now={now}
                   onMove={(status) => moveMutation.mutate({ id: order.id, status })}
                   onSteward={
                     canAssign
-                      ? (stewardId) => stewardMutation.mutate({ id: order.id, stewardId })
+                      ? (stewardId, machineId) =>
+                          stewardMutation.mutate({ id: order.id, machineId, stewardId })
                       : undefined
                   }
                   order={order}
@@ -440,35 +653,28 @@ export function RestaurantOrdersPageClient({ restaurantId }: Readonly<{ restaura
   const restaurantName = restaurantQuery.data?.restaurantName;
   // Names the record crumb: Restaurants > <name> > Orders.
   useBreadcrumbLabel(restaurantId, restaurantName);
+  const [screensOpen, setScreensOpen] = useState(false);
 
   return (
     <div className="space-y-5">
       <AppPageHeader
         action={
           hasPermission('RESTAURANT_UPDATE') ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <BoardLinkControls restaurantId={restaurantId} />
-              <OrderKeyButton
-                issue={async () =>
-                  (await organizationApi.issueRestaurantOrderKey(restaurantId)).data.apiKey
-                }
-                label="Order key"
-                name={restaurantName ?? 'this restaurant'}
-                usage="lets this restaurant's kiosks, QR ordering and other apps send orders here"
-              />
-            </div>
+            <Button onClick={() => setScreensOpen(true)} type="button" variant="outline">
+              <MonitorSmartphone aria-hidden="true" className="h-4 w-4" />
+              Screens & links
+            </Button>
           ) : null
         }
-        description="Every order placed for this restaurant (POS, kiosk, QR or any other app), as the kitchen prepares it. Pending and ready order numbers also show on the restaurant's TV board."
+        description="Every order for this restaurant (till, kiosk, QR or another app), as the kitchen works it."
         eyebrow={restaurantName ?? 'Restaurant'}
         title="Orders"
       />
-      {hasPermission('RESTAURANT_UPDATE') && restaurantQuery.data ? (
-        // The kiosk takes paid orders only once a counter is picked, and while its shift is open.
-        <KioskCounterPicker
-          className="max-w-xl"
-          key={restaurantQuery.data.id}
+      {screensOpen ? (
+        <ScreensPanel
+          onClose={() => setScreensOpen(false)}
           restaurant={restaurantQuery.data}
+          restaurantId={restaurantId}
         />
       ) : null}
 

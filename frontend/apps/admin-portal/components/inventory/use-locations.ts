@@ -55,7 +55,7 @@ export function useLocationNames(
       ]),
       ...(names?.counters ?? []).map((counter): [string, string] => [
         counter.id,
-        `${counter.restaurant.restaurantName} · ${counter.counterName}`,
+        `${counter.restaurant.restaurantName} counter`,
       ]),
     ]);
 

@@ -311,7 +311,7 @@ export function KitchenStockPageClient() {
                   </span>
                 </span>
               ),
-              className: 'sm:w-[20%]',
+              className: 'sm:w-[31%]',
               header: 'Item',
               key: 'item',
             },
@@ -323,14 +323,6 @@ export function KitchenStockPageClient() {
               header: 'Available qty',
               key: 'available',
               sort: 'availableQty',
-            },
-            {
-              align: 'end',
-              cell: (stock) => stock.reservedQty.toFixed(3),
-              cellClassName: cn(tableStyles.num, 'text-ds-text-3'),
-              className: cn(tableStyles.phoneHidden, 'w-[11%]'),
-              header: 'Reserved qty',
-              key: 'reserved',
             },
             {
               cell: (stock) => formatDateOnly(stock.businessDate),

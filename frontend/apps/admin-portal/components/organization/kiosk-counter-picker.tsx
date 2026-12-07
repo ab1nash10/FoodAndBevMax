@@ -24,7 +24,7 @@ const words = {
  * counter has a shift open, and go into that shift's takings. None: the kiosk is off.
  */
 export function KioskCounterPicker({
-  className = 'mt-5',
+  className = '',
   restaurant,
 }: Readonly<{ className?: string; restaurant: Restaurant }>) {
   const { hasPermission } = useAuth();
@@ -66,10 +66,8 @@ export function KioskCounterPicker({
   const id = 'kiosk-counter';
 
   return (
-    <div
-      className={`${className} grid gap-2 rounded-[24px] border border-ds-border bg-ds-surface p-4 sm:p-5`}
-    >
-      <label className="text-sm font-bold text-ds-text" htmlFor={id}>
+    <div className={`${className} grid gap-2`}>
+      <label className="text-xs font-semibold text-ds-text-3" htmlFor={id}>
         {words.label}
       </label>
       <Select
@@ -84,7 +82,7 @@ export function KioskCounterPicker({
         <option value="">{words.none}</option>
         {(countersQuery.data ?? []).map((counter) => (
           <option key={counter.id} value={counter.id}>
-            {counter.counterName} ({counter.counterCode})
+            {counter.posDeviceName ?? 'The counter'}
           </option>
         ))}
       </Select>

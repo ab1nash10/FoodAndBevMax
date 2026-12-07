@@ -18,6 +18,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     closeGrnEntry: vi.fn(),
     listGrnEntries: vi.fn(),
     runGrnEntry: vi.fn(),
+    scanGrnBatch: vi.fn(),
     setGrnEntryRerun: vi.fn(),
   },
 }));
@@ -48,6 +49,7 @@ const row = (patch: Partial<GrnEntryRow>): GrnEntryRow => ({
   rejection_reason: null,
   requisition: null,
   row_id: 'row-1',
+  scanned_at: '2026-11-18T09:30:00.000Z',
   supplier: 'V-100',
   transaction_number: 'TX-2',
   transaction_qty: 10,
@@ -67,6 +69,7 @@ const done: GrnEntry = {
   store_code: 'MS',
   store_id: 'store-1',
   store_name: 'Main Store',
+  to_scan: 0,
   totals: { accepted_qty: 10, pending_qty: 0, rejected_qty: 0, transaction_qty: 10 },
   transaction_number: 'TX-2',
   verified_at: '2026-11-18T09:00:00.000Z',
@@ -77,7 +80,16 @@ const done: GrnEntry = {
 const waiting: GrnEntry = {
   ...done,
   grn_No: 'ERP-1',
-  rows: [row({ accepted_qty: 4, flag: 1, grn_No: 'ERP-1', pending_qty: 6, row_id: 'row-2' })],
+  rows: [
+    row({
+      accepted_qty: 4,
+      flag: 1,
+      grn_No: 'ERP-1',
+      pending_qty: 6,
+      row_id: 'row-2',
+      scanned_at: null,
+    }),
+  ],
   status: 'PENDING',
   totals: { accepted_qty: 4, pending_qty: 6, rejected_qty: 0, transaction_qty: 10 },
   transaction_number: 'TX-1',
@@ -95,6 +107,7 @@ const closed: GrnEntry = {
       rejected_qty: 2,
       rejection_reason: 'Sold at the café',
       row_id: 'row-3',
+      scanned_at: null,
       transaction_qty: 5,
     }),
   ],
@@ -104,12 +117,27 @@ const closed: GrnEntry = {
   verified_by: { employeeCode: 'E1', name: 'Asha' },
 };
 
+/** Goods in the storeman has still to scan: B-1 waits, B-2 is scanned. */
+const unscanned: GrnEntry = {
+  ...done,
+  grn_No: 'ERP-4',
+  rows: [
+    row({ grn_No: 'ERP-4', row_id: 'row-4', scanned_at: null }),
+    row({ batch: 'B-2', grn_No: 'ERP-4', row_id: 'row-5' }),
+  ],
+  to_scan: 1,
+  transaction_number: 'TX-4',
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   at('/inventory/erp-grns');
   atLocation(ppg);
   signedIn(['GRN_VIEW', 'GRN_POST']);
-  api.listGrnEntries.mockReturnValue(page([waiting, done, closed]));
+  api.listGrnEntries.mockReturnValue(page([waiting, done, closed, unscanned]));
+  api.scanGrnBatch.mockReturnValue(
+    reply({ grn: unscanned, scanned: { already: false, batch: 'B-1', item_name: 'Rice' } }),
+  );
   api.runGrnEntry.mockReturnValue(reply(waiting));
   api.setGrnEntryRerun.mockReturnValue(reply({ ...waiting, rerun_active: false }));
   api.closeGrnEntry.mockReturnValue(reply(closed));
@@ -314,6 +342,102 @@ describe('ERP GRNs', () => {
       'placeholder',
       'GRN or transaction number',
     );
+  });
+
+  it('counts the batches of a delivery the storeman has still to scan', async () => {
+    renderScreen(<ErpGrnsPageClient />);
+
+    const row = (await screen.findByRole('button', { name: 'ERP-4' })).closest('tr')!;
+    expect(within(row).getByText('1 to scan')).toBeInTheDocument();
+    const scanned = screen.getByRole('button', { name: 'ERP-2' }).closest('tr')!;
+    expect(within(scanned).queryByText(/to scan/)).toBeNull();
+  });
+
+  it('marks each batch coming in as scanned or not', async () => {
+    const { panel } = await open('ERP-4');
+
+    expect(
+      within(panel.getByRole('listitem', { name: 'Batch B-1' })).getByText('Not scanned'),
+    ).toBeVisible();
+    expect(
+      within(panel.getByRole('listitem', { name: 'Batch B-2' })).getByText('Scanned'),
+    ).toBeVisible();
+    expect(panel.getByText(/cannot leave the store/)).toBeInTheDocument();
+  });
+
+  it('ticks a batch off with the barcode gun: the code it types, then Enter', async () => {
+    const { panel, user } = await open('ERP-4');
+    const box = panel.getByRole('textbox', { name: 'Scan a batch' });
+
+    expect(box).toHaveFocus();
+    await user.type(box, ']C101089012345678901710B-1{Enter}');
+    await waitFor(() =>
+      expect(api.scanGrnBatch).toHaveBeenCalledWith(
+        'ERP-4',
+        ']C101089012345678901710B-1',
+        undefined,
+      ),
+    );
+    expect(await panel.findByRole('status')).toHaveTextContent('Batch B-1 of Rice scanned in.');
+    // Ready for the next pack.
+    expect(box).toHaveValue('');
+  });
+
+  it('says when a batch was scanned before', async () => {
+    api.scanGrnBatch.mockReturnValue(
+      reply({ grn: unscanned, scanned: { already: true, batch: 'B-2', item_name: 'Rice' } }),
+    );
+    const { panel, user } = await open('ERP-4');
+
+    await user.type(panel.getByRole('textbox', { name: 'Scan a batch' }), 'b-2{Enter}');
+    expect(await panel.findByRole('status')).toHaveTextContent(
+      'Batch B-2 of Rice was already scanned in.',
+    );
+  });
+
+  it('asks which item when the batch number is on more than one, then scans that one', async () => {
+    api.scanGrnBatch.mockReturnValueOnce(
+      reply({
+        choices: [
+          { itemId: 'item-dal', itemName: 'Dal' },
+          { itemId: 'item-rice', itemName: 'Rice' },
+        ],
+        grn: unscanned,
+      }),
+    );
+    const { panel, user } = await open('ERP-4');
+
+    await user.type(panel.getByRole('textbox', { name: 'Scan a batch' }), 'B-1{Enter}');
+    const choices = await panel.findByRole('group', { name: 'Which item is it?' });
+    await user.click(within(choices).getByRole('button', { name: 'Rice' }));
+    await waitFor(() =>
+      expect(api.scanGrnBatch).toHaveBeenLastCalledWith('ERP-4', 'B-1', 'item-rice'),
+    );
+    expect(await panel.findByRole('status')).toHaveTextContent('Batch B-1 of Rice scanned in.');
+    expect(panel.queryByRole('group', { name: 'Which item is it?' })).toBeNull();
+  });
+
+  it('shows why a scan was refused', async () => {
+    api.scanGrnBatch.mockRejectedValue(
+      new Error(
+        'Batch X-9 is not on GRN ERP-4. Ask the ERP team to correct the GRN, or scan the right pack.',
+      ),
+    );
+    const { panel, user } = await open('ERP-4');
+
+    await user.type(panel.getByRole('textbox', { name: 'Scan a batch' }), 'X-9{Enter}');
+    expect(await panel.findByRole('alert')).toHaveTextContent('Batch X-9 is not on GRN ERP-4.');
+  });
+
+  it('has no scan box for a reverse, or for someone who may not post GRNs', async () => {
+    const reverse = await open('ERP-1');
+    expect(reverse.panel.queryByRole('textbox', { name: 'Scan a batch' })).toBeNull();
+    reverse.unmount();
+
+    signedIn(['GRN_VIEW']);
+    const { panel } = await open('ERP-4');
+    expect(panel.queryByRole('textbox', { name: 'Scan a batch' })).toBeNull();
+    expect(panel.getByText('Not scanned')).toBeInTheDocument();
   });
 
   it('shows what a closed reverse wrote off, why and by whom', async () => {

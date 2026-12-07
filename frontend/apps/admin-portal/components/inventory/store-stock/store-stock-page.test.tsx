@@ -30,7 +30,6 @@ const paneer: StoreStockSummary = {
       availableQty: 7.5,
       batchNumber: 'P-1',
       expiryDate: '2099-01-10',
-      reservedQty: 0,
       status: 'AVAILABLE',
       stockBalanceId: 'sb-1',
     },
@@ -38,7 +37,6 @@ const paneer: StoreStockSummary = {
       availableQty: 0,
       batchNumber: 'P-0',
       expiryDate: '2099-01-01',
-      reservedQty: 0,
       status: 'OUT_OF_STOCK',
       stockBalanceId: 'sb-0',
     },
@@ -56,7 +54,6 @@ const paneer: StoreStockSummary = {
   storeId: 'store-1',
   storeName: 'Main Store',
   totalAvailableQty: 7.5,
-  totalReservedQty: 2,
 };
 
 beforeEach(() => {
@@ -86,7 +83,7 @@ const listRequests = () =>
     .filter((query) => query?.limit !== 0);
 
 describe('store stock', () => {
-  it('shows each item’s store, category, available and reserved quantity and status', async () => {
+  it('shows each item’s store, category, available quantity and status', async () => {
     renderScreen(<StoreStockPageClient />);
 
     const row = (await screen.findByText('Paneer')).closest('tr')!;
@@ -96,6 +93,8 @@ describe('store stock', () => {
     expect(within(row).getByText('7.500')).toBeInTheDocument();
     expect(within(row).getByText('Readymade')).toBeInTheDocument();
     expect(within(row).getByText('Available')).toBeInTheDocument();
+    // Nothing reserves stock, so there is no Reserved column (it only ever showed 0).
+    expect(screen.queryByText('Reserved')).toBeNull();
     expect(listRequests()[0]).toMatchObject({ hospitalId: ppg.id, locationType: 'STORE' });
   });
 
@@ -108,6 +107,7 @@ describe('store stock', () => {
     expect(screen.getByText('Batch-wise stock')).toBeInTheDocument();
     expect(screen.getByText('P-1')).toBeInTheDocument();
     expect(screen.getByText('P-0')).toBeInTheDocument();
+    expect(screen.queryByText('Reserved')).toBeNull();
     expect(screen.getByRole('button', { name: 'Collapse batches' })).toHaveAttribute(
       'aria-expanded',
       'true',

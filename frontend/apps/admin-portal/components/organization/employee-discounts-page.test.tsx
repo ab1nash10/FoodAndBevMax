@@ -167,7 +167,7 @@ describe('Employee discounts', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Sat' }));
     await user.click(within(dialog).getByRole('button', { name: 'Sun' }));
     await user.click(within(dialog).getByRole('checkbox', { name: /Special timings/ }));
-    // Time boxes take a whole value at once, as a browser's time picker gives it.
+    // A typed time is taken as soon as it reads as one.
     fireEvent.change(within(dialog).getByLabelText(/From/), { target: { value: '22:00' } });
     fireEvent.change(within(dialog).getByLabelText(/To/), { target: { value: '06:00' } });
     await user.click(within(dialog).getByRole('button', { name: 'Create discount' }));

@@ -39,6 +39,7 @@ const role = (
 ): AccessRole => ({
   description: null,
   id,
+  isAddOn: false,
   isOperator: false,
   locationScope,
   name,
@@ -48,6 +49,10 @@ const superAdmin = role('r-super', 'Super Admin', 'ALL');
 const storeManager = role('r-store', 'Store Manager', 'MULTI');
 const cashier = role('r-cash', 'Cashier', 'SINGLE');
 const roles = [superAdmin, storeManager, cashier];
+// Held beside another role, on the Operator role field.
+const pos = { ...role('r-pos', 'Restaurant/POS Operator', 'SINGLE'), isAddOn: true };
+const delivery = { ...role('r-del', 'Delivery Operator', 'SINGLE'), isAddOn: true };
+const operatorRoles = [pos, delivery];
 
 const place = (id: string, code: string, name: string) =>
   ({ hospitalCode: code, hospitalName: name, id, isActive: true }) as HospitalSummary;
@@ -343,5 +348,63 @@ describe('editing a user', () => {
 
     expect(screen.getByText('No locations added yet.')).toBeInTheDocument();
     expect(field(/^Default location/)).toHaveValue('');
+  });
+});
+
+describe('the operator role beside the main role', () => {
+  it('adds Restaurant/POS Operator to a Store Manager', async () => {
+    const { user } = renderScreen(
+      <UserDialog onClose={onClose} operatorRoles={operatorRoles} roles={roles} user={null} />,
+    );
+    await fillNewUser(user);
+    await user.selectOptions(field(/^Default location/), 'h-ppg');
+    await user.selectOptions(field(/^Operator role/), 'Restaurant/POS Operator');
+
+    await user.click(screen.getByRole('button', { name: 'Add user' }));
+
+    expect(userApi.createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ operatorRoleId: 'r-pos', roleId: 'r-store' }),
+    );
+  });
+
+  it('offers none beside an operator role, and drops the one held when the main role becomes one', async () => {
+    const both: AccessUser = { ...asha, roles: [storeManager, pos] };
+    const { user } = renderScreen(
+      <UserDialog
+        onClose={onClose}
+        operatorRoles={operatorRoles}
+        roles={[...roles, delivery]}
+        user={both}
+      />,
+    );
+    expect(field(/^Operator role/)).toHaveValue('r-pos');
+
+    await user.selectOptions(field(/^Role/), 'Delivery Operator');
+
+    expect(screen.queryByLabelText(/^Operator role/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(userApi.updateUser).toHaveBeenCalledWith(
+      'u-asha',
+      expect.objectContaining({ operatorRoleId: null, roleId: 'r-del' }),
+    );
+  });
+
+  it('takes the operator role off with None', async () => {
+    const { user } = renderScreen(
+      <UserDialog
+        onClose={onClose}
+        operatorRoles={operatorRoles}
+        roles={roles}
+        user={{ ...asha, roles: [storeManager, pos] }}
+      />,
+    );
+
+    await user.selectOptions(field(/^Operator role/), 'None');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(userApi.updateUser).toHaveBeenCalledWith(
+      'u-asha',
+      expect.objectContaining({ operatorRoleId: null, roleId: 'r-store' }),
+    );
   });
 });

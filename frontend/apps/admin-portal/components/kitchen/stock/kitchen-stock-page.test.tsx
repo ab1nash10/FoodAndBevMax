@@ -29,7 +29,6 @@ const stock = (patch: Partial<StockBalance>): StockBalance =>
     id: 'ks-1',
     item: { id: 'i-1', itemCode: 'DAL', itemName: 'Dal', type: 'VEG' },
     location: { code: 'MK', id: 'k-1', name: 'Main Kitchen', type: 'KITCHEN' },
-    reservedQty: 2,
     status: 'AVAILABLE',
     updatedAt: '2026-11-18T06:00:00.000Z',
     ...patch,
@@ -40,7 +39,6 @@ const rice = stock({
   availableQty: 0,
   id: 'ks-2',
   item: { id: 'i-2', itemCode: 'RICE', itemName: 'Rice' } as StockBalance['item'],
-  reservedQty: 0,
   status: 'OUT_OF_STOCK',
 });
 
@@ -75,7 +73,8 @@ describe('kitchen stock', () => {
     const dalRow = (await screen.findByText('Dal')).closest('tr')!;
     expect(within(dalRow).getAllByText('Main Kitchen')[0]).toBeInTheDocument();
     expect(within(dalRow).getByText('12.500')).toBeInTheDocument();
-    expect(within(dalRow).getByText('2.000')).toBeInTheDocument();
+    // Nothing reserves stock, so there is no Reserved column (it only ever showed 0).
+    expect(screen.queryByText(/Reserved/)).toBeNull();
     expect(within(dalRow).getByText('Available')).toBeInTheDocument();
     expect(
       within(screen.getByText('Rice').closest('tr')!).getByText('Out of stock'),

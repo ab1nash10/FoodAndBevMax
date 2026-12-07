@@ -9,7 +9,6 @@ import { BoardCanvas } from './board-canvas';
 import { BoardFooter } from './board-footer';
 import { BoardHeader } from './board-header';
 import { BoardMessage } from './board-message';
-import { HowItWorks } from './how-it-works';
 import { NowReadyBanner } from './now-ready-banner';
 import { PreparingGrid } from './preparing-grid';
 import { ReadyEmpty, ReadyGrid, ReadyHeading } from './ready-grid';
@@ -70,17 +69,8 @@ export function OrderBoard({ demo, restaurantId, sound, theme, token }: Readonly
     ) : (
       <BoardMessage icon={LoaderCircle} title="Loading orders…" />
     );
-  } else if (orders.length === 0) {
-    body = feed.isOpen ? (
-      <BoardMessage
-        detail="Order at the kiosk or counter. Your number appears here while it is prepared."
-        icon={ScanLine}
-        title="No orders right now"
-        tone="ready"
-      >
-        <HowItWorks className="w-[880px] text-left" />
-      </BoardMessage>
-    ) : (
+  } else if (orders.length === 0 && !feed.isOpen) {
+    body = (
       <BoardMessage
         detail={feed.opensAt ? `Opens at ${formatTime(feed.opensAt)}` : 'See you next time.'}
         icon={Moon}
@@ -89,7 +79,9 @@ export function OrderBoard({ demo, restaurantId, sound, theme, token }: Readonly
     );
   } else {
     body = (
-      // Ready gets the wider side: it is where people look for their number.
+      // Ready gets the wider side: it is where people look for their number. With no orders yet
+      // the board keeps this layout, each side saying what will show there, so the first order
+      // lands in place.
       <main className="grid min-h-0 flex-1 grid-cols-[1.48fr_1fr] gap-[28px] px-[56px] pb-[22px] pt-[6px]">
         <section aria-label="Ready to collect" className="flex min-h-0 flex-col gap-[22px]">
           <ReadyHeading total={view.readyTotal} />
@@ -125,7 +117,7 @@ export function OrderBoard({ demo, restaurantId, sound, theme, token }: Readonly
           slotLabel={feed ? (feed.isOpen ? feed.slotName : 'Closed') : undefined}
         />
         {body}
-        <BoardFooter helpCounterName={feed?.helpCounterName} />
+        <BoardFooter />
         {reconnecting && feed ? <ReconnectingBadge /> : null}
       </div>
     </BoardCanvas>

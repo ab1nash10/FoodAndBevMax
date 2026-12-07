@@ -586,7 +586,6 @@ function CountersNow({ sales }: Readonly<{ sales: Sales }>) {
           <table className={cn(tableStyles.table, 'min-w-[620px]')}>
             <thead className={tableStyles.head}>
               <tr>
-                <th className={tableStyles.th}>Counter</th>
                 <th className={tableStyles.th}>Restaurant</th>
                 <th className={tableStyles.th}>Cashier</th>
                 <th className={tableStyles.th}>Shift since</th>
@@ -599,9 +598,8 @@ function CountersNow({ sales }: Readonly<{ sales: Sales }>) {
               {sales.counters.map((counter) => (
                 <tr className="border-t border-ds-divider" key={counter.counterId}>
                   <td className={cn(tableStyles.td, 'font-semibold text-ds-text')}>
-                    {counter.counterName}
+                    {counter.restaurantName}
                   </td>
-                  <td className={cn(tableStyles.td, 'text-ds-text-2')}>{counter.restaurantName}</td>
                   <td className={cn(tableStyles.td, 'text-ds-text-2')}>{counter.cashier ?? '–'}</td>
                   <td className={cn(tableStyles.td, 'text-ds-muted tabular-nums')}>
                     {counter.openedAt ? timeOf(counter.openedAt) : '–'}
