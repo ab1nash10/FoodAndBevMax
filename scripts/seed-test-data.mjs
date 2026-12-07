@@ -535,8 +535,7 @@ for (const [index, h] of hospitals.entries()) {
       if (menus.some((row) => row.restaurantId === restaurant.id && row.itemId === id)) continue;
       await write(`  menu ${entry.name}`, 'POST', '/restaurant-menus', {
         accompaniments: entry.with ?? null,
-        availableFrom: entry.from ?? null,
-        availableTo: entry.to ?? null,
+        availableTimes: entry.from ? [`${entry.from}-${entry.to}`] : [],
         categoryId: category,
         gstPercent: entry.gst,
         isDiscountable: entry.discountable ?? true,

@@ -10,8 +10,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    # This PC only: on every interface, the hospital network could reach the database.
     ports:
-      - '${POSTGRES_PORT:-5433}:5432'
+      - '127.0.0.1:${POSTGRES_PORT:-5433}:5432'
     restart: unless-stopped
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -24,8 +25,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    # This PC only: Redis has no password, and it holds sign-in codes and sessions.
     ports:
-      - '${REDIS_PORT:-6379}:6379'
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
     restart: unless-stopped
     volumes:
       - redis_data:/data

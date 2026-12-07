@@ -104,11 +104,20 @@ COPY --from=pruner /app/tsconfig.base.json ./tsconfig.base.json
 # then dies at startup with MODULE_NOT_FOUND.
 RUN pnpm -r build
 
+# ---- AWS's RDS certificate authorities -------------------------------------------------
+# The database connection checks the server's certificate (prisma-adapter.ts), and RDS's is
+# signed by AWS's own authority, which Node does not trust by default. Both images below add it
+# through NODE_EXTRA_CA_CERTS. Owned by node: a file fetched by ADD is readable by its owner only.
+FROM scratch AS rds-ca
+ADD https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /rds-global-bundle.pem
+
 # ---- migration tooling image ---------------------------------------------------------
 # Carries the Prisma CLI, the schema, the migrations and the seed scripts. Used by the
 # migration and seed Jobs.
 FROM base AS migrate
 ENV NODE_ENV=production
+COPY --from=rds-ca --chown=node:node /rds-global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/rds-global-bundle.pem
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/prisma ./prisma
@@ -132,6 +141,8 @@ CMD ["pnpm", "db:deploy"]
 FROM base AS runner
 ARG SERVICE
 ENV NODE_ENV=production
+COPY --from=rds-ca --chown=node:node /rds-global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/rds-global-bundle.pem
 # The workspace layout is preserved on purpose. pnpm resolves a package's dependencies
 # through its own node_modules, which symlinks into the root store, so flattening the
 # service into / would break every runtime import.

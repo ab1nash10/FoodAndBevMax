@@ -10,6 +10,10 @@ config:
     # REQUIRED: the UAT site's own https origin, e.g. https://aahar-uat.example.com
     corsOrigins: ''
 
+portal:
+  # Not dev's address: QR codes print https://<ingress.host> below.
+  publicOrigin: ''
+
 ingress:
   # Its own load-balancer group, so its HTTPS redirect cannot affect apps in other groups.
   groupName: uat-external

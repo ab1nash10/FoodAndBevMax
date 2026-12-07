@@ -58,10 +58,10 @@ const screens = {
     'ORG/dashboard/location-names',
     'ORG/dashboard/records?fromDate={from14}&hospitalId={h}',
     'ORG/transfers?hospitalId={h}&limit=50&sortBy=createdAt&sortOrder=asc&status=PENDING_ACKNOWLEDGEMENT',
-    'ORG/grns?hospitalId={h}&limit=20&sortBy=createdAt&sortOrder=asc&status=DRAFT',
+    'ORG/grn-entries?hospitalId={h}&limit=20&status=PENDING',
     'ORG/kitchen-productions?hospitalId={h}&limit=20&sortBy=createdAt&sortOrder=asc&status=DRAFT',
     'ORG/transfers?hospitalId={h}&limit=6&sortBy=updatedAt&sortOrder=desc',
-    'ORG/grns?hospitalId={h}&limit=6&sortBy=updatedAt&sortOrder=desc',
+    'ORG/grn-entries?hospitalId={h}&limit=6',
     'ORG/kitchen-productions?hospitalId={h}&limit=6&sortBy=updatedAt&sortOrder=desc',
     'ORG/stock-balances?hospitalId={h}&limit=20&sortBy=expiryDate&sortOrder=asc&status=NEAR_EXPIRY',
     'ORG/dashboard/setup?hospitalId={h}',
@@ -71,7 +71,7 @@ const screens = {
     'ORG/store-stock/levels?hospitalId={h}',
     'ORG/store-stock/movements?days=14&hospitalId={h}',
     'ORG/restaurant-stock?hospitalId={h}&limit=5&status=OUT_OF_STOCK',
-    'ORG/grns?fromDate={d}&hospitalId={h}&limit=10',
+    'ORG/grn-entries?hospitalId={h}&limit=10&receivedFrom={d}',
     'ORG/transfers?fromDate={d}&hospitalId={h}&limit=10',
   ],
   transfers: [
@@ -89,14 +89,8 @@ const screens = {
       '&status=CANCELLED',
     ].map((s) => `ORG/transfers?destinationType=RESTAURANT&hospitalId={h}&limit=0${s}`),
   ],
-  grns: [
-    'ORG/hospitals?isActive=true&limit=100&sortBy=hospitalName&sortOrder=asc',
-    'ORG/stores?hospitalId={h}&isActive=true&limit=100&sortBy=storeName&sortOrder=asc',
-    'ORG/grns?hospitalId={h}&limit=10&page=1&sortBy=createdAt&sortOrder=desc',
-    ...['', '&status=DRAFT', '&status=POSTED_TO_STOCK', '&status=CANCELLED'].map(
-      (s) => `ORG/grns?hospitalId={h}&limit=0${s}`,
-    ),
-  ],
+  // 2026-12-05: goods come in only by ERP GRN (/grn-entries); the in-app /grns screens are gone.
+  grns: ['ORG/grn-entries?hospitalId={h}&limit=25&page=1'],
   stockLevels: ['ORG/store-stock/levels?hospitalId={h}'],
   storeStock: [
     'ORG/hospitals?isActive=true&limit=100&sortBy=hospitalName&sortOrder=asc',
@@ -209,7 +203,6 @@ const screens = {
 // locations (no /hospitals call).
 if (!OLD) {
   const tabCounts = {
-    grns: 'ORG/grns?hospitalId={h}&limit=0&statusCounts=true',
     productions: 'ORG/kitchen-productions?hospitalId={h}&limit=0&statusCounts=true',
     transfers: 'ORG/transfers?destinationType=RESTAURANT&hospitalId={h}&limit=0&statusCounts=true',
     // 2026-10-28: the remaining list screens.

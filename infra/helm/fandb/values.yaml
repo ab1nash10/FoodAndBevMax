@@ -121,6 +121,9 @@ portal:
   tagPrefix: admin-portal
   port: 3000
   replicas: 1
+  # The address printed in restaurant, room and table QR codes (they carry the board token).
+  # Pinned so it never follows a request's Host header; defaults to https://<ingress.host>.
+  publicOrigin: https://k8s-devexternal-e58b3c8396-903158879.ap-south-1.elb.amazonaws.com
 
 # Path-based routing on the shared ALB. An ALB cannot strip a prefix the way an NGINX
 # ingress can, so the pods serve under basePath themselves and the rules below match it.
