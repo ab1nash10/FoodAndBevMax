@@ -21,6 +21,7 @@ type Client = typeof ApiModule.organizationApi;
 // The API calls the screen makes, each a typed stand-in.
 const api = vi.hoisted(() => ({
   createPosDevice: vi.fn<Client['createPosDevice']>(),
+  endPosShiftWithoutTill: vi.fn<Client['endPosShiftWithoutTill']>(),
   listHospitals: vi.fn<Client['listHospitals']>(),
   listLegalEntities: vi.fn<Client['listLegalEntities']>(),
   listPosDevices: vi.fn<Client['listPosDevices']>(),
@@ -63,6 +64,7 @@ const asha = {
 
 const device = (overrides: Partial<PosDevice> = {}): PosDevice => ({
   code: 'POS-01',
+  counters: [],
   createdAt: '2026-11-01T05:00:00Z',
   deletedAt: null,
   hasActiveTillKey: true,
@@ -101,6 +103,60 @@ beforeEach(() => {
 });
 
 describe('the POS Devices tab', () => {
+  it('shows each restaurant its till bills at, and the shift open there, never a counter name', async () => {
+    const billing = {
+      counterCode: 'POS-01',
+      counterName: 'Billing 1',
+      hasTill: true,
+      id: 'c-1',
+      isActive: true,
+      openShift: { id: 's-1', openedAt: '2026-12-04T04:30:00Z', openedByName: 'Asha Verma' },
+      restaurant: { restaurantName: 'Cafe Max' },
+      restaurantId: cafe.id,
+    };
+    api.listPosDevices.mockImplementation(() => page([device({ counters: [billing] })]));
+    signedIn([...all, 'POS_DAY_CLOSE']);
+    renderScreen(<PosDevicesTab />);
+
+    const row = (await screen.findByText('Front Till')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('Cafe Max')).toBeInTheDocument();
+    expect(within(row).queryByText(/Billing 1/)).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Restaurants' })).toBeInTheDocument();
+    expect(within(row).getByText('Shift open')).toBeInTheDocument();
+    expect(within(row).getByText(/Asha Verma · since/)).toBeInTheDocument();
+    // Its till ends it there.
+    expect(within(row).queryByRole('button', { name: 'End shift' })).not.toBeInTheDocument();
+  });
+
+  it('a shift no till can end is ended here, by those who close days', async () => {
+    const stuck = {
+      counterCode: 'POS-01',
+      counterName: 'Billing 1',
+      hasTill: false,
+      id: 'c-1',
+      isActive: true,
+      openShift: { id: 's-1', openedAt: '2026-12-04T04:30:00Z', openedByName: 'Asha Verma' },
+      restaurant: { restaurantName: 'Cafe Max' },
+      restaurantId: cafe.id,
+    };
+    api.listPosDevices.mockImplementation(() =>
+      page([device({ counters: [stuck], hasActiveTillKey: false })]),
+    );
+    const { user, unmount } = renderScreen(<PosDevicesTab />);
+
+    const row = (await screen.findByText('Front Till')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('No till to end it')).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'End shift' })).not.toBeInTheDocument();
+    unmount();
+
+    signedIn([...all, 'POS_DAY_CLOSE']);
+    renderScreen(<PosDevicesTab />);
+    await user.click(await screen.findByRole('button', { name: 'End shift' }));
+    expect(
+      screen.getByRole('dialog', { name: 'End Asha Verma’s shift at Cafe Max?' }),
+    ).toBeInTheDocument();
+  });
+
   it('lists devices with their restaurants, entity, host name, users and print switches', async () => {
     api.listPosDevices.mockImplementation(() => page([device()]));
     renderScreen(<PosDevicesTab />);
@@ -203,7 +259,7 @@ describe('the POS Devices tab', () => {
       within(dialog).getByRole('textbox', { name: 'User 1’s computer name' }),
       'PPG-DESK-7',
     );
-    await user.click(within(dialog).getByRole('switch', { name: 'KOT Print' }));
+    await user.click(within(dialog).getByRole('switch', { name: 'KOT print' }));
     await user.click(within(dialog).getByRole('button', { name: 'Add POS device' }));
 
     await waitFor(() =>

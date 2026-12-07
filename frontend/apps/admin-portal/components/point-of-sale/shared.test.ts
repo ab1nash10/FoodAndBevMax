@@ -2,7 +2,14 @@ import { strict as assert } from 'node:assert';
 import type { PosBill, PosBillLine } from '@aahar/api-client';
 import { beforeEach, test, vi } from 'vitest';
 import { printHtml } from '@/lib/print';
-import { counterLabel, formatMoney, printBill, printKot, upiPayLink } from './shared';
+import {
+  counterLabel,
+  formatMoney,
+  printBill,
+  printKot,
+  printWhenPaid,
+  upiPayLink,
+} from './shared';
 
 // Printing is swapped for a spy so the printed HTML can be read; the QR is its link as text.
 vi.mock('@/lib/print', async (original) => ({
@@ -109,10 +116,10 @@ test('money is rupees with two decimals and Indian grouping; nothing reads as ze
   assert.equal(formatMoney(undefined), '₹0.00');
 });
 
-test('a counter is named with its restaurant', () => {
+test('a counter is shown by its restaurant alone, never by its own name', () => {
   assert.equal(
     counterLabel({ counterName: 'Counter 1', restaurant: { restaurantName: 'Cafe' } } as never),
-    'Cafe · Counter 1',
+    'Cafe',
   );
 });
 
@@ -132,10 +139,11 @@ test('the invoice lists lines at their price before discount, marking undiscount
   const { body, title } = printed();
   assert.equal(title, 'INV/0007');
   assert.match(body, /TAX INVOICE/);
+  assert.ok(!body.includes('Counter 1'));
   // Two Cokes: rate 130, price 260 (234 taxable + 26 discount); the name is escaped.
   assert.match(
     body,
-    /Coke &lt;can&gt;<\/span> x 2<\/td><td>996331<\/td><td class="num">₹130\.00<\/td><td class="num">₹260\.00/,
+    /Coke &lt;can&gt;<\/span> x 2<\/td><td class="code">996331<\/td><td class="num">₹130\.00<\/td><td class="num">₹260\.00/,
   );
   assert.ok(body.includes('<th>HSN/SAC</th>'));
   assert.match(body, /Red Bull\*<\/span> x 1/);
@@ -199,12 +207,19 @@ test('the invoice QR is GST’s B2C dynamic QR, written as the previous POS prin
   assert.match(qrText(printed().body) ?? '', /&pn=Cafe %26 Co&tn=/);
 });
 
-test('with no UPI ID or bank account yet, the invoice prints a dummy QR that pays no one', async () => {
+test('with no UPI ID or bank account yet, the QR is the invoice alone, as the previous POS printed it', async () => {
+  // Decoded from the user's Mohali invoice MAXMOH/00130152 (2026-12-04): no upi:// link and no
+  // payee fields, so no app offers to pay it.
   await printBill(bill({ restaurant: { ...bill().restaurant, upiId: null } }));
   const text = qrText(printed().body) ?? '';
 
-  assert.ok(text.startsWith('upi://pay?pa=&pn=Cafe&tn=GSTIN of Supplier:07AAACM1234A1Z5,'));
-  assert.ok(text.includes("Supplier UPI ID:,Payee's Bank A/C number:,Payee's Account IFSC:,"));
+  assert.ok(text.startsWith('pn=Cafe&tn=GSTIN of Supplier:07AAACM1234A1Z5,GSTIN of Recipient:,'));
+  assert.ok(
+    text.endsWith(
+      'Unique Invoice Reference Number:,SGST2.5%:4.93,CGST2.5%:4.93&am=441.00&cu=INR&mode=01',
+    ),
+  );
+  assert.ok(!text.includes('upi://') && !text.includes('pa=') && !text.includes('UPI ID'));
 });
 
 test('the header: India time, issuer, and a UPI QR for the total, with no caption or board box', async () => {
@@ -282,7 +297,7 @@ test('a complimentary (IHC) bill prints as the in-house consumption slip: quanti
   assert.ok(body.includes('Memo No. #INV/0007'));
   assert.ok(body.includes('Order #'));
   assert.ok(body.includes('<div>UID &amp; Name: E100 | Vicky</div>'));
-  assert.ok(body.includes('<div>POS: Counter 1</div>'));
+  assert.ok(!body.includes('Counter 1'));
   assert.ok(body.includes('<div>Instruction: Symposium</div>'));
   assert.ok(body.includes('<div>Customer Name: Himanshu Chhabra (Staff)</div>'));
   assert.ok(body.includes('<div>Department: Human Resources</div>'));
@@ -323,9 +338,40 @@ test('the order slip has the order number, room and bed, lines with notes, and i
   printKot(bill({ bedNumber: '4', instructions: 'Less spicy', roomNumber: '512' }));
   const { body, title } = printed();
   assert.equal(title, 'Order A 12');
+  assert.ok(!body.includes('Counter 1'));
   assert.ok(body.includes('ROOM 512 / BED 4'));
   assert.ok(body.includes('<span class="qty">2 x</span><span>Coke &lt;can&gt;</span>'));
   assert.ok(body.includes('Sandwich<span class="note">— no onion</span>'));
   assert.ok(body.includes('<div>Operator ID: E100</div>'));
   assert.ok(body.includes('Note: Less spicy'));
+});
+
+const titles = () => vi.mocked(printHtml).mock.calls.map(([title]) => title);
+
+test('a paid bill prints by itself as its till is set: the bill, then a moment after it the KOT', async () => {
+  vi.useFakeTimers();
+  try {
+    printWhenPaid(bill(), { printInvoice: true, printKot: true });
+    await vi.advanceTimersByTimeAsync(0);
+    assert.deepEqual(titles(), ['INV/0007']);
+    // One at a time: a printer handed two at once can drop one.
+    await vi.advanceTimersByTimeAsync(1500);
+    assert.deepEqual(titles(), ['INV/0007', 'Order A 12']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('the KOT alone when that is all the till prints; nothing unpaid, nothing with both off', async () => {
+  printWhenPaid(bill(), { printInvoice: false, printKot: true });
+  assert.deepEqual(titles(), ['Order A 12']);
+  vi.mocked(printHtml).mockClear();
+
+  // A Pay later bill is not paid yet: its buttons print it when wanted.
+  printWhenPaid(bill({ paymentMode: 'PAY_LATER' }), { printInvoice: true, printKot: true });
+  printWhenPaid(bill(), { printInvoice: false, printKot: false });
+  // The till's settings not known yet: nothing rather than a guess.
+  printWhenPaid(bill(), undefined);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(titles(), []);
 });

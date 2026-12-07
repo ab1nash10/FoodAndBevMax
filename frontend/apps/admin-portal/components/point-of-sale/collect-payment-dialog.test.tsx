@@ -128,7 +128,7 @@ describe('collecting a Pay later bill at the till', () => {
     renderScreen(<CollectPaymentDialog bill={bill} onClose={vi.fn()} onCollected={vi.fn()} />);
 
     expect(
-      await dialog().findByText('Open a shift at Counter 1 before collecting a payment.'),
+      await dialog().findByText('Open a shift at Cafe Max before collecting a payment.'),
     ).toBeInTheDocument();
     expect(dialog().queryByRole('button', { name: /Collect ₹/ })).not.toBeInTheDocument();
   });

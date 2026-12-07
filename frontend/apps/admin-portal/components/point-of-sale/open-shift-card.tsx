@@ -14,7 +14,7 @@ const dayAndTime = new Intl.DateTimeFormat('en-IN', {
 export function whereToEndIt(shift: PosOwnShift) {
   return shift.hasTill
     ? 'End it on that counter’s till, then come back here.'
-    : 'That counter has no till, so it can’t be ended there. Ask an admin to end it under POS & payment machines → Counters.';
+    : 'That counter has no till, so it can’t be ended there. Ask an admin to end it under POS & payment machines, on its POS device.';
 }
 
 /** "28 Oct, 1:10 pm · 6 days" */
@@ -40,8 +40,6 @@ export function OpenShiftCard({
         <strong className="text-ds-text">{heading}</strong> {lead}
       </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3.5 gap-y-0.5">
-        <dt>Counter</dt>
-        <dd className="font-semibold text-ds-text">{shift.counterName}</dd>
         <dt>Restaurant</dt>
         <dd className="font-semibold text-ds-text">{shift.restaurantName}</dd>
         <dt>Open since</dt>

@@ -37,8 +37,7 @@ const counter = {
 } as PosCounter;
 
 const item = (patch: Partial<PosMenuItem>): PosMenuItem => ({
-  availableFrom: null,
-  availableTo: null,
+  availableTimes: [],
   category: { categoryName: 'Snacks', id: 'c1', sortOrder: 1 },
   daysOfWeek: [],
   foodType: 'VEG',
@@ -51,6 +50,7 @@ const item = (patch: Partial<PosMenuItem>): PosMenuItem => ({
   itemCode: 'VS01',
   itemId: 'i1',
   itemName: 'Veg Sandwich',
+  itemType: 'READYMADE',
   menuItemCode: 'M-VS01',
   preparationTimeMinutes: null,
   price: 100,
@@ -61,8 +61,7 @@ const item = (patch: Partial<PosMenuItem>): PosMenuItem => ({
 const items = [
   item({}),
   item({
-    availableFrom: '07:00:00',
-    availableTo: '10:30:00',
+    availableTimes: ['07:00-10:30', '19:00-22:00'],
     category: { categoryName: 'Breakfast', id: 'c0', sortOrder: 0 },
     daysOfWeek: ['MONDAY', 'TUESDAY'],
     id: 'm2',
@@ -109,7 +108,9 @@ describe('the counter menu', () => {
     expect(rowOf('Veg Sandwich')).toHaveTextContent(
       '₹100.005%InclusiveAll day · Every dayNot trackedOn sale now',
     );
-    expect(rowOf('Poha')).toHaveTextContent('5%Extra07:00 – 10:30 · Mon, Tue0Not now');
+    expect(rowOf('Poha')).toHaveTextContent(
+      '5%Extra07:00 – 10:30, 19:00 – 22:00 · Mon, Tue0Not now',
+    );
     expect(rowOf('Thali')).toHaveTextContent('No price');
     expect(rowOf('Thali')).toHaveTextContent('Sold out');
   });

@@ -113,6 +113,28 @@ describe('bills kept on the till', () => {
     expect(within(dialog).getByText(/Discarded at/)).toBeInTheDocument();
   });
 
+  // The till gave the payment to the bill when it queued it: the server lists it to refund.
+  it('says where a discarded bill’s online payment goes', async () => {
+    kept(
+      queued('a', {
+        error: 'Item out of stock',
+        payload: { ...queued('a').payload, onlinePaymentId: 'pay-1', paymentMode: 'UPI' },
+      }),
+    );
+    const { user } = renderScreen(<Till />);
+
+    await user.click(screen.getByRole('button', { name: '1 needs attention' }));
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Unsent bills' })).getByRole('button', {
+        name: 'Discard',
+      }),
+    );
+
+    expect(screen.getByRole('dialog', { name: 'Discard this ₹210.00 bill?' })).toHaveTextContent(
+      'The guest paid online for it: refund it from the refund list in Orders & reports.',
+    );
+  });
+
   // Sent under this session, a bill would land in this cashier's shift, not the one who took it.
   it('leaves another cashier’s bills for them: listed by name, never sent or discarded here', async () => {
     kept(

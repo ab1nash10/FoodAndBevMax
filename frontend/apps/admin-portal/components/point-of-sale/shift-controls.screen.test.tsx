@@ -132,7 +132,7 @@ describe('opening a shift', () => {
 
     const card = screen.getByRole('status');
     expect(card).toHaveTextContent('You still have a shift open at another counter.');
-    expect(card).toHaveTextContent('Counter 2');
+    expect(card).not.toHaveTextContent('Counter 2');
     expect(card).toHaveTextContent('Juice Bar');
     expect(card).toHaveTextContent('That counter has no till, so it can’t be ended there.');
     expect(screen.getByRole('button', { name: 'Open shift' })).toBeDisabled();

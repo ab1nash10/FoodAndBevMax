@@ -120,7 +120,7 @@ export function CollectPaymentDialog({
           </p>
         ) : !shiftOpen ? (
           <p className="text-sm text-ds-text-2">
-            Open a shift at {counter.counterName} before collecting a payment.
+            Open a shift at {counter.restaurant.restaurantName} before collecting a payment.
           </p>
         ) : (
           <div className="space-y-3">

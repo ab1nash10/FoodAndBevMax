@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ApiClientError,
+  type KitchenTicket,
   type OrderChannel,
   type PaymentMode,
   type PosBill,
@@ -138,8 +139,9 @@ export function usePosCounter() {
   return { counter, counters, query, setCounterId };
 }
 
-export function counterLabel(counter: Pick<PosCounter, 'counterName' | 'restaurant'>): string {
-  return `${counter.restaurant.restaurantName} · ${counter.counterName}`;
+/** A counter on screen is its restaurant: its own name stays in the backend. */
+export function counterLabel(counter: Pick<PosCounter, 'restaurant'>): string {
+  return counter.restaurant.restaurantName;
 }
 
 export function CounterPicker({
@@ -186,8 +188,8 @@ export function NoCounter({ isLoading }: Readonly<{ isLoading: boolean }>) {
       <Receipt className="mx-auto h-8 w-8 text-ds-muted" />
       <p className="mt-3 font-semibold text-ds-text">No counter to bill at</p>
       <p className="mx-auto mt-1 max-w-md text-sm text-ds-muted">
-        Counters are set up under POS &amp; Payment Machines → Counters. Ask an admin to add one for
-        this location, or pick another location in the header.
+        A till bills at its POS device’s counter in each restaurant it serves. Ask an admin to set
+        one up under POS &amp; payment machines, or pick another location in the header.
       </p>
     </div>
   );
@@ -307,7 +309,8 @@ const qrDate = new Intl.DateTimeFormat('en-GB', {
  * The invoice's QR: GST's dynamic QR for a B2C invoice, written as the previous POS printed it. A
  * UPI link to pay the total, whose note carries the invoice: supplier GSTIN, number, date, value,
  * item count, main HSN (the line of highest taxable value, as the e-invoice QR has it), the payee
- * and the GST split. With no UPI ID or bank account yet it is a dummy: no payee, so no app pays it.
+ * and the GST split. With no UPI ID or bank account yet it is the invoice alone, as the old POS
+ * printed Mohali's (MAXMOH/00130152): no upi:// link and no payee fields, so no app offers to pay.
  */
 function invoiceQrText(bill: PosBill, issuer: ReturnType<typeof billIssuer>): string {
   // Spaces, commas, colons and "%" stay as they are, as on the old POS; only "&" and "#", which
@@ -327,9 +330,13 @@ function invoiceQrText(bill: PosBill, issuer: ReturnType<typeof billIssuer>): st
     `No. of Items:${bill.lines.length}`,
     `HSN Code:${main?.hsnCode ?? ''}`,
     'Unique Invoice Reference Number:',
-    `Supplier UPI ID:${upiId}`,
-    `Payee's Bank A/C number:${bill.restaurant.accountNumber ?? ''}`,
-    `Payee's Account IFSC:${bill.restaurant.ifscCode ?? ''}`,
+    ...(upiId
+      ? [
+          `Supplier UPI ID:${upiId}`,
+          `Payee's Bank A/C number:${bill.restaurant.accountNumber ?? ''}`,
+          `Payee's Account IFSC:${bill.restaurant.ifscCode ?? ''}`,
+        ]
+      : []),
     ...gstByRate(bill).flatMap(({ amount, rate }) => [
       `SGST${rate / 2}%:${(amount / 2).toFixed(2)}`,
       `CGST${rate / 2}%:${(amount / 2).toFixed(2)}`,
@@ -338,7 +345,9 @@ function invoiceQrText(bill: PosBill, issuer: ReturnType<typeof billIssuer>): st
   // The payee's short name: "Max Super Speciality Hospital, Vaishali", without "(A Unit Of …)".
   const payee = issuer.name.replace(/\s*\([^)]*\)\s*$/, '');
 
-  return `upi://pay?pa=${field(upiId)}&pn=${field(payee)}&tn=${field(note)}&am=${bill.grandTotal.toFixed(2)}&cu=INR&mode=01`;
+  const invoice = `pn=${field(payee)}&tn=${field(note)}&am=${bill.grandTotal.toFixed(2)}&cu=INR&mode=01`;
+
+  return upiId ? `upi://pay?pa=${field(upiId)}&${invoice}` : invoice;
 }
 
 /**
@@ -352,6 +361,11 @@ export async function printBill(bill: PosBill) {
     return;
   }
 
+  printHtml(bill.billNumber, await invoiceBody(bill));
+}
+
+/** The tax invoice's printed body (printBill): also the QR guest's own copy on their phone. */
+export async function invoiceBody(bill: PosBill): Promise<string> {
   const issuer = billIssuer(bill);
   const placed = new Date(bill.placedAt);
   // Error correction L, as the old POS's: a higher level packs ~470 characters too finely for 42 mm.
@@ -368,7 +382,7 @@ export async function printBill(bill: PosBill) {
     .map((line, index) => {
       const listPrice = line.taxableAmount + line.discountAmount;
 
-      return `<tr><td>${index + 1}.</td><td><span class="name">${escapeHtml(line.itemName)}${line.isDiscountable ? '' : '*'}</span> x ${line.quantity}${line.note ? `<small>${escapeHtml(line.note)}</small>` : ''}</td><td>${escapeHtml(line.hsnCode ?? '')}</td><td class="num">${formatMoney(listPrice / line.quantity)}</td><td class="num">${formatMoney(listPrice)}</td></tr>`;
+      return `<tr><td>${index + 1}.</td><td><span class="name">${escapeHtml(line.itemName)}${line.isDiscountable ? '' : '*'}</span> x ${line.quantity}${line.note ? `<small>${escapeHtml(line.note)}</small>` : ''}</td><td class="code">${escapeHtml(line.hsnCode ?? '')}</td><td class="num">${formatMoney(listPrice / line.quantity)}</td><td class="num">${formatMoney(listPrice)}</td></tr>`;
     })
     .join('');
   const taxes = gstByRate(bill)
@@ -385,7 +399,7 @@ export async function printBill(bill: PosBill) {
   const payment = bill.paymentMode
     ? `${paymentModeLabels[bill.paymentMode]}${manual ? ' (Manual)' : ''}`
     : null;
-  const body = `
+  return `
 ${qr ? `<div class="qr"><img alt="" src="${qr}"></div>` : ''}
 <h1 class="title">TAX INVOICE</h1>
 ${bill.status === 'CANCELLED' ? '<p class="c" style="margin-top:4px"><span class="tag">*** CANCELLED ***</span></p>' : ''}
@@ -398,7 +412,6 @@ ${facts([
   ['Time', siteTime.format(placed).toUpperCase()],
   ['Date', siteDate.format(placed)],
   ['UID', bill.cashierCode],
-  ['POS', bill.counter.counterName],
   ['KOT No', bill.kotNumber],
   ['Table', bill.tableName],
   [
@@ -412,7 +425,7 @@ ${facts([
   ['Place of Supply', bill.hospital.state],
 ])}
 <hr>
-<table class="items"><colgroup><col style="width:8%"><col style="width:38%"><col style="width:18%"><col style="width:18%"><col style="width:18%"></colgroup><thead><tr><th>SN</th><th>ITEM x QTY</th><th>HSN/SAC</th><th class="num">RATE</th><th class="num">PRICE</th></tr></thead><tbody>${lines}</tbody></table>
+<table class="items invoice-lines"><thead><tr><th>SN</th><th>ITEM x QTY</th><th>HSN/SAC</th><th class="num">RATE</th><th class="num">PRICE</th></tr></thead><tbody>${lines}</tbody></table>
 <hr>
 <table class="totals">
 ${row('SUBTOTAL', formatMoney(bill.subtotal), 'b')}
@@ -424,8 +437,6 @@ ${row('GRAND TOTAL', formatMoney(bill.grandTotal), 'grand')}
 </table>
 <p class="footer">Thanks &amp; Visit Again<br>Please mail us for feedback</p>
 <p class="fine">This invoice is system-generated and does not require any signature, and food items marked with "*" are not eligible for discounts.</p>`;
-
-  printHtml(bill.billNumber, body);
 }
 
 /**
@@ -455,7 +466,6 @@ ${facts([
   ['Time', siteTime.format(placed).toUpperCase()],
   ['Date', siteDate.format(placed)],
   ['UID & Name', [bill.cashierCode, bill.cashierName].filter(Boolean).join(' | ') || null],
-  ['POS', bill.counter.counterName],
   ['Table', bill.tableName],
   [
     'Room',
@@ -477,8 +487,11 @@ ${facts([
   printHtml(bill.billNumber, body);
 }
 
-/** The order slip: the customer's order number for pickup, and what the kitchen makes. */
-export function printKot(bill: PosBill) {
+/**
+ * The order slip (KOT): the customer's order number for pickup, and what the kitchen makes.
+ * Printed from a bill at the till, or from a kitchen printer's ticket (KitchenTicket).
+ */
+export function printKot(bill: KitchenTicket) {
   const placed = new Date(bill.placedAt);
   const lines = bill.lines
     .map(
@@ -487,7 +500,6 @@ export function printKot(bill: PosBill) {
     )
     .join('');
   const body = `
-<p class="c b">POS: ${escapeHtml(bill.counter.counterName)}</p>
 <div class="order-no"><span>Your Order No. is</span><strong>${escapeHtml(bill.orderNumber)}</strong></div>
 ${bill.tableName ? `<p class="service">TABLE ${escapeHtml(bill.tableName)}</p>` : ''}
 ${bill.roomNumber ? `<p class="service">ROOM ${escapeHtml(bill.roomNumber)}${bill.bedNumber ? ` / BED ${escapeHtml(bill.bedNumber)}` : ''}</p>` : ''}
@@ -504,11 +516,30 @@ ${bill.instructions ? `<p class="kot-note">Note: ${escapeHtml(bill.instructions)
   printHtml(`Order ${bill.orderNumber}`, body);
 }
 
+// One at a time: a printer handed two at once can drop one.
+const PRINT_GAP_MS = 1500;
+
+/**
+ * What a till prints by itself once a bill is done (the user, 2026-12-04): per its POS device's
+ * KOT print and Invoice print switches, the bill and then its KOT, only once it is paid (a Pay
+ * later bill waits for its buttons). The kitchen's own copy comes from the kitchen printer page.
+ */
+export function printWhenPaid(
+  bill: PosBill,
+  till: { printInvoice: boolean; printKot: boolean } | undefined,
+) {
+  if (!till || bill.paymentMode === 'PAY_LATER') return;
+  if (till.printInvoice) void printBill(bill);
+  if (!till.printKot) return;
+  if (till.printInvoice) setTimeout(() => printKot(bill), PRINT_GAP_MS);
+  else printKot(bill);
+}
+
 export function BillSummary({ bill }: Readonly<{ bill: PosBill }>) {
   const facts: Array<[string, string | null]> = [
     ['Bill', bill.billNumber],
     ['Placed', formatDateTime(bill.placedAt)],
-    ['Counter', `${bill.restaurant.restaurantName} · ${bill.counter.counterName}`],
+    ['Restaurant', bill.restaurant.restaurantName],
     ['Channel', channelLabels[bill.channel]],
     ['Table', bill.tableName],
     [
@@ -700,9 +731,7 @@ export function PosBillPanel({
 
   return (
     <Modal
-      description={
-        bill ? `${bill.restaurant.restaurantName} · ${bill.counter.counterName}` : undefined
-      }
+      description={bill?.restaurant.restaurantName}
       footer={
         bill ? (
           cancelling ? (

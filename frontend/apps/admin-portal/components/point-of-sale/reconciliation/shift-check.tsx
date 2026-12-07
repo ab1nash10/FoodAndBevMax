@@ -23,8 +23,7 @@ const sources: Record<ShiftMoneyRow['mode'], string> = {
 export const shiftTitle = (shift: ShiftReconciliation) =>
   `${shift.cashierName ?? 'A cashier'}’s shift`;
 
-export const shiftPlace = (shift: ShiftReconciliation) =>
-  `${shift.restaurantName} · ${shift.counterName}`;
+export const shiftPlace = (shift: ShiftReconciliation) => shift.restaurantName;
 
 export const shiftTime = (shift: ShiftReconciliation) =>
   `${timeOf(shift.openedAt)} – ${timeOf(shift.closedAt)}`;

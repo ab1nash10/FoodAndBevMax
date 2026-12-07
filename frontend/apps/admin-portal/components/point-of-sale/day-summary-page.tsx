@@ -40,13 +40,13 @@ function printSummary(summary: PosDaySummary) {
     `<tr><td>${left}</td><td class="num">${count}</td><td class="num">${formatMoney(amount)}</td></tr>`;
   const body = `
 <h1 class="title">${escapeHtml(summary.counter.restaurant.restaurantName)}</h1>
-<p class="c" style="margin-top:2px">${escapeHtml(summary.counter.counterName)}<br><span class="b">Day summary · ${escapeHtml(summary.date)}</span></p>
-<hr><table class="totals"><colgroup><col><col style="width:12mm"><col style="width:30mm"></colgroup>
+<p class="c" style="margin-top:2px"><span class="b">Day summary · ${escapeHtml(summary.date)}</span></p>
+<hr><table class="totals">
 ${modeTotals(summary)
   .map((entry) => row(paymentModeLabels[entry.mode], entry.count, entry.amount))
   .join('')}
 <tr class="grand"><td>Sales</td><td class="num">${summary.bills}</td><td class="num">${formatMoney(summary.sales)}</td></tr>
-</table><hr><table class="totals"><colgroup><col><col style="width:12mm"><col style="width:30mm"></colgroup>
+</table><hr><table class="totals">
 ${row('Complimentary', summary.complimentary.count, summary.complimentary.amount)}
 ${row('Cancelled', summary.cancelled.count, summary.cancelled.amount)}
 </table><hr>

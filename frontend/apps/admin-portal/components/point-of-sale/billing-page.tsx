@@ -33,6 +33,7 @@ import type {
   PosBill,
   PosBillInput,
   PosChannel,
+  PosCounterBatch,
   PosMenuItem,
 } from '@aahar/api-client';
 import { AppPageHeader, FoodTypeMarker } from '@/components/design-system';
@@ -42,6 +43,8 @@ import { useToast } from '@/components/toast-provider';
 import { Input, Label, Panel, Skeleton } from '@/components/ui';
 import { Modal, Toggle } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
+import { parseGs1, readScan } from '@/lib/gs1';
+import { canOpenPath } from '@/lib/navigation';
 import { newClientId as newClientOrderId } from '@/lib/client-id';
 import { changeHeldPayments, readHeldPayments, type HeldPayment } from '@/lib/pos-held-payments';
 import { isMine, isNetworkError } from '@/lib/pos-offline-queue';
@@ -58,9 +61,11 @@ import {
   paymentModeLabels,
   printBill,
   printKot,
+  printWhenPaid,
   upiPayLink,
   UpiQr,
   usePosCounter,
+  usePosTill,
 } from './shared';
 import { BedPicker } from './bed-picker';
 import { OnlinePaymentDialog, providerLabels } from './online-payment-dialog';
@@ -69,10 +74,34 @@ import { ShiftChip, ShiftStartPanel } from './shift-controls';
 import { PosClosed } from './pos-gate';
 import { UnsentBillsButton, UnsentBillsDialog, useUnsentBills } from './unsent-bills';
 
+/** An MRP batch as a bill line names it. */
+type BatchRef = Pick<PosCounterBatch, 'batchNumber' | 'expiryDate'>;
+
 interface CartLine {
+  /** MRP items: the batch scanned off the pack, which the line sells from. */
+  batch?: BatchRef;
   item: PosMenuItem;
   note: string;
   quantity: number;
+}
+
+const sameBatch = (a: BatchRef, b: BatchRef) =>
+  a.batchNumber === b.batchNumber && a.expiryDate === b.expiryDate;
+/** The counter's batch a line names, as the menu has it now. */
+const batchOf = (item: PosMenuItem, ref: BatchRef) =>
+  item.batches?.find((batch) => sameBatch(batch, ref));
+/** dd/mm/yyyy, as the till's messages give a date. */
+const indiaDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+
+/** Why one more pack of this batch cannot be sold (the server's own words), or null. */
+function batchProblem(item: PosMenuItem, batch: PosCounterBatch, inCart: number): string | null {
+  const label = `${item.itemName} batch ${batch.batchNumber}`;
+  if (batch.expired) {
+    return `${label} expired on ${indiaDate(batch.expiryDate ?? '')}: do not sell it; return it to the store.`;
+  }
+  if (batch.held) return `${label} is on hold for a return to the vendor: do not sell it.`;
+  if (batch.qty - inCart <= 0) return `Only ${batch.qty} of ${label} left at this counter.`;
+  return null;
 }
 
 const paymentIcons: Record<PaymentMode, LucideIcon> = {
@@ -115,11 +144,14 @@ const MAX_QUANTITY = 999;
 function QuantityDialog({
   inCart,
   item,
+  limit,
   onClose,
   onSet,
 }: {
   inCart: number;
   item: PosMenuItem;
+  /** The most the bill may hold (an MRP item: what its scanned batch has), and why. */
+  limit?: { max: number; text: string };
   onClose: () => void;
   onSet: (quantity: number) => void;
 }) {
@@ -131,11 +163,13 @@ function QuantityDialog({
       ? 'Type a whole number.'
       : wanted > MAX_QUANTITY
         ? `At most ${MAX_QUANTITY} at a time.`
-        : reason === 'Out of stock'
-          ? `Only ${item.stock} left.`
-          : reason === 'On hold for return'
-            ? `Only ${item.stock} left; ${item.held} more on hold for a return to the vendor.`
-            : reason;
+        : limit && wanted > limit.max
+          ? limit.text
+          : reason === 'Out of stock'
+            ? `Only ${item.stock} left.`
+            : reason === 'On hold for return'
+              ? `Only ${item.stock} left; ${item.held} more on hold for a return to the vendor.`
+              : reason;
 
   return (
     <Modal
@@ -195,6 +229,8 @@ const cashNotes = [1, 2, 5, 10, 20, 50, 100, 200, 500];
  */
 export function BillingPageClient() {
   const { counter, counters, query: countersQuery, setCounterId } = usePosCounter();
+  // Its print switches: what this till prints by itself once a bill is paid.
+  const till = usePosTill();
   const { currentUser, hasPermission } = useAuth();
   // Operator access: without these the till bills counter orders only, never complimentary.
   // Rooms also need the restaurant to deliver to them (In-room dining on).
@@ -335,6 +371,15 @@ export function BillingPageClient() {
 
   const quantityInCart = (menuId: string) =>
     cart.filter((line) => line.item.id === menuId).reduce((sum, line) => sum + line.quantity, 0);
+  const batchInCart = (menuId: string, ref: BatchRef) =>
+    cart
+      .filter((line) => line.item.id === menuId && line.batch && sameBatch(line.batch, ref))
+      .reduce((sum, line) => sum + line.quantity, 0);
+  /** The batch of an MRP item's last line: + adds another pack of it. */
+  const lastBatchOf = (item: PosMenuItem) => {
+    const ref = [...cart].reverse().find((line) => line.item.id === item.id && line.batch)?.batch;
+    return ref ? batchOf(item, ref) : undefined;
+  };
 
   const categories = useMemo(() => {
     const counts = new Map<string, { count: number; id: string; name: string; order: number }>();
@@ -485,14 +530,33 @@ export function BillingPageClient() {
     setClientOrderId(newClientOrderId());
   }
 
-  function addItem(item: PosMenuItem) {
+  function addItem(item: PosMenuItem, scanned?: PosCounterBatch) {
+    // An MRP item goes on the bill only by the batch scanned off its pack (the user,
+    // 2026-12-04); + adds another pack of the batch last scanned.
+    const batch = item.itemType === 'MRP' ? (scanned ?? lastBatchOf(item)) : undefined;
+
+    if (item.itemType === 'MRP' && !batch) {
+      setSearchMessage(`Scan the pack to add ${item.itemName}.`);
+      return;
+    }
+    const problem = batch && batchProblem(item, batch, batchInCart(item.id, batch));
+    if (problem) {
+      setSearchMessage(problem);
+      return;
+    }
     if (unavailableReason(item, quantityInCart(item.id))) return;
 
+    const ref = batch && { batchNumber: batch.batchNumber, expiryDate: batch.expiryDate };
     setLastAddedId(item.id);
     setCart((lines) => {
-      const index = lines.findIndex((line) => line.item.id === item.id && !line.note);
+      const index = lines.findIndex(
+        (line) =>
+          line.item.id === item.id &&
+          !line.note &&
+          (ref && line.batch ? sameBatch(line.batch, ref) : !ref && !line.batch),
+      );
 
-      if (index === -1) return [...lines, { item, note: '', quantity: 1 }];
+      if (index === -1) return [...lines, { batch: ref, item, note: '', quantity: 1 }];
 
       return lines.map((line, at) =>
         at === index ? { ...line, quantity: line.quantity + 1 } : line,
@@ -507,6 +571,14 @@ export function BillingPageClient() {
         const quantity = line.quantity + delta;
         if (quantity <= 0) return [];
         if (delta > 0 && unavailableReason(line.item, quantityInCart(line.item.id))) return [line];
+        const batch = line.batch && batchOf(line.item, line.batch);
+        if (
+          delta > 0 &&
+          line.batch &&
+          (!batch || batchProblem(line.item, batch, batchInCart(line.item.id, line.batch)))
+        ) {
+          return [line];
+        }
         return [{ ...line, quantity }];
       }),
     );
@@ -531,17 +603,77 @@ export function BillingPageClient() {
     );
   }
 
+  /**
+   * The pack a barcode gun scan (GS1: batch and expiry), or a batch number typed by hand, names
+   * among this counter's MRP batches: the one to sell, or why it cannot be sold. Null when the
+   * text is no pack at all (an item name or code).
+   */
+  function readPack(raw: string): { batch: PosCounterBatch; item: PosMenuItem } | string | null {
+    const packs = menu.flatMap((item) => (item.batches ?? []).map((batch) => ({ batch, item })));
+    const read = readScan(
+      raw,
+      packs.map((pack) => pack.batch.batchNumber),
+    );
+
+    if (!read.batch) {
+      if (!parseGs1(raw)) return null;
+      return read.scanned
+        ? `Batch ${read.scanned} is not at this counter: sell only what is on its shelf.`
+        : 'This barcode carries no batch number: type the batch number printed on the pack.';
+    }
+
+    const named = packs.filter((pack) => pack.batch.batchNumber === read.batch);
+    const expiry = read.expiry;
+    const dated = named.filter(
+      ({ batch }) =>
+        !expiry ||
+        !batch.expiryDate ||
+        (read.expiryMonthOnly
+          ? batch.expiryDate.slice(0, 7) === expiry.slice(0, 7)
+          : batch.expiryDate === expiry),
+    );
+    if (dated.length === 0) {
+      return `The pack says batch ${read.batch} expires on ${indiaDate(expiry ?? '')}, but this counter’s batch ${read.batch} expires on ${indiaDate(named[0]!.batch.expiryDate ?? '')}. Check the pack with the store.`;
+    }
+
+    const problemOf = ({ batch, item }: (typeof dated)[number]) => {
+      const reason = unavailableReason(item, quantityInCart(item.id));
+      return (
+        batchProblem(item, batch, batchInCart(item.id, batch)) ??
+        (reason && `${item.itemName}: ${reason.toLowerCase()}.`)
+      );
+    };
+    const pick = dated.find((pack) => !problemOf(pack)) ?? dated[0]!;
+    return problemOf(pick) ?? pick;
+  }
+
   /** Enter in the search box (and a barcode scanner, which types the code and Enter): the item
-   * with exactly that code, else the first one shown. */
+   * with exactly that code, else the pack scanned (MRP), else the first item shown. */
   function addFromSearch() {
     if (!term) return;
     const isCode = (item: PosMenuItem) =>
       item.itemCode.toLowerCase() === term || item.menuItemCode.toLowerCase() === term;
-    const item = menu.find(isCode) ?? shown[0];
+    const coded = menu.find(isCode);
+    const pack = coded ? null : readPack(search.trim());
+
+    if (typeof pack === 'string') {
+      setSearchMessage(pack);
+      return;
+    }
+    if (pack) {
+      addItem(pack.item, pack.batch);
+      setSearch('');
+      setSearchMessage('');
+      return;
+    }
+
+    const item = coded ?? shown[0];
     const reason = item && unavailableReason(item, quantityInCart(item.id));
 
     if (!item) {
       setSearchMessage(`Nothing matches “${search.trim()}”.`);
+    } else if (item.itemType === 'MRP') {
+      setSearchMessage(`Scan the pack to add ${item.itemName}.`);
     } else if (reason) {
       setSearchMessage(`${item.itemName}: ${reason.toLowerCase()}.`);
     } else {
@@ -581,6 +713,7 @@ export function BillingPageClient() {
     onSuccess: (saved, order) => {
       invalidatePosBillQueries(queryClient);
       setCompleted(saved);
+      printWhenPaid(saved, till.data);
       release(order.payload.onlinePaymentId);
       resetBill();
     },
@@ -603,6 +736,12 @@ export function BillingPageClient() {
         instructions: instructions.trim() || undefined,
         isComplimentary,
         lines: cart.map((line) => ({
+          ...(line.batch
+            ? {
+                batchNumber: line.batch.batchNumber,
+                expiryDate: line.batch.expiryDate ?? undefined,
+              }
+            : {}),
           menuId: line.item.id,
           note: line.note.trim() || undefined,
           quantity: line.quantity,
@@ -708,6 +847,11 @@ export function BillingPageClient() {
         changeQuantity(line, event.key === '+' ? 1 : -1);
       } else if (!typing && line >= 0 && event.key === 'Delete') {
         changeQuantity(line, -cart[line]!.quantity);
+      } else if (!typing && /^[\w\](]$/.test(event.key)) {
+        // A barcode gun types wherever the focus is: off a text field, its scan goes to the
+        // search box (the key itself goes on into it, so nothing is lost).
+        searchRef.current?.focus();
+        return;
       } else {
         return;
       }
@@ -777,6 +921,21 @@ export function BillingPageClient() {
       : categories.find((category) => category.id === categoryId)?.name;
   const noteLine = noteOpenFor === null ? undefined : cart[noteOpenFor];
   const cashPending = Math.max(totals.grandTotal - cashReceived, 0);
+  // Expired packs on the counter's shelf: not sold, they go back to the store.
+  const expiredHere = menu.flatMap((item) =>
+    (item.batches ?? []).filter((batch) => batch.expired).map((batch) => ({ batch, item })),
+  );
+  const returnHref = `/inventory/returns/new?restaurant=${counter.restaurantId}&counter=${counter.id}&expired=1`;
+  /** The most of an MRP item the bill may hold: its other lines, and what its last line's batch has. */
+  const limitOf = (item: PosMenuItem) => {
+    const batch = item.itemType === 'MRP' ? lastBatchOf(item) : undefined;
+    return batch
+      ? {
+          max: quantityInCart(item.id) - batchInCart(item.id, batch) + batch.qty,
+          text: `Only ${batch.qty} of ${item.itemName} batch ${batch.batchNumber} left at this counter.`,
+        }
+      : undefined;
+  };
   const cashChange = Math.max(cashReceived - totals.grandTotal, 0);
 
   return (
@@ -909,6 +1068,26 @@ export function BillingPageClient() {
         <p className="text-sm text-ds-status-bad-fg" role="status">
           {searchMessage}
         </p>
+      ) : null}
+      {expiredHere.length > 0 ? (
+        <section
+          aria-label="Expired at this counter"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-card bg-ds-status-bad-bg px-3 py-2 text-sm text-ds-status-bad-fg"
+        >
+          <span className="font-semibold">Expired: do not sell, return to the store.</span>
+          <span>
+            {expiredHere
+              .map(
+                ({ batch, item }) => `${item.itemName} batch ${batch.batchNumber} (${batch.qty})`,
+              )
+              .join(', ')}
+          </span>
+          {canOpenPath(returnHref, hasPermission) ? (
+            <Link className="ml-auto font-semibold underline" href={returnHref}>
+              Return to store
+            </Link>
+          ) : null}
+        </section>
       ) : null}
 
       {/* The menu and the bill take the whole width; the till's orders are a tap away (Orders). */}
@@ -1043,14 +1222,15 @@ export function BillingPageClient() {
                             </button>
                           </div>
                         ) : (
+                          // An MRP item goes on the bill by scanning its pack: its button says so.
                           <button
-                            aria-label={`Add ${item.itemName}`}
+                            aria-label={`${item.itemType === 'MRP' ? 'Scan' : 'Add'} ${item.itemName}`}
                             className="h-10 w-full rounded-control border border-ds-border bg-ds-surface text-sm font-bold tracking-wide text-ds-status-ok-fg transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary disabled:cursor-not-allowed disabled:text-ds-muted"
                             disabled={Boolean(reason)}
                             onClick={() => addItem(item)}
                             type="button"
                           >
-                            ADD
+                            {item.itemType === 'MRP' ? 'SCAN' : 'ADD'}
                           </button>
                         )}
                       </li>
@@ -1431,6 +1611,12 @@ export function BillingPageClient() {
                       type="button"
                     >
                       {line.quantity} × {line.item.itemName}
+                      {line.batch ? (
+                        <span className="font-normal text-ds-muted">
+                          {' '}
+                          · Batch {line.batch.batchNumber}
+                        </span>
+                      ) : null}
                       {line.note ? (
                         <span className="font-normal text-ds-muted"> · {line.note}</span>
                       ) : null}
@@ -1612,6 +1798,7 @@ export function BillingPageClient() {
         <QuantityDialog
           inCart={quantityInCart(quantityFor.id)}
           item={quantityFor}
+          limit={limitOf(quantityFor)}
           onClose={() => setQuantityFor(null)}
           onSet={(quantity) => {
             setItemQuantity(quantityFor, quantity);

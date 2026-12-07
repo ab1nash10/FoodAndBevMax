@@ -10,6 +10,7 @@ import { ppg } from '@/test/location';
 import { BillHistoryPageClient } from './bill-history-page';
 import type * as ApiModule from '@/lib/api';
 import type * as LocationModule from '@/components/location-context';
+import type * as SharedModule from './shared';
 
 vi.mock('next/navigation', () => import('@/test/next-navigation'));
 vi.mock('@/components/auth-provider', () => import('@/test/auth'));
@@ -22,6 +23,11 @@ vi.mock('next/link', () => ({
   default: ({ children, href }: { children: ReactNode; href: string }) => (
     <a href={href}>{children}</a>
   ),
+}));
+// Printing opens the browser's print dialog; the stand-in records what was sent to it.
+vi.mock('./shared', async (importOriginal) => ({
+  ...(await importOriginal<typeof SharedModule>()),
+  printBill: vi.fn(),
 }));
 type Client = typeof ApiModule.organizationApi;
 
@@ -189,12 +195,25 @@ describe('Pay later room bills in bill history', () => {
 });
 
 describe('bill history', () => {
+  it('prints a bill from its row, without opening it', async () => {
+    const { printBill } = await import('./shared');
+    const { user } = renderScreen(<BillHistoryPageClient />);
+
+    const row = (await screen.findByRole('link', { name: 'PPG/2026/0042' })).closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Print bill PPG/2026/0042' }));
+
+    await waitFor(() => expect(printBill).toHaveBeenCalledWith(bill()));
+    expect(api.getPosBill).toHaveBeenCalledWith('bill-1');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('lists today’s bills at the location with what a reviewer scans for', async () => {
     renderScreen(<BillHistoryPageClient />);
 
     const row = (await screen.findByRole('link', { name: 'PPG/2026/0042' })).closest('tr')!;
     expect(row).toHaveTextContent('0042 · Room 412 · Ravi · 9876543210');
-    expect(row).toHaveTextContent('Cafe MaxCounter 1');
+    expect(row).toHaveTextContent('Cafe Max');
+    expect(row).not.toHaveTextContent('Counter 1');
     expect(row).toHaveTextContent('3 items2 × Veg Sandwich, 1 × Masala Chai');
     expect(row).toHaveTextContent('₹210.00');
     expect(row).toHaveTextContent('UPIUTR123');

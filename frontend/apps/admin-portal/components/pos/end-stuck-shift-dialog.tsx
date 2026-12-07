@@ -27,6 +27,11 @@ function countedValue(text: string): number | null | undefined {
   return /^\d{1,8}(\.\d{1,2})?$/.test(trimmed) ? Number(trimmed) : null;
 }
 
+/** The counter, as the POS devices list (or the counters list) gives it. */
+type StuckCounter = Pick<Counter, 'openShift'> & {
+  restaurant: Pick<Counter['restaurant'], 'restaurantName'>;
+};
+
 /**
  * Ends the open shift of a counter no till reaches, so it could never be ended on one: a reason
  * is required, the cash count only if someone counted it. Its bills are tallied as on a till.
@@ -34,7 +39,7 @@ function countedValue(text: string): number | null | undefined {
 export function EndStuckShiftDialog({
   counter,
   onClose,
-}: Readonly<{ counter: Counter | null; onClose: () => void }>) {
+}: Readonly<{ counter: StuckCounter | null; onClose: () => void }>) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [cash, setCash] = useState('');
@@ -58,6 +63,7 @@ export function EndStuckShiftDialog({
     onSuccess(response) {
       setEnded(response.data);
       void queryClient.invalidateQueries({ queryKey: queryKeys.counters() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.posDevices() });
     },
   });
   const close = () => {
@@ -101,7 +107,9 @@ export function EndStuckShiftDialog({
       }
       onClose={close}
       open={Boolean(shift)}
-      title={ended ? 'Shift ended' : `End ${who}’s shift at ${counter?.counterName ?? ''}?`}
+      title={
+        ended ? 'Shift ended' : `End ${who}’s shift at ${counter?.restaurant.restaurantName ?? ''}?`
+      }
     >
       {ended ? (
         <div className="space-y-3">

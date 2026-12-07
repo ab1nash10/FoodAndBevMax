@@ -55,6 +55,7 @@ const order = (patch: Partial<QrOrderView> = {}) =>
     readyBy: null,
     restaurantName: 'Room Service',
     roomNumber: 'PG-ECO-06 (EWS)',
+    settled: false,
     status: 'BILLED',
     ...patch,
   }) as unknown as QrOrderView;
@@ -144,7 +145,9 @@ describe("a bed's QR page", () => {
 
   it('leaves out an order that is already delivered', async () => {
     window.localStorage.setItem('aahar:qr-orders', JSON.stringify([{ id: 'order-1', key: 'k' }]));
-    api.getQrOrder.mockImplementation(() => reply(order({ kitchenStatus: 'COLLECTED' })));
+    api.getQrOrder.mockImplementation(() =>
+      reply(order({ kitchenStatus: 'COLLECTED', settled: true })),
+    );
     const { queryClient } = renderScreen(<RoomQr roomId="bed-1" />);
 
     await screen.findByRole('link', { name: /Room Service/ });

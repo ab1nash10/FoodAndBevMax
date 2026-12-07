@@ -103,6 +103,7 @@ const order = (patch: Partial<QrOrderView> = {}): QrOrderView => ({
   readyBy: null,
   restaurantName: 'Cafe Max',
   roomNumber: null,
+  settled: false,
   status: 'AWAITING_PAYMENT',
   tableName: null,
   ...patch,
@@ -132,10 +133,13 @@ async function pad(user: User, digits: string) {
   for (const digit of digits) await user.click(keys.getByRole('button', { name: digit }));
 }
 
-/** Past the welcome screen, two sandwiches in the order, and the order sheet open. */
+/** A dish's tile on the menu (its + and its stepper are buttons of their own). */
+const tile = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
+
+/** Past the welcome screen, two sandwiches in the order, and the order open at its first step. */
 async function toCart(user: User) {
   await user.click(await screen.findByRole('button', { name: /Tap to order/ }));
-  await user.click(screen.getByRole('button', { name: /Veg Sandwich/ }));
+  await user.click(tile('Veg Sandwich'));
   const sheet = screen.getByRole('dialog', { name: 'Veg Sandwich' });
   await user.click(within(sheet).getByRole('button', { name: 'One more Veg Sandwich' }));
   await user.click(within(sheet).getByRole('button', { name: /Add to order/ }));
@@ -143,6 +147,14 @@ async function toCart(user: User) {
   return screen.getByRole('dialog', { name: 'Your order' });
 }
 
+/** On to the order's second step: the guest's name and mobile, confirmed by OTP. */
+async function toDetails(user: User) {
+  const sheet = await toCart(user);
+  await user.click(within(sheet).getByRole('button', { name: /Continue/ }));
+  return sheet;
+}
+
+/** Name, mobile, OTP: the sixth digit confirms the guest and moves on to paying by itself. */
 async function signIn(user: User) {
   await user.type(screen.getByLabelText('Your name'), 'Asha Rao');
   await pad(user, '9876543210');
@@ -181,6 +193,7 @@ describe('the kiosk before ordering', () => {
 
     const start = await screen.findByRole('button', { name: /Tap to order/ });
     expect(start).toHaveTextContent('Cafe Max · Saket');
+    expect(start).toHaveTextContent('Pay by UPI or card');
     expect(api.getKioskMenu).toHaveBeenCalledWith('r1', 't');
     expect(wakeLock).toHaveBeenCalledWith('screen');
 
@@ -196,6 +209,7 @@ describe('the kiosk menu', () => {
     const dishes = within(screen.getByRole('region', { name: 'Dishes' }));
 
     expect(dishes.getAllByRole('listitem')).toHaveLength(3);
+    expect(dishes.getByRole('heading', { name: 'All dishes' })).toBeInTheDocument();
     await user.click(
       within(screen.getByRole('navigation', { name: 'Categories' })).getByRole('button', {
         name: /Beverages/,
@@ -203,6 +217,7 @@ describe('the kiosk menu', () => {
     );
     expect(dishes.getAllByRole('listitem')).toHaveLength(1);
     expect(dishes.getByText('Masala Chai')).toBeInTheDocument();
+    expect(dishes.getByRole('heading', { name: 'Beverages' })).toBeInTheDocument();
 
     await user.click(
       within(screen.getByRole('navigation', { name: 'Categories' })).getByRole('button', {
@@ -220,7 +235,7 @@ describe('the kiosk menu', () => {
     const names = () =>
       within(screen.getByRole('region', { name: 'Dishes' }))
         .getAllByRole('listitem')
-        .map((tile) => tile.textContent);
+        .map((card) => card.textContent);
 
     await user.click(screen.getByRole('button', { name: 'Sort by price, low to high' }));
     expect(names()[0]).toContain('Masala Chai');
@@ -228,29 +243,85 @@ describe('the kiosk menu', () => {
     expect(names()[0]).toContain('Veg Sandwich');
   });
 
-  it('adds a dish from its sheet and counts it on its tile and at checkout', async () => {
+  it('adds a dish from its sheet and counts it on its tile and on the one checkout button', async () => {
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
     await user.click(await screen.findByRole('button', { name: /Tap to order/ }));
 
     expect(screen.getByRole('button', { name: /Checkout/ })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: /Masala Chai/ }));
+    await user.click(tile('Masala Chai'));
     const sheet = screen.getByRole('dialog', { name: 'Masala Chai' });
     expect(sheet).toHaveTextContent('ready in about 10 min');
     await user.click(within(sheet).getByRole('button', { name: 'One more Masala Chai' }));
     await user.click(within(sheet).getByRole('button', { name: /Add to order.*₹60/ }));
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Masala Chai/ })).toHaveTextContent('2 in order');
-    expect(screen.getByRole('button', { name: /Checkout/ })).toHaveTextContent('Checkout· ₹60');
-    expect(screen.getByRole('button', { name: /Cart/ })).toHaveTextContent('2');
+    expect(tile('Masala Chai')).toHaveTextContent('2 in order');
+    const checkout = screen.getByRole('button', { name: /Checkout/ });
+    expect(checkout).toBeEnabled();
+    expect(checkout).toHaveTextContent('2 items');
+    expect(checkout).toHaveTextContent('₹60');
+    // One way on from the menu: no Cart button beside Checkout opening the same thing.
+    expect(screen.queryByRole('button', { name: /Cart/ })).not.toBeInTheDocument();
+  });
+
+  it('adds a dish with its + and changes it right on its tile, no sheet needed', async () => {
+    const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+    await user.click(await screen.findByRole('button', { name: /Tap to order/ }));
+
+    await user.click(screen.getByRole('button', { name: 'Add Masala Chai' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(tile('Masala Chai')).toHaveTextContent('1 in order');
+    await user.click(screen.getByRole('button', { name: 'One more Masala Chai' }));
+    expect(tile('Masala Chai')).toHaveTextContent('2 in order');
+    expect(screen.getByRole('button', { name: /Checkout/ })).toHaveTextContent('₹60');
+
+    await user.click(screen.getByRole('button', { name: 'One less Masala Chai' }));
+    await user.click(screen.getByRole('button', { name: 'One less Masala Chai' }));
+    expect(tile('Masala Chai')).not.toHaveTextContent('in order');
+    expect(screen.getByRole('button', { name: 'Add Masala Chai' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Checkout/ })).toBeDisabled();
+  });
+
+  it('types how many on the number pad by tapping the count, as at the till', async () => {
+    const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+    await user.click(await screen.findByRole('button', { name: /Tap to order/ }));
+    await user.click(screen.getByRole('button', { name: 'Add Masala Chai' }));
+
+    await user.click(screen.getByRole('button', { name: 'Type how many Masala Chai' }));
+    const ask = screen.getByRole('dialog', { name: 'How many Masala Chai?' });
+    await pad(user, '25');
+    expect(within(ask).getByRole('alert')).toHaveTextContent('At most 20 at a time.');
+    expect(within(ask).getByRole('button', { name: 'Set quantity' })).toBeDisabled();
+
+    await user.click(within(ask).getByRole('button', { name: 'Delete' }));
+    await user.click(within(ask).getByRole('button', { name: 'Delete' }));
+    await pad(user, '12');
+    await user.click(within(ask).getByRole('button', { name: 'Set quantity' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(tile('Masala Chai')).toHaveTextContent('12 in order');
+    expect(screen.getByRole('button', { name: /Checkout/ })).toHaveTextContent('₹360');
+  });
+
+  it('leaves the count as it was when the number pad is cancelled', async () => {
+    const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+    await user.click(await screen.findByRole('button', { name: /Tap to order/ }));
+    await user.click(screen.getByRole('button', { name: 'Add Masala Chai' }));
+
+    await user.click(screen.getByRole('button', { name: 'Type how many Masala Chai' }));
+    await pad(user, '7');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(tile('Masala Chai')).toHaveTextContent('1 in order');
   });
 
   it('takes a dish off from its sheet', async () => {
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
     await toCart(user);
-    await user.click(screen.getAllByRole('button', { name: 'Close' })[0]!);
+    await user.click(screen.getByRole('button', { name: 'Back to menu' }));
 
-    await user.click(screen.getByRole('button', { name: /Veg Sandwich/ }));
+    await user.click(tile('Veg Sandwich'));
     const sheet = screen.getByRole('dialog', { name: 'Veg Sandwich' });
     await user.click(within(sheet).getByRole('button', { name: 'One less Veg Sandwich' }));
     await user.click(within(sheet).getByRole('button', { name: 'One less Veg Sandwich' }));
@@ -275,7 +346,7 @@ describe('the kiosk menu', () => {
   });
 });
 
-describe('the kiosk order sheet', () => {
+describe('the kiosk order, in three steps', () => {
   it('lists the order and what to pay, GST included', async () => {
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
     const sheet = await toCart(user);
@@ -284,32 +355,64 @@ describe('the kiosk order sheet', () => {
     expect(within(sheet).getByText('₹100 each')).toBeInTheDocument();
     expect(within(sheet).getByText('To pay').parentElement).toHaveTextContent('₹200');
     expect(sheet).toHaveTextContent('Includes GST. Pay here by UPI or card');
+    // Nothing to fill in yet: the guest's details come next.
+    expect(within(sheet).queryByLabelText('Mobile number')).not.toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: /Pay by/ })).not.toBeInTheDocument();
+  });
+
+  it('suggests dishes that go with the order, each added with one tap', async () => {
+    const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+    const sheet = await toCart(user);
+    const extras = within(within(sheet).getByRole('region', { name: 'Goes well with' }));
+
+    expect(extras.queryByText('Veg Sandwich')).not.toBeInTheDocument();
+    await user.click(extras.getByRole('button', { name: 'Add Masala Chai' }));
+
+    expect(within(sheet).getByText('₹30 each')).toBeInTheDocument();
+    expect(within(sheet).getByText('To pay').parentElement).toHaveTextContent('₹230');
+    expect(extras.queryByText('Masala Chai')).not.toBeInTheDocument();
+  });
+
+  it('asks for the guest’s details, then goes on to paying by itself once the OTP is in', async () => {
+    const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+    const sheet = await toCart(user);
+
+    await user.click(within(sheet).getByRole('button', { name: /Continue/ }));
+    expect(within(sheet).getByRole('heading', { name: 'Your details' })).toBeInTheDocument();
+    await signIn(user);
+
+    // The sixth digit of the OTP moved on: the number is asked for once, and no extra tap.
+    const paying = within(sheet).getByRole('heading', { name: 'How would you like to pay?' });
+    expect(paying).toBeInTheDocument();
+    expect(within(sheet).queryByLabelText('Mobile number')).not.toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: 'Pay by UPI' })).toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: 'Pay by card' })).toBeInTheDocument();
+
+    // Back to the order and on again: a guest already confirmed goes straight to paying.
+    await user.click(within(sheet).getByRole('button', { name: 'Back' }));
+    await user.click(within(sheet).getByRole('button', { name: /Continue/ }));
+    expect(
+      within(sheet).getByRole('heading', { name: 'How would you like to pay?' }),
+    ).toBeInTheDocument();
+
+    // Change: another mobile, confirmed afresh.
+    await user.click(within(sheet).getByRole('button', { name: 'Change' }));
+    expect(within(sheet).getByRole('button', { name: 'Send OTP' })).toBeInTheDocument();
   });
 
   it('offers only the ways this kiosk takes payment', async () => {
     api.getKioskMenu.mockImplementation(() => reply(menu({ payWith: ['CARD'] })));
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    const sheet = await toCart(user);
+    const sheet = await toDetails(user);
+    await signIn(user);
 
     expect(within(sheet).getByRole('button', { name: 'Pay by card' })).toBeInTheDocument();
     expect(within(sheet).queryByRole('button', { name: 'Pay by UPI' })).not.toBeInTheDocument();
   });
 
-  it('will not pay before the guest confirms their mobile', async () => {
-    const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    const sheet = await toCart(user);
-
-    await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
-
-    expect(within(sheet).getByRole('alert')).toHaveTextContent(
-      'Confirm your mobile number with the OTP to pay.',
-    );
-    expect(api.createKioskPaidOrder).not.toHaveBeenCalled();
-  });
-
   it('takes the mobile on the number pad: ten digits at most, delete and clear', async () => {
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    await toCart(user);
+    await toDetails(user);
     const mobile = screen.getByLabelText('Mobile number');
 
     await pad(user, '98765432109');
@@ -323,7 +426,7 @@ describe('the kiosk order sheet', () => {
 
   it('will not send an OTP to a number that cannot be an Indian mobile', async () => {
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    await toCart(user);
+    await toDetails(user);
 
     await user.type(screen.getByLabelText('Your name'), 'Asha');
     await pad(user, '1234567890');
@@ -334,7 +437,7 @@ describe('the kiosk order sheet', () => {
   it('confirms the guest with the OTP and brings an employee’s discount', async () => {
     api.getQrGuestDiscount.mockImplementation(() => reply({ discountPercent: 10 }));
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    const sheet = await toCart(user);
+    const sheet = await toDetails(user);
 
     await signIn(user);
 
@@ -355,7 +458,7 @@ describe('the kiosk order sheet', () => {
   it('shows a wrong OTP and lets the guest change the number', async () => {
     api.verifyQrGuestOtp.mockRejectedValue(new ApiClientError(400, 'The OTP is not correct.'));
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    await toCart(user);
+    await toDetails(user);
 
     await user.type(screen.getByLabelText('Your name'), 'Asha');
     await pad(user, '9876543210');
@@ -378,7 +481,7 @@ describe('the kiosk order sheet', () => {
       // The clock moves on its own too, so taps and the screen's own waits still work.
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-      await toCart(user);
+      await toDetails(user);
       await user.type(screen.getByLabelText('Your name'), 'Asha');
       await pad(user, '9876543210');
       await user.click(screen.getByRole('button', { name: 'Send OTP' }));
@@ -397,7 +500,7 @@ describe('the kiosk order sheet', () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
       await user.click(await screen.findByRole('button', { name: /Tap to order/ }));
-      await user.click(screen.getByRole('button', { name: /Masala Chai/ }));
+      await user.click(tile('Masala Chai'));
       await user.click(screen.getByRole('button', { name: /Add to order/ }));
 
       await act(() => vi.advanceTimersByTimeAsync(61_000));
@@ -414,13 +517,36 @@ describe('the kiosk order sheet', () => {
       await user.click(screen.getByRole('button', { name: /Tap to order/ }));
       expect(screen.getByRole('button', { name: /Checkout/ })).toBeDisabled();
     });
+
+    it('does not start over while a payment is being started', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let started: ((value: Awaited<ReturnType<typeof reply<QrOrderView>>>) => void) | undefined;
+      api.createKioskPaidOrder.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            started = resolve;
+          }),
+      );
+      const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+      const sheet = await toDetails(user);
+      await signIn(user);
+      await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
+
+      // The server is slow to start the payment; the guest is waiting, not gone.
+      await act(() => vi.advanceTimersByTimeAsync(80_000));
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Tap to order/ })).not.toBeInTheDocument();
+
+      await act(async () => started?.(await reply(order())));
+      expect(await screen.findByText('Scan to pay by UPI')).toBeInTheDocument();
+    });
   });
 });
 
 describe('paying at the kiosk', () => {
   it('starts a UPI payment with the order and shows its QR and amount', async () => {
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    const sheet = await toCart(user);
+    const sheet = await toDetails(user);
     await signIn(user);
 
     await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
@@ -437,7 +563,41 @@ describe('paying at the kiosk', () => {
       'src',
       'data:image/png;base64,QR',
     );
+    const QRCode = (await import('qrcode')).default;
+    expect(QRCode.toDataURL).toHaveBeenCalledWith('upi://pay?am=200', expect.any(Object));
     expect(screen.getByText(/Waiting for payment · [23]:\d\d/)).toBeInTheDocument();
+  });
+
+  it('points the QR at the guest’s own phone when Razorpay’s checkout takes the payment there', async () => {
+    api.createKioskPaidOrder.mockImplementation(() =>
+      reply(
+        order({
+          checkout: {
+            amount: 20_000,
+            currency: 'INR',
+            keyId: 'rzp_test_key',
+            name: 'Cafe Max',
+            orderId: 'order_rzp_1',
+            prefill: { contact: '9876543210', name: 'Asha Rao' },
+          },
+          paymentUrl: null,
+        }),
+      ),
+    );
+    const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+    const sheet = await toDetails(user);
+    await signIn(user);
+
+    await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
+
+    expect(await screen.findByAltText('QR code to pay ₹200 by UPI')).toBeInTheDocument();
+    const QRCode = (await import('qrcode')).default;
+    expect(QRCode.toDataURL).toHaveBeenCalledWith(
+      'http://10.0.0.5:3000/fandb/order/r1?key=key-1&order=abcdef123456&token=t',
+      expect.any(Object),
+    );
+    expect(screen.getByText('Scan the code with your phone’s camera')).toBeInTheDocument();
+    expect(screen.getByText('Your name and number are already filled in')).toBeInTheDocument();
   });
 
   it('checks every 5 s for 30 s, then every 10 s, and gives the payment up after 3 minutes', async () => {
@@ -445,7 +605,7 @@ describe('paying at the kiosk', () => {
     try {
       api.cancelGuestOrder.mockImplementation(() => reply(order({ status: 'CLOSED' })));
       const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-      const sheet = await toCart(user);
+      const sheet = await toDetails(user);
       await signIn(user);
       await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
       await screen.findByText('Scan to pay by UPI');
@@ -469,10 +629,59 @@ describe('paying at the kiosk', () => {
     }
   });
 
+  it('tries giving the payment up again when that fails, then starts over', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.cancelGuestOrder
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockImplementation(() => reply(order({ status: 'CLOSED' })));
+      const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+      const sheet = await toDetails(user);
+      await signIn(user);
+      await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
+      await screen.findByText('Scan to pay by UPI');
+
+      await act(() => vi.advanceTimersByTimeAsync(181_000));
+      expect(api.cancelGuestOrder).toHaveBeenCalledTimes(1);
+      // The countdown does not stop at the failure: it asks again a few seconds later.
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+
+      expect(api.cancelGuestOrder).toHaveBeenCalledTimes(2);
+      expect(await screen.findByRole('button', { name: /Tap to order/ })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts over and forgets the guest when a payment is left for 3 minutes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.cancelGuestOrder.mockImplementation(() => reply(order({ status: 'CLOSED' })));
+      const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+      const sheet = await toDetails(user);
+      await signIn(user);
+      await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
+      await screen.findByText('Scan to pay by UPI');
+
+      await act(() => vi.advanceTimersByTimeAsync(181_000));
+
+      // Nobody paid for 3 minutes, so the guest has gone: the next one must not order as them.
+      await user.click(await screen.findByRole('button', { name: /Tap to order/ }));
+      expect(screen.getByRole('button', { name: /Checkout/ })).toBeDisabled();
+      await user.click(tile('Masala Chai'));
+      await user.click(screen.getByRole('button', { name: /Add to order/ }));
+      await user.click(screen.getByRole('button', { name: /Checkout/ }));
+      await user.click(screen.getByRole('button', { name: /Continue/ }));
+      expect(screen.getByRole('button', { name: 'Send OTP' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('asks for the card machine when paying by card', async () => {
     api.createKioskPaidOrder.mockImplementation(() => reply(order({ paymentUrl: null })));
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    const sheet = await toCart(user);
+    const sheet = await toDetails(user);
     await signIn(user);
 
     await user.click(within(sheet).getByRole('button', { name: 'Pay by card' }));
@@ -485,10 +694,27 @@ describe('paying at the kiosk', () => {
     );
   });
 
-  it('shows why a payment could not start, back on the order sheet', async () => {
+  it('says Starting… only on the way the guest picked; the other waits, unclickable', async () => {
+    api.createKioskPaidOrder.mockImplementation(() => new Promise(() => {}));
+    const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+    const sheet = await toDetails(user);
+    await signIn(user);
+    const card = within(sheet).getByRole('button', { name: 'Pay by card' });
+    const upi = within(sheet).getByRole('button', { name: 'Pay by UPI' });
+
+    await user.click(card);
+
+    expect(card).toHaveTextContent('Starting…');
+    expect(upi).not.toHaveTextContent('Starting…');
+    expect(upi).toHaveTextContent('Scan a QR with your phone');
+    // One payment at a time.
+    expect(upi).toBeDisabled();
+  });
+
+  it('shows why a payment could not start, back on the order', async () => {
     api.createKioskPaidOrder.mockRejectedValue(new ApiClientError(409, 'The counter is closed.'));
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    const sheet = await toCart(user);
+    const sheet = await toDetails(user);
     await signIn(user);
 
     await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
@@ -507,7 +733,7 @@ describe('paying at the kiosk', () => {
       ),
     );
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    const sheet = await toCart(user);
+    const sheet = await toDetails(user);
     await signIn(user);
 
     await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
@@ -526,16 +752,17 @@ describe('paying at the kiosk', () => {
     // Done: ready for the next guest, who is not signed in as this one.
     await user.click(screen.getByRole('button', { name: /Done · next order in \d+s/ }));
     await user.click(await screen.findByRole('button', { name: /Tap to order/ }));
-    await user.click(screen.getByRole('button', { name: /Masala Chai/ }));
+    await user.click(tile('Masala Chai'));
     await user.click(screen.getByRole('button', { name: /Add to order/ }));
     await user.click(screen.getByRole('button', { name: /Checkout/ }));
+    await user.click(screen.getByRole('button', { name: /Continue/ }));
     expect(screen.getByRole('button', { name: 'Send OTP' })).toBeInTheDocument();
   });
 
   it('gives a payment up on Cancel and says nothing was charged', async () => {
     api.cancelGuestOrder.mockImplementation(() => reply(order({ status: 'CLOSED' })));
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    const sheet = await toCart(user);
+    const sheet = await toDetails(user);
     await signIn(user);
     await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));
 
@@ -546,6 +773,9 @@ describe('paying at the kiosk', () => {
       'Payment cancelled. Nothing was charged.',
     );
     expect(screen.getByRole('dialog', { name: 'Your order' })).toBeInTheDocument();
+    // The guest is still there to try again, so they stay confirmed, one tap from paying.
+    expect(screen.getByText(/Mobile \*\*\*\*\*\*3210 · confirmed/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pay by UPI' })).toBeInTheDocument();
   });
 
   it('says to ask for a refund when it was paid but could not be placed', async () => {
@@ -553,7 +783,7 @@ describe('paying at the kiosk', () => {
       reply(order({ message: 'Veg Sandwich sold out.', status: 'PAID_NOT_BILLED' })),
     );
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
-    const sheet = await toCart(user);
+    const sheet = await toDetails(user);
     await signIn(user);
 
     await user.click(within(sheet).getByRole('button', { name: 'Pay by UPI' }));

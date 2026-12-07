@@ -27,6 +27,8 @@ type WhoAmI = Awaited<ReturnType<Client['posWhoAmI']>>['data'];
 const till = (patch: Partial<WhoAmI> = {}): WhoAmI => ({
   allowed: true,
   hospitalIds: [ppg.id],
+  printInvoice: false,
+  printKot: false,
   restaurants: ['Cafe Max'],
   till: 'PPG Till 1',
   ...patch,

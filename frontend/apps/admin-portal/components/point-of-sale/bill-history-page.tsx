@@ -2,6 +2,7 @@
 
 import { Button } from '@aahar/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Printer } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import type {
@@ -16,7 +17,13 @@ import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { CollectPaymentDialog } from '@/components/point-of-sale/collect-payment-dialog';
 import { useToast } from '@/components/toast-provider';
-import { AppPageHeader, ListPager, StatusChip, tableStyles } from '@/components/design-system';
+import {
+  AppPageHeader,
+  ListPager,
+  RowAction,
+  StatusChip,
+  tableStyles,
+} from '@/components/design-system';
 import {
   FilterField,
   FiltersMenu,
@@ -32,13 +39,14 @@ import {
   counterLabel,
   formatMoney,
   paymentModeLabels,
+  printBill,
   todayInIndia,
   usePosCounter,
 } from '@/components/point-of-sale/shared';
 import { WeekStrip } from '@/components/point-of-sale/week-strip';
 import { Input, Panel, Select } from '@/components/ui';
 import { FilterSearch } from '@/components/ui-controls';
-import { organizationApi } from '@/lib/api';
+import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { statusPresentation } from '@/lib/status';
 import {
@@ -104,6 +112,23 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
     sortFields,
   );
   const [sortOrder, setSortOrder] = useUrlParam<SortOrder>('sort', 'desc', ['asc', 'desc']);
+  /** The row's Print: the list has only a summary, so the whole bill is fetched (and kept for
+   * its panel), then printed as the panel's Print bill does. */
+  async function printFromRow(id: string) {
+    try {
+      const bill = await queryClient.fetchQuery({
+        queryFn: async () => (await organizationApi.getPosBill(id)).data,
+        queryKey: queryKeys.posBill(id),
+      });
+      await printBill(bill);
+    } catch (error) {
+      showToast({
+        description: getApiErrorMessage(error),
+        title: 'Could not print',
+        variant: 'error',
+      });
+    }
+  }
   // Complimentary bills carry no payment mode, so that filter has no place on their page.
   const payment = complimentary ? '' : paymentFilter;
 
@@ -225,7 +250,7 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
                 value={to}
               />
             </FilterField>
-            <FilterField label="Counter">
+            <FilterField label="Restaurant">
               <Select
                 onChange={(event) => {
                   setCounterFilter(event.target.value);
@@ -233,7 +258,7 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
                 }}
                 value={counterFilter}
               >
-                <option value="">All counters</option>
+                <option value="">All restaurants</option>
                 {counters.map((counter) => (
                   <option key={counter.id} value={counter.id}>
                     {counterLabel(counter)}
@@ -392,12 +417,9 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
             },
             {
               cell: (bill) => (
-                <>
-                  <p className="truncate text-ds-text-2">{bill.restaurant.restaurantName}</p>
-                  <p className="truncate text-[12px] text-ds-muted">{bill.counter.counterName}</p>
-                </>
+                <p className="truncate text-ds-text-2">{bill.restaurant.restaurantName}</p>
               ),
-              header: 'Counter',
+              header: 'Restaurant',
               key: 'counter',
             },
             {
@@ -511,6 +533,19 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
               className: 'w-28',
               header: 'Status',
               key: 'status',
+            },
+            {
+              cell: (bill) => (
+                <RowAction
+                  icon={Printer}
+                  label={`Print bill ${bill.billNumber}`}
+                  onClick={() => void printFromRow(bill.id)}
+                />
+              ),
+              className: 'w-12',
+              header: 'Actions',
+              hideHeader: true,
+              key: 'actions',
             },
           ]}
           placeholder={(colSpan) => (

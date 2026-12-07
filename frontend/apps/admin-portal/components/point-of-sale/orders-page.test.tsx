@@ -16,6 +16,7 @@ type Client = typeof ApiModule.organizationApi;
 const api = vi.hoisted(() => ({
   listPosCounters: vi.fn<Client['listPosCounters']>(),
   listRestaurantOrders: vi.fn<Client['listRestaurantOrders']>(),
+  listRoomDeliveries: vi.fn<Client['listRoomDeliveries']>(),
 }));
 
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -109,6 +110,30 @@ describe('the till’s open orders', () => {
     await user.type(screen.getByRole('searchbox', { name: 'Search orders' }), 'window');
     await waitFor(() => expect(screen.queryByText('A-1')).not.toBeInTheDocument());
     expect(screen.getByText('A-4')).toBeInTheDocument();
+  });
+
+  it('keeps the restaurant’s room deliveries beside the orders when it delivers to rooms', async () => {
+    api.listPosCounters.mockImplementation(() =>
+      reply([{ ...counter, restaurant: { ...counter.restaurant, inRoomDiningEnabled: true } }]),
+    );
+    api.listRoomDeliveries.mockImplementation(() =>
+      reply({ delivered: [], deliveredToday: 2, orders: [] }),
+    );
+    renderScreen(<PosOrdersPageClient />);
+
+    expect(await screen.findByText('A-1')).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: /Delivered today/ })).toHaveTextContent(
+      'Delivered today2',
+    );
+    expect(api.listRoomDeliveries).toHaveBeenCalledWith('r1');
+  });
+
+  it('shows no room deliveries, and asks for none, where the restaurant takes no room orders', async () => {
+    renderScreen(<PosOrdersPageClient />);
+
+    await screen.findByText('A-1');
+    expect(screen.queryByRole('region', { name: 'Room deliveries' })).not.toBeInTheDocument();
+    expect(api.listRoomDeliveries).not.toHaveBeenCalled();
   });
 
   it('says when there are no open orders', async () => {

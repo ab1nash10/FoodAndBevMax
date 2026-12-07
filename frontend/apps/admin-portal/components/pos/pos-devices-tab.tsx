@@ -6,7 +6,7 @@ import { KeyRound, Loader2, Pencil, Plus, UserPlus, Utensils, X } from 'lucide-r
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useFieldArray, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import type { PosDevice, PosDeviceInput } from '@aahar/api-client';
+import type { PosDevice, PosDeviceCounter, PosDeviceInput } from '@aahar/api-client';
 import { useAuth } from '@/components/auth-provider';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import { DataTable } from '@/components/data-table';
@@ -14,7 +14,8 @@ import { RecordAvatar, RowAction, tableStyles } from '@/components/design-system
 import { useLocationContext } from '@/components/location-context';
 import { useToast } from '@/components/toast-provider';
 import { Modal, Toggle } from '@/components/ui-controls';
-import { Field, FieldError, Input, Panel, Select, Skeleton } from '@/components/ui';
+import { Badge, Field, FieldError, Input, Panel, Select, Skeleton } from '@/components/ui';
+import { EndStuckShiftDialog } from '@/components/pos/end-stuck-shift-dialog';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { useUrlNumberParam, useUrlParam, useUrlSearchParam } from '@/lib/use-url-state';
 import { OrderKeyButton } from '@/components/order-key-button';
@@ -84,12 +85,64 @@ const posDeviceSchema = z.object({
 
 type PosDeviceFormValues = z.infer<typeof posDeviceSchema>;
 
-function formatRestaurants(restaurants: PosDevice['restaurants']): string {
-  if (restaurants.length === 0) {
-    return 'Not mapped';
-  }
+const sinceDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 
-  return restaurants.map((restaurant) => restaurant.restaurantName).join(', ');
+/**
+ * Each restaurant the device serves, with the counter its till bills at there (made or linked as
+ * the device is saved) and the shift open at it. One no till reaches could never be ended on a
+ * till: it is flagged, and an admin who closes days ends it here.
+ */
+function DeviceRestaurantsCell({
+  canEnd,
+  device,
+  onEnd,
+}: Readonly<{ canEnd: boolean; device: PosDevice; onEnd: (counter: PosDeviceCounter) => void }>) {
+  if (device.restaurants.length === 0) return <span>Not mapped</span>;
+
+  return (
+    <ul className="grid gap-2">
+      {device.restaurants.map((restaurant) => (
+        <li className="min-w-0" key={restaurant.id}>
+          <span className="block truncate">{restaurant.restaurantName}</span>
+          {device.counters
+            .filter((counter) => counter.restaurantId === restaurant.id)
+            .map((counter) => {
+              const shift = counter.openShift;
+
+              return (
+                <span className="flex flex-col items-start gap-1" key={counter.id}>
+                  {shift ? (
+                    <>
+                      <Badge
+                        className="normal-case"
+                        variant={counter.hasTill ? 'success' : 'warning'}
+                      >
+                        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+                        {counter.hasTill ? 'Shift open' : 'No till to end it'}
+                      </Badge>
+                      <span className="truncate text-xs text-ds-muted">
+                        {shift.openedByName ?? 'A cashier'} · since{' '}
+                        {sinceDay.format(new Date(shift.openedAt))}
+                      </span>
+                      {!counter.hasTill && canEnd ? (
+                        <Button
+                          onClick={() => onEnd(counter)}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          End shift
+                        </Button>
+                      ) : null}
+                    </>
+                  ) : null}
+                </span>
+              );
+            })}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 const posDeviceFormId = 'pos-device-form';
@@ -473,11 +526,13 @@ function PosDeviceForm({
           </div>
         </Field>
         <ToggleField
-          label="KOT Print"
+          description="Prints the KOT on this till's printer by itself once a bill is paid."
+          label="KOT print"
           onChange={(checked) => form.setValue('isKotPrintEnabled', checked)}
           value={isKotPrintEnabled}
         />
         <ToggleField
+          description="Prints the bill on this till's printer by itself once it is paid."
           label="Invoice print"
           onChange={(checked) => form.setValue('isInvoicePrintEnabled', checked)}
           value={isInvoicePrintEnabled}
@@ -500,6 +555,8 @@ export function PosDevicesTab() {
   const { hasPermission } = useAuth();
   const canCreate = hasPermission('POS_DEVICE_CREATE');
   const canEdit = hasPermission('POS_DEVICE_UPDATE');
+  const canEndShifts = hasPermission('POS_DAY_CLOSE');
+  const [endingAt, setEndingAt] = useState<PosDeviceCounter | null>(null);
   const entityNamesQuery = useLegalEntityNames();
   const { scopedHospitalId } = useLocationContext();
   const [accessibilityDevice, setAccessibilityDevice] = useState<PosDevice | undefined>();
@@ -630,6 +687,7 @@ export function PosDevicesTab() {
         device={accessibilityDevice}
         onClose={() => setAccessibilityDevice(undefined)}
       />
+      <EndStuckShiftDialog counter={endingAt} onClose={() => setEndingAt(null)} />
       <Panel>
         <FilterBar
           activeFilter={activeFilter}
@@ -679,14 +737,16 @@ export function PosDevicesTab() {
             {
               cell: (device) => device.hospital.hospitalName,
               cellClassName: 'text-ds-text-2',
-              className: 'w-[13%]',
+              className: 'w-[11%]',
               header: 'Location',
               key: 'location',
             },
             {
-              cell: (device) => formatRestaurants(device.restaurants),
+              cell: (device) => (
+                <DeviceRestaurantsCell canEnd={canEndShifts} device={device} onEnd={setEndingAt} />
+              ),
               cellClassName: 'text-ds-text-2',
-              className: 'w-[14%]',
+              className: 'w-[18%]',
               header: 'Restaurants',
               key: 'restaurants',
             },
@@ -700,7 +760,7 @@ export function PosDevicesTab() {
                   }
                 />
               ),
-              className: 'w-[13%]',
+              className: 'w-[11%]',
               header: 'Entity',
               key: 'entity',
             },

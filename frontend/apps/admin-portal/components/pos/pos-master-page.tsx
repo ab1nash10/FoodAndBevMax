@@ -10,16 +10,15 @@ import { organizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { setUrlParams, useUrlParam } from '@/lib/use-url-state';
 import { cn } from '@/lib/utils';
-import { CountersTab } from '@/components/pos/counters-tab';
 import { PaymentMachinesTab } from '@/components/pos/payment-machines-tab';
 import { PosDevicesTab } from '@/components/pos/pos-devices-tab';
 
-type PosTab = 'counters' | 'devices' | 'payments';
+type PosTab = 'devices' | 'payments';
 
+// Counters have no tab: each device makes or links its own as it is saved (2026-12-04).
 const allTabs: Array<{ id: PosTab; label: string; permission: string }> = [
-  { id: 'devices', label: 'POS Devices', permission: 'POS_DEVICE_VIEW' },
+  { id: 'devices', label: 'POS devices', permission: 'POS_DEVICE_VIEW' },
   { id: 'payments', label: 'Payment machines', permission: 'PAYMENT_MACHINE_VIEW' },
-  { id: 'counters', label: 'Counters', permission: 'COUNTER_VIEW' },
 ];
 
 /** The tab to show: the asked one if its permission is held, else the first one that is. */
@@ -32,11 +31,7 @@ export function posTabFor(asked: PosTab, hasPermission: (code: string) => boolea
 export function PosMasterPageClient() {
   const { hasPermission } = useAuth();
   const { scopedHospitalId } = useLocationContext();
-  const [urlTab, setActiveTab] = useUrlParam<PosTab>('tab', 'devices', [
-    'counters',
-    'devices',
-    'payments',
-  ]);
+  const [urlTab, setActiveTab] = useUrlParam<PosTab>('tab', 'devices', ['devices', 'payments']);
   // A typed ?tab= the user lacks the permission for falls back to one they hold.
   const activeTab = posTabFor(urlTab, hasPermission);
   const canViewDevices = hasPermission('POS_DEVICE_VIEW');
@@ -84,14 +79,8 @@ export function PosMasterPageClient() {
   return (
     <section className="space-y-5">
       <AppPageHeader
-        count={
-          activeTab === 'devices'
-            ? devices?.all
-            : activeTab === 'payments'
-              ? machines?.all
-              : undefined
-        }
-        description="Configure POS devices, payment machines and billing counters for hospital food operations."
+        count={activeTab === 'devices' ? devices?.all : machines?.all}
+        description="Set up POS devices, the restaurants each one bills at, and payment machines."
         title="POS"
       />
       <Panel className="p-2">
@@ -118,7 +107,6 @@ export function PosMasterPageClient() {
       </Panel>
       {activeTab === 'devices' ? <PosDevicesTab /> : null}
       {activeTab === 'payments' ? <PaymentMachinesTab /> : null}
-      {activeTab === 'counters' ? <CountersTab /> : null}
     </section>
   );
 }

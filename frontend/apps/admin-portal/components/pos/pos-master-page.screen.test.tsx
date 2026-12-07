@@ -23,7 +23,6 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   organizationApi: api,
 }));
 // The tabs have their own tests; here only which one shows matters.
-vi.mock('@/components/pos/counters-tab', () => ({ CountersTab: () => <p>Counters list</p> }));
 vi.mock('@/components/pos/payment-machines-tab', () => ({
   PaymentMachinesTab: () => <p>Payment machines list</p>,
 }));
@@ -49,6 +48,11 @@ describe('POS & payment machines', () => {
 
     expect(screen.getByText('POS devices list')).toBeInTheDocument();
     expect(
+      screen.getByText(
+        'Set up POS devices, the restaurants each one bills at, and payment machines.',
+      ),
+    ).toBeInTheDocument();
+    expect(
       await within(screen.getByRole('heading', { level: 1 })).findByText('5'),
     ).toBeInTheDocument();
     expect(api.listPosDevices).toHaveBeenCalledWith({
@@ -58,26 +62,30 @@ describe('POS & payment machines', () => {
     });
   });
 
-  it('shows the tab in the link', () => {
+  it('shows the tab in the link; counters have no tab, they are set up with each device', () => {
     signedIn(['POS_DEVICE_VIEW', 'PAYMENT_MACHINE_VIEW', 'COUNTER_VIEW']);
+    at('/masters/pos', 'tab=payments');
+    const { unmount } = renderScreen(<PosMasterPageClient />);
+
+    expect(screen.getByText('Payment machines list')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Counters' })).not.toBeInTheDocument();
+    unmount();
+
+    // An old link to the Counters tab opens the devices.
     at('/masters/pos', 'tab=counters');
     renderScreen(<PosMasterPageClient />);
-
-    expect(screen.getByText('Counters list')).toBeInTheDocument();
+    expect(screen.getByText('POS devices list')).toBeInTheDocument();
   });
 
   it('offers only the tabs the user may view, and asks nothing of the others', () => {
-    signedIn(['COUNTER_VIEW']);
+    signedIn(['PAYMENT_MACHINE_VIEW']);
     // A link to a tab they may not view falls back to one they may.
     at('/masters/pos', 'tab=devices');
     renderScreen(<PosMasterPageClient />);
 
-    expect(screen.getByText('Counters list')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Counters' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'POS Devices' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Payment machines' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^POS devices/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Payment machines list')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Payment machines' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'POS devices' })).not.toBeInTheDocument();
     expect(api.listPosDevices).not.toHaveBeenCalled();
-    expect(api.listPaymentMachines).not.toHaveBeenCalled();
   });
 });

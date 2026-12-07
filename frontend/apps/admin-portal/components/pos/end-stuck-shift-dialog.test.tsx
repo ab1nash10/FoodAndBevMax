@@ -30,6 +30,8 @@ describe('ending a shift no till can reach', () => {
   it('needs a reason, and a cash count only in rupees and paise', async () => {
     const { user } = renderScreen(<EndStuckShiftDialog counter={counter} onClose={vi.fn()} />);
 
+    // Named by its restaurant: the counter's own name stays off the screen.
+    expect(screen.getByText('End Asha Verma’s shift at Cafe Max?')).toBeInTheDocument();
     const end = screen.getByRole('button', { name: 'End shift' });
     expect(end).toBeDisabled();
     await user.type(screen.getByLabelText(/Why it’s ended here/), 'Till removed');

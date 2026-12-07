@@ -98,6 +98,7 @@ describe('the day summary', () => {
     // The slip is written into a hidden frame and printed from there.
     const slip = document.querySelector('iframe')!.contentDocument!.body;
     expect(slip).toHaveTextContent('Cafe Max');
+    expect(slip).not.toHaveTextContent('Counter 1');
     expect(slip).toHaveTextContent('Day summary · 2026-11-18');
     expect(slip).toHaveTextContent('Sales9₹1,650.50');
   });

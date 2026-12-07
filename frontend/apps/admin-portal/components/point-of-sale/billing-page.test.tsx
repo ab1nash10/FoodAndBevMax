@@ -12,7 +12,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signedIn } from '@/test/auth';
 import { renderScreen, reply } from '@/test/harness';
 import { BillingPageClient } from './billing-page';
+import { printWhenPaid } from './shared';
 import type * as ApiModule from '@/lib/api';
+import type * as SharedModule from './shared';
+
+// What a paid bill prints is shared.test.ts's; here, that the till hands it the bill and its switches.
+vi.mock('./shared', async (importOriginal) => ({
+  ...(await importOriginal<typeof SharedModule>()),
+  printWhenPaid: vi.fn(),
+}));
 
 vi.mock('next/navigation', () => import('@/test/next-navigation'));
 vi.mock('@/components/auth-provider', () => import('@/test/auth'));
@@ -41,6 +49,7 @@ const api = vi.hoisted(() => ({
   listPosCounters: vi.fn<Client['listPosCounters']>(),
   lookupPosEmployee: vi.fn<Client['lookupPosEmployee']>(),
   openPosShift: vi.fn<Client['openPosShift']>(),
+  posWhoAmI: vi.fn<Client['posWhoAmI']>(),
   sendStaffDiscountOtp: vi.fn<Client['sendStaffDiscountOtp']>(),
   startOnlinePayment: vi.fn<Client['startOnlinePayment']>(),
   verifyStaffDiscountOtp: vi.fn<Client['verifyStaffDiscountOtp']>(),
@@ -97,8 +106,7 @@ const counter = (patch: Partial<PosCounter> = {}): PosCounter => ({
 });
 
 const item = (patch: Partial<PosMenuItem>): PosMenuItem => ({
-  availableFrom: null,
-  availableTo: null,
+  availableTimes: [],
   category: { categoryName: 'Snacks', id: 'c1', sortOrder: 1 },
   daysOfWeek: [],
   foodType: 'VEG',
@@ -111,6 +119,7 @@ const item = (patch: Partial<PosMenuItem>): PosMenuItem => ({
   itemCode: 'VS01',
   itemId: 'i1',
   itemName: 'Veg Sandwich',
+  itemType: 'READYMADE',
   menuItemCode: 'M-VS01',
   preparationTimeMinutes: 10,
   price: 100,
@@ -334,6 +343,130 @@ describe('the till menu', () => {
   });
 });
 
+/** Bottled water, MRP: sold by the batch scanned off the pack. */
+const water = item({
+  batches: [
+    { batchNumber: 'W-OLD', expired: true, expiryDate: '2026-11-01', held: false, qty: 4 },
+    { batchNumber: 'W-1', expired: false, expiryDate: '2027-03-31', held: false, qty: 2 },
+    { batchNumber: 'W-HOLD', expired: false, expiryDate: '2027-05-31', held: true, qty: 3 },
+  ],
+  category: { categoryName: 'Beverages', id: 'c2', sortOrder: 2 },
+  id: 'm5',
+  itemCode: 'WA01',
+  itemName: 'Mineral Water',
+  itemType: 'MRP',
+  menuItemCode: 'M-WA01',
+  price: 20,
+  stock: 2,
+});
+/** A GS1 barcode as the gun types it: product, expiry (YYMMDD), then the batch. */
+const gs1 = (batch: string, yymmdd: string) => `]C1010890123456789017${yymmdd}10${batch}`;
+
+describe('MRP items sell by the batch scanned off the pack', () => {
+  beforeEach(() => {
+    api.getPosMenu.mockImplementation(() =>
+      reply({ counter: counter(), items: [sandwich, chai, water] }),
+    );
+  });
+
+  const scan = async (user: User, code: string) => {
+    const search = await screen.findByRole('textbox', { name: 'Search the menu' });
+    await user.type(search, `${code}{Enter}`);
+  };
+  const billLines = () => within(screen.getByRole('list', { name: 'Items on the bill' }));
+
+  it('shows an MRP item as one to scan, and asks for its pack when it is tapped', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
+    await user.click(await screen.findByRole('button', { name: 'All items (3)' }));
+
+    const tile = screen.getByRole('button', { name: 'Scan Mineral Water' });
+    expect(tile).toHaveTextContent('SCAN');
+    expect(screen.queryByRole('button', { name: 'Add Mineral Water' })).toBeNull();
+    await user.click(tile);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Scan the pack to add Mineral Water.');
+    expect(screen.queryByRole('list', { name: 'Items on the bill' })).toBeNull();
+  });
+
+  it('adds the scanned batch, takes more of it only while it lasts, and bills by it', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
+
+    await scan(user, gs1('W-1', '270331'));
+    expect(billLines().getByText(/1 × Mineral Water/)).toHaveTextContent('Batch W-1');
+    expect(screen.getByRole('textbox', { name: 'Search the menu' })).toHaveValue('');
+
+    await scan(user, gs1('W-1', '270331'));
+    expect(billLines().getByText(/2 × Mineral Water/)).toBeInTheDocument();
+    // W-1 has 2: a third pack of it is refused.
+    await scan(user, gs1('W-1', '270331'));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Only 2 of Mineral Water batch W-1 left at this counter.',
+    );
+
+    await complete(user);
+    expect(api.createPosBill).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lines: [
+          {
+            batchNumber: 'W-1',
+            expiryDate: '2027-03-31',
+            menuId: 'm5',
+            note: undefined,
+            quantity: 2,
+          },
+        ],
+      }),
+    );
+  });
+
+  it('takes the batch number typed by hand when a barcode will not read', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
+
+    await scan(user, 'w-1');
+
+    expect(billLines().getByText(/1 × Mineral Water/)).toHaveTextContent('Batch W-1');
+  });
+
+  it('refuses an expired batch, one on hold, and one not at this counter, saying why', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
+
+    await scan(user, gs1('W-OLD', '261101'));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Mineral Water batch W-OLD expired on 01/11/2026: do not sell it; return it to the store.',
+    );
+    await user.clear(screen.getByRole('textbox', { name: 'Search the menu' }));
+    await scan(user, 'W-HOLD');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Mineral Water batch W-HOLD is on hold for a return to the vendor: do not sell it.',
+    );
+    await user.clear(screen.getByRole('textbox', { name: 'Search the menu' }));
+    await scan(user, gs1('NOPE', '270331'));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Batch NOPE is not at this counter: sell only what is on its shelf.',
+    );
+    expect(screen.queryByRole('list', { name: 'Items on the bill' })).toBeNull();
+  });
+
+  it('lists the expired batches, with the way to return them to the store', async () => {
+    signedIn(['POS_SHIFT_MANAGE', 'RESTAURANT_TRANSFER_SEND']);
+    renderScreen(<BillingPageClient />);
+
+    const expired = await screen.findByRole('region', { name: 'Expired at this counter' });
+    expect(expired).toHaveTextContent('Mineral Water batch W-OLD (4)');
+    expect(within(expired).getByRole('link', { name: 'Return to store' })).toHaveAttribute(
+      'href',
+      '/inventory/returns/new?restaurant=r1&counter=counter-1&expired=1',
+    );
+  });
+
+  it('shows the expired batches without the link to a cashier who cannot send stock', async () => {
+    renderScreen(<BillingPageClient />);
+
+    const expired = await screen.findByRole('region', { name: 'Expired at this counter' });
+    expect(within(expired).queryByRole('link')).toBeNull();
+  });
+});
+
 describe('the bill', () => {
   it('adds up the items: subtotal, GST and the grand total', async () => {
     const { user } = renderScreen(<BillingPageClient />);
@@ -429,6 +562,30 @@ describe('the bill', () => {
     expect(done).toHaveTextContent('Order number 0042');
     // The till is ready for the next bill.
     expect(screen.getByText('No items yet. Tap ADD on the menu.')).toBeInTheDocument();
+  });
+
+  it('prints a completed bill by itself as its till’s POS device is set to', async () => {
+    api.posWhoAmI.mockImplementation(() =>
+      reply({
+        allowed: true,
+        hospitalIds: ['h-ppg'],
+        printInvoice: false,
+        printKot: true,
+        restaurants: ['Cafe Max'],
+        till: 'PPG Till 1',
+      }),
+    );
+    const { user } = renderScreen(<BillingPageClient />);
+    await addTwoSandwiches(user);
+
+    await complete(user);
+
+    await screen.findByRole('dialog', { name: 'Bill completed' });
+    expect(printWhenPaid).toHaveBeenCalledTimes(1);
+    expect(printWhenPaid).toHaveBeenCalledWith(
+      savedBill(),
+      expect.objectContaining({ printInvoice: false, printKot: true }),
+    );
   });
 
   it('keeps the bill and says why when the server refuses it', async () => {

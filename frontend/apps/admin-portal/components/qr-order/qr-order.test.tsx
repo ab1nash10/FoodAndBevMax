@@ -5,7 +5,7 @@ import {
   type QrMenuItem,
   type QrOrderView,
 } from '@aahar/api-client';
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openRazorpayCheckout } from '@/lib/razorpay-checkout';
 import { renderScreen, reply } from '@/test/harness';
@@ -109,6 +109,7 @@ const view = (patch: Partial<QrOrderView> = {}): QrOrderView => ({
   readyBy: null,
   restaurantName: 'Cafe Max',
   roomNumber: null,
+  settled: false,
   status: 'BILLED',
   tableName: null,
   ...patch,
@@ -145,7 +146,7 @@ describe('the QR menu', () => {
     renderScreen(<QrOrder restaurantId="r1" token="t" />);
 
     expect(await screen.findByRole('heading', { name: 'Cafe Max' })).toBeInTheDocument();
-    expect(screen.getByText('Pick up at Counter 1')).toBeInTheDocument();
+    expect(screen.getByText('Pick up at the counter')).toBeInTheDocument();
     expect(api.getQrMenu).toHaveBeenCalledWith('r1', 't', 'COUNTER');
     const tabs = within(screen.getByRole('navigation', { name: 'Categories' }));
     expect(tabs.getByRole('button', { name: 'Starters' })).toBeInTheDocument();
@@ -249,7 +250,7 @@ describe('the QR checkout', () => {
     const { user } = renderScreen(<QrOrder restaurantId="r1" token="t" />);
     await toCheckout(user);
 
-    expect(screen.getByText('Pick up at Counter 1')).toBeInTheDocument();
+    expect(screen.getByText('Pick up at the counter')).toBeInTheDocument();
     expect(screen.getByText(/Ready in about 15 min\./)).toBeInTheDocument();
     expect(billRow('Item total')).toHaveTextContent('₹200.00');
     expect(billRow('GST (5%)')).toHaveTextContent('₹10.00');
@@ -441,6 +442,8 @@ describe('the QR checkout', () => {
 
     expect(openRazorpayCheckout).toHaveBeenCalledWith(checkout, expect.any(Object));
     expect(await screen.findByText('Waiting for your payment')).toBeInTheDocument();
+    // Opened by Pay, not again by the order screen.
+    expect(openRazorpayCheckout).toHaveBeenCalledTimes(1);
   });
 
   it('signs the guest out and says why when the server refuses their sign-in at Pay', async () => {
@@ -600,17 +603,50 @@ describe('a placed QR order', () => {
     vi.mocked(openRazorpayCheckout).mockRejectedValueOnce(
       new Error('The payment window could not load.'),
     );
-    const { user } = open();
-
-    await user.click(await screen.findByRole('button', { name: 'Pay ₹210.00 by UPI' }));
+    open();
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The payment window could not load.',
     );
   });
 
+  // The kiosk's UPI QR opens this page: the guest only picks how to pay, their name and number
+  // already in Razorpay's checkout (filled in by the server's checkout).
+  it('opens Razorpay by itself, once, when the link brings an unpaid order', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const checkout = {
+        amount: 21_000,
+        currency: 'INR',
+        keyId: 'k',
+        name: 'Cafe Max',
+        orderId: 'o',
+        prefill: { contact: '+919876543210', name: 'Asha' },
+      };
+      api.getQrOrder.mockImplementation(() =>
+        reply(view({ checkout, kitchenStatus: null, status: 'AWAITING_PAYMENT' })),
+      );
+      const { user } = open();
+
+      await waitFor(() =>
+        expect(openRazorpayCheckout).toHaveBeenCalledWith(checkout, expect.any(Object)),
+      );
+      // The page keeps checking; the checkout is not opened over itself.
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(openRazorpayCheckout).toHaveBeenCalledTimes(1);
+
+      // Closed without paying: Pay opens it again.
+      await user.click(screen.getByRole('button', { name: 'Pay ₹210.00 by UPI' }));
+      expect(openRazorpayCheckout).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says nothing was charged when the payment page closed unpaid', async () => {
-    api.getQrOrder.mockImplementation(() => reply(view({ kitchenStatus: null, status: 'CLOSED' })));
+    api.getQrOrder.mockImplementation(() =>
+      reply(view({ kitchenStatus: null, settled: true, status: 'CLOSED' })),
+    );
     open();
 
     expect(await screen.findByText('This payment was not completed')).toBeInTheDocument();
@@ -623,6 +659,7 @@ describe('a placed QR order', () => {
           id: 'abcdef1234',
           kitchenStatus: null,
           message: 'The dish sold out.',
+          settled: true,
           status: 'PAID_NOT_BILLED',
         }),
       ),
@@ -635,7 +672,9 @@ describe('a placed QR order', () => {
   });
 
   it('points a cancelled order to the counter for a refund, without progress steps', async () => {
-    api.getQrOrder.mockImplementation(() => reply(view({ kitchenStatus: 'CANCELLED' })));
+    api.getQrOrder.mockImplementation(() =>
+      reply(view({ kitchenStatus: 'CANCELLED', settled: true })),
+    );
     open();
 
     expect(
@@ -650,6 +689,21 @@ describe('a placed QR order', () => {
     const dishes = await screen.findByRole('region', { name: 'Your dishes' });
     expect(dishes).toHaveTextContent('2 × Paneer Tikka₹210.00');
     expect(dishes).toHaveTextContent('Invoice INV-7');
+    // The tax invoice itself, to view or keep as a PDF, on a page of its own beside this one.
+    const invoice = within(dishes).getByRole('link', { name: /View or download invoice/ });
+    expect(invoice).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/invoice\/order-1\?key=key-1$/),
+    );
+    expect(invoice).toHaveAttribute('target', '_blank');
+  });
+
+  it('has no invoice to open before the order is billed', async () => {
+    api.getQrOrder.mockImplementation(() => reply(view({ billNumber: null })));
+    open();
+
+    await screen.findByRole('region', { name: 'Your dishes' });
+    expect(screen.queryByRole('link', { name: /invoice/i })).not.toBeInTheDocument();
   });
 
   it('shows the guest a QR and code for the steward to scan at the bed', async () => {

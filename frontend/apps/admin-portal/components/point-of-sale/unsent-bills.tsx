@@ -237,7 +237,11 @@ export function UnsentBillsDialog({ unsent }: Readonly<{ unsent: UnsentBills }>)
                     onClick={() =>
                       void confirm({
                         confirmLabel: 'Discard',
-                        description: 'It will never be sent; settle it with the customer.',
+                        // A paid online payment went with the bill: no bill takes it now, so
+                        // the server lists it to refund (GET /order-reports/refunds).
+                        description: bill.payload.onlinePaymentId
+                          ? 'It will never be sent. The guest paid online for it: refund it from the refund list in Orders & reports.'
+                          : 'It will never be sent; settle it with the customer.',
                         title: `Discard this ${formatMoney(bill.total)} bill?`,
                         tone: 'danger',
                       }).then((confirmed) => {

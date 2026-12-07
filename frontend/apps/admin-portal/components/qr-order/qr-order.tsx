@@ -5,6 +5,7 @@ import {
   type FoodType,
   type KioskMenuItem,
   type QrChannel,
+  type QrCheckout,
   type QrGuest,
   type QrMenu,
   type QrMenuItem,
@@ -52,7 +53,6 @@ import {
 } from '@/lib/kiosk';
 import {
   guestSession,
-  isSettled,
   myOrders,
   orderStatus,
   progressSteps,
@@ -207,6 +207,8 @@ export function QrOrder({
     orderId && orderKey ? { id: orderId, key: orderKey } : null,
   );
   const [showOrders, setShowOrders] = useState(false);
+  // Brought here by a link with an unpaid order (the kiosk's UPI QR): its payment opens at once.
+  const [linked] = useState(orderId && orderKey ? orderId : null);
   const back = roomId ? roomHref(roomId) : undefined;
   const openOrders = () => setShowOrders(true);
   // The order is kept per QR: another table or bed of this restaurant starts its own.
@@ -235,7 +237,13 @@ export function QrOrder({
       ) : showOrders ? (
         <MyOrders onBack={() => setShowOrders(false)} />
       ) : active ? (
-        <OrderProgress back={back} onOrders={openOrders} onStartOver={startOver} order={active} />
+        <OrderProgress
+          back={back}
+          onOrders={openOrders}
+          onStartOver={startOver}
+          order={active}
+          payNow={active.id === linked}
+        />
       ) : (
         <Ordering
           back={back}
@@ -561,7 +569,7 @@ function MenuStep({
           ) : table ? (
             <TableLine name={table} />
           ) : (
-            <PickupLine>Pick up at {menu.pickupCounter ?? 'the counter'}</PickupLine>
+            <PickupLine>Pick up at the counter</PickupLine>
           )
         }
         title={menu.restaurantName}
@@ -750,13 +758,11 @@ function DishRow({
 function Destination({
   bed,
   location,
-  pickupAt,
   prepMinutes,
   table,
 }: Readonly<{
   bed?: string;
   location: string;
-  pickupAt: string;
   prepMinutes: number;
   table?: string;
 }>) {
@@ -806,7 +812,7 @@ function Destination({
         <Store aria-hidden="true" className="h-5 w-5" />
       </span>
       <div className="min-w-0">
-        <p className="text-base font-bold text-ds-link">Pick up at {pickupAt}</p>
+        <p className="text-base font-bold text-ds-link">Pick up at the counter</p>
         <p className="text-sm text-ds-text-2">
           {prepMinutes ? `Ready in about ${prepMinutes} min. ` : ''}Show your order number to
           collect it.
@@ -896,7 +902,6 @@ function CheckoutStep({
   const rate = gstRates.length === 1 ? gstRates[0]! : null;
   const percent = (value: number | null) => (value === null ? '' : ` (${value}%)`);
   const prepMinutes = Math.max(0, ...cart.map(({ item }) => item.preparationTimeMinutes ?? 0));
-  const pickupAt = menu.pickupCounter ?? 'the counter';
   const toPay = rupeesShort.format(totals.grandTotal);
   const queryClient = useQueryClient();
 
@@ -973,7 +978,6 @@ function CheckoutStep({
         <Destination
           bed={bed?.name}
           location={menu.locationName}
-          pickupAt={pickupAt}
           prepMinutes={prepMinutes}
           table={table?.name}
         />
@@ -1491,6 +1495,7 @@ function OrderProgress({
   onOrders,
   onStartOver,
   order,
+  payNow = false,
 }: Readonly<{
   back?: string | (() => void);
   /** The last button: a new order, or back to the list of orders. */
@@ -1498,8 +1503,11 @@ function OrderProgress({
   onOrders?: () => void;
   onStartOver: () => void;
   order: { id: string; key: string };
+  /** Razorpay's checkout opens by itself, once, while the order waits for its payment. */
+  payNow?: boolean;
 }>) {
   const [payError, setPayError] = useState('');
+  const opened = useRef(false);
   const [shownAt] = useState(Date.now);
   const orderQuery = useQuery({
     queryFn: async () => (await publicOrganizationApi.getQrOrder(order.id, order.key)).data,
@@ -1508,13 +1516,31 @@ function OrderProgress({
     // page keeps checking until it hears so. Paid, the kitchen's progress every 4 s.
     refetchInterval: (query) => {
       const data = query.state.data;
-      if (data && isSettled(data)) return false;
+      // The server says when nothing more will change (a closed order can still take a late
+      // payment for a while), so the page stops then.
+      if (data?.settled) return false;
       return !data || data.status === 'AWAITING_PAYMENT'
         ? paymentCheckEvery(Date.now() - shownAt)
         : 4000;
     },
   });
   const view = orderQuery.data;
+  const pay = (checkout: QrCheckout) => {
+    setPayError('');
+    openRazorpayCheckout(checkout, {
+      onPaid: () => void orderQuery.refetch(),
+    }).catch((failure: unknown) =>
+      setPayError(failure instanceof Error ? failure.message : String(failure)),
+    );
+  };
+  const waiting = view?.status === 'AWAITING_PAYMENT' ? view.checkout : null;
+
+  useEffect(() => {
+    if (!payNow || !waiting || opened.current) return;
+    opened.current = true;
+    pay(waiting);
+  });
+
   const top = (
     <TopBar
       back={back}
@@ -1568,14 +1594,7 @@ function OrderProgress({
           {view.checkout ? (
             <button
               className="grid min-h-14 place-items-center rounded-2xl bg-ds-primary px-4 text-[17px] font-bold text-white"
-              onClick={() => {
-                setPayError('');
-                openRazorpayCheckout(view.checkout!, {
-                  onPaid: () => void orderQuery.refetch(),
-                }).catch((failure: unknown) =>
-                  setPayError(failure instanceof Error ? failure.message : String(failure)),
-                );
-              }}
+              onClick={() => pay(view.checkout!)}
               type="button"
             >
               Pay {money(view.grandTotal)} by UPI
@@ -1632,7 +1651,7 @@ function OrderProgress({
   const cancelled = view.kitchenStatus === 'CANCELLED';
   const steps = progressSteps(view);
   const times = [view.paidAt, null, view.readyAt, view.deliveredAt];
-  const settled = isSettled(view);
+  const settled = view.settled;
 
   return (
     <>
@@ -1722,7 +1741,18 @@ function OrderProgress({
               </p>
             ))}
             {view.billNumber ? (
-              <p className="mt-1 text-[13px] text-ds-muted">Invoice {view.billNumber}</p>
+              <p className="mt-1 flex items-center justify-between gap-3 text-[13px] text-ds-muted">
+                Invoice {view.billNumber}
+                {/* Its own page beside this one, so this page keeps following the order. */}
+                <a
+                  className={cn('text-sm font-bold text-ds-link underline', focusRing)}
+                  href={withBasePath(`/invoice/${view.id}?key=${encodeURIComponent(order.key)}`)}
+                  rel="noopener"
+                  target="_blank"
+                >
+                  View or download invoice
+                </a>
+              </p>
             ) : null}
           </section>
         ) : null}

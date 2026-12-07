@@ -40,12 +40,10 @@ const foodTypeOptions: Array<{ label: string; value: FoodType }> = [
   { label: 'Egg', value: 'EGGETARIAN' },
 ];
 
-/** "07:00 – 10:30 · Mon, Tue", or "All day · Every day" when the item has no limits. */
+/** "07:00 – 10:30, 19:00 – 22:00 · Mon, Tue", or "All day · Every day" when it has no limits. */
 function windowSummary(item: PosMenuItem): string {
   const time =
-    item.availableFrom && item.availableTo
-      ? `${item.availableFrom.slice(0, 5)} – ${item.availableTo.slice(0, 5)}`
-      : 'All day';
+    item.availableTimes.map((window) => window.replace('-', ' – ')).join(', ') || 'All day';
   const days =
     item.daysOfWeek.length === 0 || item.daysOfWeek.length === 7
       ? 'Every day'

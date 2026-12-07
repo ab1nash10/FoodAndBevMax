@@ -8,7 +8,6 @@ import { getApiErrorMessage, publicOrganizationApi } from '@/lib/api';
 import { withBasePath } from '@/lib/base-path';
 import {
   clockLabel,
-  isSettled,
   myOrders,
   orderStatus,
   progressSteps,
@@ -50,7 +49,7 @@ export function RoomQr({ roomId }: Readonly<{ roomId: string }>) {
     retry: false,
   });
   const room = roomQuery.data;
-  const going = latestQuery.data && !isSettled(latestQuery.data) ? latestQuery.data : null;
+  const going = latestQuery.data && !latestQuery.data.settled ? latestQuery.data : null;
 
   if (orders) {
     return (
