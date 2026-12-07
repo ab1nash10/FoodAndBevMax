@@ -82,13 +82,31 @@ void test('activity is written at most once a minute per user', async () => {
   };
   const resolver = new AccessResolver(prisma as never);
 
-  resolver.recordActivity('a', 0);
-  resolver.recordActivity('a', 30_000);
-  resolver.recordActivity('b', 30_000);
-  resolver.recordActivity('a', 60_000);
+  resolver.recordActivity('a', 3, 0);
+  resolver.recordActivity('a', 3, 30_000);
+  resolver.recordActivity('b', 1, 30_000);
+  resolver.recordActivity('a', 3, 60_000);
   await Promise.resolve();
 
   assert.deepEqual(writes, ['a', 'b', 'a']);
+});
+
+// A request that passed on cached access just after sign-out (or an admin's edit) carries the
+// old session: its write must not turn the 8-hour credential lock back on.
+void test('activity is written only while the request’s session is the current one', async () => {
+  const writes: Array<{ sql: string; values: unknown[] }> = [];
+  const prisma = {
+    $executeRaw: (sql: TemplateStringsArray, ...values: unknown[]) => {
+      writes.push({ sql: sql.join('?'), values });
+      return Promise.resolve(0);
+    },
+  };
+
+  new AccessResolver(prisma as never).recordActivity('a', 3, 0);
+  await Promise.resolve();
+
+  assert.match(writes[0]!.sql, /WHERE id = \?::uuid AND session_version = \?$/);
+  assert.deepEqual(writes[0]!.values, ['a', 3]);
 });
 
 void test('access is looked up once per user per window, and again after forget()', async () => {

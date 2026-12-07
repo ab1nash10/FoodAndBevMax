@@ -12,3 +12,12 @@ export const OPERATOR_ROLES = [
 ];
 
 export const isOperatorRole = (name: string) => OPERATOR_ROLES.includes(name);
+
+/**
+ * The operator roles a user may hold beside one other (admin-side) role: Super Admin, Admin,
+ * Supervisor or Inventory Manager plus one of these, or just one of these (the user's call,
+ * 2026-12-04). Never two of them.
+ */
+export const ADD_ON_ROLES = ['Delivery Operator', 'Kitchen Operator', 'Restaurant/POS Operator'];
+
+export const isAddOnRole = (name: string) => ADD_ON_ROLES.includes(name);

@@ -28,7 +28,10 @@ export interface PrismaPgSettings {
  * 2 x CPUs + 1), `connect_timeout` (seconds, default 5) and `pool_timeout` (seconds, default
  * 10; the pool waits the longer of the two) carry over, and SSL follows
  * `sslmode` - `prefer` (the default) uses TLS when the server offers it, `require` insists on
- * it, `disable` never uses it - with certificates verified only under `sslaccept=strict`.
+ * it, `disable` never uses it. An Amazon RDS host defaults to `require`: RDS always offers TLS,
+ * so falling back to plain text could only be someone on the path forcing it. TLS checks the
+ * server's certificate unless the URL says `sslaccept=accept_invalid_certs`; for RDS the image
+ * trusts AWS's RDS authority (NODE_EXTRA_CA_CERTS, backend/Dockerfile).
  */
 /**
  * How long an interactive transaction may wait for a free connection, and run. Prisma's 2 s wait
@@ -40,7 +43,8 @@ export const PRISMA_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
 export function prismaPgSettings(databaseUrl: string): PrismaPgSettings {
   const url = new URL(databaseUrl);
   const option = (name: string) => url.searchParams.get(name) ?? undefined;
-  const sslmode = option('sslmode');
+  const sslmode =
+    option('sslmode') ?? (url.hostname.endsWith('.rds.amazonaws.com') ? 'require' : undefined);
   const limit = Number(option('connection_limit'));
   // node-postgres has one timeout for opening a connection and for waiting for a free one;
   // Prisma 6 waited up to pool_timeout (default 10 s) for a free one, so a burst queues.
@@ -49,7 +53,7 @@ export function prismaPgSettings(databaseUrl: string): PrismaPgSettings {
   const poolTimeout = Number(option('pool_timeout') ?? 10);
   const connectTimeoutSeconds =
     connectTimeout === 0 || poolTimeout === 0 ? 0 : Math.max(connectTimeout, poolTimeout);
-  const verifyCertificate = option('sslaccept') === 'strict';
+  const verifyCertificate = option('sslaccept') !== 'accept_invalid_certs';
   const schema = option('schema');
 
   for (const name of PRISMA_URL_OPTIONS) {

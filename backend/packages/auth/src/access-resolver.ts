@@ -98,9 +98,11 @@ export class AccessResolver {
   /**
    * Notes that the user is signed in and using the portal (users.last_active_at), at most once
    * a minute per process. Fire and forget: a failed write never fails the request. Raw SQL so
-   * updated_at, which the user lists sort by, does not move on every request.
+   * updated_at, which the user lists sort by, does not move on every request. Only while the
+   * request's session (its token's version) is still the user's: a request that passed on the
+   * cached access just after sign-out must not turn the credential lock back on.
    */
-  recordActivity(userId: string, now = Date.now()): void {
+  recordActivity(userId: string, sessionVersion: number, now = Date.now()): void {
     const lastWrite = this.activityWrittenAt.get(userId);
 
     if (lastWrite !== undefined && now - lastWrite < ACTIVITY_WRITE_INTERVAL_MS) {
@@ -109,8 +111,8 @@ export class AccessResolver {
 
     this.activityWrittenAt.set(userId, now);
     this.prisma
-      .$executeRaw`UPDATE users SET last_active_at = now() WHERE id = ${userId}::uuid`.catch(() =>
-      this.activityWrittenAt.delete(userId),
+      .$executeRaw`UPDATE users SET last_active_at = now() WHERE id = ${userId}::uuid AND session_version = ${sessionVersion}`.catch(
+      () => this.activityWrittenAt.delete(userId),
     );
   }
 

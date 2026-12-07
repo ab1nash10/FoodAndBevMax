@@ -41,6 +41,14 @@ export class CreateUserDto {
   @IsUUID()
   roleId!: string;
 
+  @ApiPropertyOptional({
+    description: 'Restaurant/POS, Delivery or Kitchen Operator, held beside the main role.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsUUID()
+  operatorRoleId?: string | null;
+
   @ApiPropertyOptional({ example: 'Store Manager' })
   @IsOptional()
   @IsString()

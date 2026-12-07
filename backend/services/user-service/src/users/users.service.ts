@@ -5,7 +5,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { credentialsLockedUntil, uniqueViolationTarget, type JwtRequestUser } from '@aahar/auth';
-import { LocationScope, Prisma, RecordStatus, Role, UserStatus } from '@prisma/client';
+import {
+  LocationScope,
+  OrderStatus,
+  Prisma,
+  RecordStatus,
+  Role,
+  TransferStatus,
+  UserStatus,
+} from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import {
@@ -27,7 +35,12 @@ import {
   userReachWhere,
   usersWorkingAt,
 } from '../common/actor-scope';
-import { OPERATOR_ROLES, isOperatorRole } from '../common/operator-roles';
+import {
+  ADD_ON_ROLES,
+  OPERATOR_ROLES,
+  isAddOnRole,
+  isOperatorRole,
+} from '../common/operator-roles';
 import { diffPermissionOverrides } from '../common/permission-overrides';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { AssignUserLocationsDto } from './dto/assign-user-locations.dto';
@@ -64,14 +77,87 @@ interface ActorContext {
   ipAddress?: string;
 }
 
-/** Operators hold an operator role; Admins are everyone else (no role included). */
+/**
+ * A user is listed by their main role (mainRoleOf): Operators when it is an operator role, Admins
+ * otherwise (no role included). An Admin who is also a Restaurant/POS Operator is an admin.
+ */
 function inGroup(group: 'ADMINS' | 'OPERATORS'): Prisma.UserWhereInput {
-  const operatorRole = { deletedAt: null, role: { name: { in: OPERATOR_ROLES } } };
+  const holding = (name: Prisma.StringFilter) => ({
+    deletedAt: null,
+    role: { deletedAt: null, name },
+  });
+  const operators: Prisma.UserWhereInput = {
+    OR: [
+      { roles: { some: holding({ in: OPERATOR_ROLES.filter((name) => !isAddOnRole(name)) }) } },
+      {
+        AND: [
+          { roles: { some: holding({ in: ADD_ON_ROLES }) } },
+          { roles: { none: holding({ notIn: ADD_ON_ROLES }) } },
+        ],
+      },
+    ],
+  };
 
-  return { roles: group === 'OPERATORS' ? { some: operatorRole } : { none: operatorRole } };
+  return group === 'OPERATORS' ? operators : { NOT: operators };
+}
+
+/**
+ * An inactive or deleted user is shown nowhere as mapped (2026-12-04), so they come off what they
+ * are mapped to: their POS devices, the open room orders they were taking (each needs a steward
+ * again) and the transfers waiting for them (anyone at the location may then acknowledge).
+ * Made active again, they are mapped afresh. Past work keeps their name.
+ */
+async function detachUser(userId: string, tx: Prisma.TransactionClient): Promise<void> {
+  await tx.posDeviceUser.deleteMany({ where: { userId } });
+  await tx.restaurantOrder.updateMany({
+    data: { stewardId: null },
+    where: {
+      status: { in: [OrderStatus.PLACED, OrderStatus.PREPARING, OrderStatus.READY] },
+      stewardId: userId,
+    },
+  });
+  await tx.transfer.updateMany({
+    data: { receiverId: null },
+    where: { receiverId: userId, status: TransferStatus.PENDING_ACKNOWLEDGEMENT },
+  });
+}
+
+type HeldRole = UserWithRoles['roles'][number];
+
+/** The role that decides a user's locations and list: the one that is not an operator role. */
+function mainRoleOf(roles: HeldRole[]): HeldRole | undefined {
+  return roles.find(({ role }) => !isAddOnRole(role.name)) ?? roles[0];
+}
+
+/** The operator role held beside the main role, if any. */
+function operatorRoleOf(roles: HeldRole[]): HeldRole | undefined {
+  const main = mainRoleOf(roles);
+
+  return roles.find((held) => held !== main && isAddOnRole(held.role.name));
+}
+
+/** One role, or a non-operator role plus one operator role (2026-12-04): never two operator roles. */
+function assertRoleCombination(main: Role, operatorRole: Role | null): void {
+  if (!operatorRole) return;
+
+  if (!isAddOnRole(operatorRole.name)) {
+    throw new BadRequestException(
+      `The operator role must be one of ${ADD_ON_ROLES.join(', ')}, not ${operatorRole.name}`,
+    );
+  }
+
+  if (isAddOnRole(main.name)) {
+    throw new BadRequestException(
+      `${main.name} is already an operator role, so a second operator role cannot be added`,
+    );
+  }
 }
 
 function toUserResponse(user: UserWithRoles) {
+  const main = mainRoleOf(user.roles);
+  // Main role first: screens read roles[0] as the user's role.
+  const roles = main ? [main, ...user.roles.filter((held) => held !== main)] : [];
+
   return {
     avatarUrl: user.avatarUrl,
     createdAt: user.createdAt,
@@ -88,10 +174,11 @@ function toUserResponse(user: UserWithRoles) {
       id: hospital.id,
       name: hospital.hospitalName,
     })),
-    locationScope: user.roles[0]?.role.locationScope ?? null,
-    roles: user.roles.map((userRole) => ({
+    locationScope: main?.role.locationScope ?? null,
+    roles: roles.map((userRole) => ({
       description: userRole.role.description,
       id: userRole.role.id,
+      isAddOn: isAddOnRole(userRole.role.name),
       isOperator: isOperatorRole(userRole.role.name),
       locationScope: userRole.role.locationScope,
       name: userRole.role.name,
@@ -177,11 +264,12 @@ export class UsersService {
 
   /**
    * Ends every session the users have open, so they sign in again and pick up the change.
-   * Their tokens carry the old session version, which the auth layer then refuses.
+   * Their tokens carry the old session version, which the auth layer then refuses. Signed out,
+   * the 8-hour lock on their email and mobile goes too, as on signing out themselves.
    */
   private async endSessions(userIds: string[], tx: Prisma.TransactionClient): Promise<void> {
     await tx.user.updateMany({
-      data: { sessionVersion: { increment: 1 } },
+      data: { lastActiveAt: null, sessionVersion: { increment: 1 } },
       where: { id: { in: userIds } },
     });
   }
@@ -252,6 +340,10 @@ export class UsersService {
     try {
       const created = await this.prisma.$transaction(async (tx) => {
         const role = await this.findActiveRole(dto.roleId, tx, context, true);
+        const operatorRole = dto.operatorRoleId
+          ? await this.findActiveRole(dto.operatorRoleId, tx, context, true)
+          : null;
+        assertRoleCombination(role, operatorRole);
         const user = await tx.user.create({
           data: {
             avatarUrl: dto.avatarUrl,
@@ -269,6 +361,7 @@ export class UsersService {
         });
 
         await this.assignUserRole(user.id, role.id, context, tx);
+        if (operatorRole) await this.assignUserRole(user.id, operatorRole.id, context, tx);
         await this.replaceUserHospitals(user.id, role, dto.hospitalIds, context, tx);
 
         const userWithRole = await tx.user.findFirstOrThrow({
@@ -310,8 +403,14 @@ export class UsersService {
 
         this.assertCanManageUser(existing, context);
 
-        // The portal sends role, locations and status on every save, so only a real change counts.
-        const roleChanged = dto.roleId !== undefined && dto.roleId !== existing.roles[0]?.role.id;
+        // The portal sends roles, locations and status on every save, so only a real change counts.
+        const existingMain = mainRoleOf(existing.roles)?.role;
+        const existingOperator = operatorRoleOf(existing.roles)?.role ?? null;
+        const mainChanged = dto.roleId !== undefined && dto.roleId !== existingMain?.id;
+        const operatorChanged =
+          dto.operatorRoleId !== undefined &&
+          (dto.operatorRoleId ?? null) !== (existingOperator?.id ?? null);
+        const roleChanged = mainChanged || operatorChanged;
         const hospitalsChanged =
           dto.hospitalIds !== undefined && !sameIds(dto.hospitalIds, hospitalIdsOf(existing));
         const statusChanged = dto.status !== undefined && dto.status !== existing.status;
@@ -383,13 +482,40 @@ export class UsersService {
           }
         }
 
-        if (dto.roleId !== undefined) {
-          const role = await this.findActiveRole(dto.roleId, tx, context, roleChanged);
-          await this.replaceUserRole(id, role.id, context, tx);
-          await this.replaceUserHospitals(id, role, dto.hospitalIds, context, tx);
-        } else if (dto.hospitalIds !== undefined) {
+        if (statusChanged && dto.status === UserStatus.DISABLED) {
+          await detachUser(id, tx);
+        }
+
+        if (dto.roleId !== undefined || dto.operatorRoleId !== undefined) {
+          const role = await this.findActiveRole(
+            dto.roleId ?? existingMain?.id ?? '',
+            tx,
+            context,
+            mainChanged,
+          );
+          // Left out, the operator role held now stays (and must still fit the main role).
+          const operatorRoleId =
+            dto.operatorRoleId === undefined ? existingOperator?.id : dto.operatorRoleId;
+          const operatorRole = operatorRoleId
+            ? await this.findActiveRole(operatorRoleId, tx, context, operatorChanged)
+            : null;
+
+          assertRoleCombination(role, operatorRole);
+          await this.replaceUserRoles(
+            id,
+            operatorRole ? [role.id, operatorRole.id] : [role.id],
+            context,
+            tx,
+          );
+
+          if (dto.roleId !== undefined) {
+            await this.replaceUserHospitals(id, role, dto.hospitalIds, context, tx);
+          }
+        }
+
+        if (dto.roleId === undefined && dto.hospitalIds !== undefined) {
           // Locations changed on their own, so validate against the role the user already holds.
-          const currentRole = existing.roles[0]?.role;
+          const currentRole = existingMain;
 
           if (!currentRole) {
             throw new BadRequestException('Assign a role before assigning locations');
@@ -470,6 +596,7 @@ export class UsersService {
           userId: id,
         },
       });
+      await detachUser(id, tx);
       await this.auditLog.record(
         {
           action: 'USER_DELETE',
@@ -502,7 +629,7 @@ export class UsersService {
 
       const role = await this.findActiveRole(dto.roleId, tx, context, true);
 
-      await this.replaceUserRole(id, role.id, context, tx);
+      await this.replaceUserRoles(id, [role.id], context, tx);
       // Keep the user's locations but hold them to the new role's scope rules, as a role change
       // through PUT /users/:id does; before, this path left a SINGLE role holding many locations.
       const homeFirst = [
@@ -568,7 +695,7 @@ export class UsersService {
         assertNotSelf(userId, context.actor, 'locations');
         await this.assertHoldsAccessOf(user, tx, context, 'locations');
 
-        const role = user.roles[0]?.role;
+        const role = mainRoleOf(user.roles)?.role;
 
         if (!role) {
           throw new BadRequestException(
@@ -807,9 +934,9 @@ export class UsersService {
     });
   }
 
-  private async replaceUserRole(
+  private async replaceUserRoles(
     userId: string,
-    roleId: string,
+    roleIds: string[],
     context: ActorContext,
     tx: Prisma.TransactionClient,
   ): Promise<void> {
@@ -823,7 +950,9 @@ export class UsersService {
         userId,
       },
     });
-    await this.assignUserRole(userId, roleId, context, tx);
+    for (const roleId of roleIds) {
+      await this.assignUserRole(userId, roleId, context, tx);
+    }
   }
 
   /**

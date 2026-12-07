@@ -74,7 +74,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       throw new UnauthorizedException('Your account was updated. Please sign in again.');
     }
 
-    this.access.recordActivity(payload.sub);
+    this.access.recordActivity(payload.sub, payload.sv ?? 0);
 
     return {
       allowedHospitalIds: access.allowedHospitalIds,

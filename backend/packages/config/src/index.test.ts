@@ -55,6 +55,36 @@ void test('unset CORS_ORIGINS allows the local origins outside production and no
   );
 });
 
+void test('in production, URLs that carry credentials or money must be https', () => {
+  const keys = [
+    'ERP_REVENUE_URL',
+    'PAYU_BASE_URL',
+    'PAYU_TOKEN_URL',
+    'PINELABS_BASE_URL',
+    'SMS_API_URL',
+  ];
+
+  for (const key of keys) {
+    assert.throws(
+      () => validateServiceEnv({ ...valid, [key]: 'http://provider.example.in/api' }),
+      refused(new RegExp(`${key}: must be https`)),
+      key,
+    );
+    assert.throws(
+      () =>
+        validateServiceEnv({ ...valid, NODE_ENV: undefined, [key]: 'http://provider.example.in' }),
+      refused(new RegExp(key)),
+      `${key} with NODE_ENV unset`,
+    );
+    assert.ok(validateServiceEnv({ ...valid, [key]: 'https://provider.example.in/api' }), key);
+    // Local stubs (and the integration tests' loopback servers) may stay on http.
+    for (const NODE_ENV of ['development', 'test']) {
+      assert.ok(validateServiceEnv({ ...valid, NODE_ENV, [key]: 'http://127.0.0.1:9000' }), key);
+    }
+  }
+  assert.ok(validateServiceEnv({ ...valid, ERP_REVENUE_URL: '' }));
+});
+
 void test('ALLOW_DEV_OTP is only "true" or "false"', () => {
   assert.equal(validateServiceEnv({ ...valid, ALLOW_DEV_OTP: 'true' }).ALLOW_DEV_OTP, 'true');
   assert.equal(validateServiceEnv(valid).ALLOW_DEV_OTP, undefined);

@@ -15,6 +15,14 @@ const jwtSecret = z
     message: 'is a placeholder from an example file; generate one with openssl rand -base64 48',
   });
 
+const SECURE_URL_KEYS = [
+  'ERP_REVENUE_URL',
+  'PAYU_BASE_URL',
+  'PAYU_TOKEN_URL',
+  'PINELABS_BASE_URL',
+  'SMS_API_URL',
+] as const;
+
 const serviceEnvSchema = z
   .object({
     // Fixed OTP 000000 and OTP sign-in without an SMS or mail gateway, for local development only.
@@ -95,6 +103,15 @@ const serviceEnvSchema = z
   .refine((env) => env.JWT_ACCESS_SECRET !== env.JWT_REFRESH_SECRET, {
     message: 'must differ from JWT_ACCESS_SECRET',
     path: ['JWT_REFRESH_SECRET'],
+  })
+  // These calls carry a bearer token, SMS credentials or payments: plain http is for local stubs.
+  .superRefine((env, context) => {
+    if (env.NODE_ENV !== 'production') return;
+    for (const key of SECURE_URL_KEYS) {
+      if (env[key] && !env[key].startsWith('https://')) {
+        context.addIssue({ code: 'custom', message: 'must be https in production', path: [key] });
+      }
+    }
   })
   .transform((env) => ({
     ...env,

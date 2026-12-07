@@ -7,11 +7,15 @@ void test('a denial is saved once a minute per user and route, but logged every 
   const warn = mock.method(logger, 'warn', () => {});
   const record = mock.fn(() => Promise.resolve());
   const audit = { record } as unknown as AuditService;
-  const request = { method: 'POST', route: { path: '/api/v1/grns' }, user: { id: 'u-denied' } };
+  const request = {
+    method: 'POST',
+    route: { path: '/api/v1/grn-entries/:grnNumber/scan' },
+    user: { id: 'u-denied' },
+  };
 
   for (let i = 0; i < 3; i += 1) {
     recordPermissionDenied(audit, request, {
-      permissions: ['GRN_CREATE'],
+      permissions: ['GRN_POST'],
       reason: 'missing_permission',
     });
   }

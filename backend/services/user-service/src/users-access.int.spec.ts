@@ -79,6 +79,7 @@ const userShape = {
     {
       description: null,
       id: 'string',
+      isAddOn: 'boolean',
       isOperator: 'boolean',
       locationScope: 'string',
       name: 'string',
@@ -578,6 +579,69 @@ describe.skipIf(!databaseUrl)(
           404,
           'User not found',
         ]);
+      });
+
+      it('one role plus one operator role, listed by the main role; inactive comes off its POS devices', async () => {
+        const named = (name: string) =>
+          prisma.role.upsert({
+            create: { locationScope: 'SINGLE', name },
+            update: {},
+            where: { name },
+          });
+        const pos = await named('Restaurant/POS Operator');
+        const delivery = await named('Delivery Operator');
+        const idsOf = async (query: string) =>
+          ((await ok('GET', `/users?search=${run}&limit=100&${query}`)).items as Body[]).map(
+            ({ id }) => id,
+          );
+
+        // A multi-location role with Restaurant/POS Operator beside it: an admin, at both places.
+        const both = await apiUser({
+          hospitalIds: [hA, hB],
+          operatorRoleId: pos.id,
+          roleId: multiRoleId,
+        });
+        expect((both.roles as Body[]).map(({ isAddOn, name }) => [name, isAddOn])).toEqual([
+          [`Int Multi ${run}`, false],
+          ['Restaurant/POS Operator', true],
+        ]);
+        const onlyPos = await apiUser({ roleId: pos.id });
+        expect(await idsOf('group=ADMINS')).toContain(both.id);
+        expect(await idsOf('group=OPERATORS')).not.toContain(both.id);
+        expect(await idsOf('group=OPERATORS')).toContain(onlyPos.id);
+        expect(await idsOf('group=ADMINS')).not.toContain(onlyPos.id);
+
+        // Never two operator roles.
+        expect(
+          refused(
+            await api(
+              'POST',
+              '/users',
+              newUserBody({ operatorRoleId: delivery.id, roleId: pos.id }),
+            ),
+          ),
+        ).toEqual([
+          400,
+          'Restaurant/POS Operator is already an operator role, so a second operator role cannot be added',
+        ]);
+
+        // Made inactive, they come off the POS device they were on.
+        const device = await prisma.posDevice.create({
+          data: { code: `int-${run}`, hospitalId: hA, name: `Int till ${run}` },
+        });
+        await prisma.posDeviceUser.create({
+          data: { hostName: 'INT-PC', posDeviceId: device.id, userId: String(onlyPos.id) },
+        });
+        await ok('PUT', `/users/${String(onlyPos.id)}`, { status: 'DISABLED' });
+        expect(await prisma.posDeviceUser.count({ where: { posDeviceId: device.id } })).toBe(0);
+
+        // The operator role comes off again with null.
+        const back = await ok('PUT', `/users/${String(both.id)}`, {
+          hospitalIds: [hA, hB],
+          operatorRoleId: null,
+          roleId: multiRoleId,
+        });
+        expect((back.roles as Body[]).map(({ name }) => name)).toEqual([`Int Multi ${run}`]);
       });
 
       it('update, deactivate and reactivate: each real change ends the user’s sessions', async () => {
@@ -1089,6 +1153,10 @@ describe.skipIf(!databaseUrl)(
           adminToken,
         );
         expect(named.status).toBe(200);
+        // That save signed them out (their sessions end on any admin edit), so the lock went too.
+        expect(
+          (await ok('GET', `/users/${id}`, undefined, adminToken)).credentialsLockedUntil,
+        ).toBeNull();
 
         // Just under 8 hours: still locked. Just over: free.
         await setActive(id, "now() - interval '7 hours 58 minutes'");
@@ -1120,7 +1188,8 @@ describe.skipIf(!databaseUrl)(
           mobile,
         });
         expect(changed).toMatchObject({ email: `exempt-${run}@int.test`, mobile });
-        expect(changed.credentialsLockedUntil).not.toBeNull();
+        // The change signs them out, so their lock goes with their sessions.
+        expect(changed.credentialsLockedUntil).toBeNull();
       });
 
       it('an admin cannot take over the sign-in of someone holding access they lack', async () => {
@@ -1244,6 +1313,7 @@ describe.skipIf(!databaseUrl)(
           deletedAt: null,
           description: 'string',
           id: 'string',
+          isAddOn: 'boolean',
           isOperator: 'boolean',
           locationScope: 'string',
           name: 'string',

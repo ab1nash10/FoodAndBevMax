@@ -12,6 +12,10 @@ import {
 void test('a write is named by the first segment of its path after /api/v1', () => {
   assert.equal(changedArea('/fandb/api/v1/hospitals/42'), 'hospitals');
   assert.equal(changedArea('/api/v1/pos/online-payments/7?x=1'), 'pos');
+  // A till set up or revoked: the screens asking who this till is must hear of it.
+  assert.equal(changedArea('/api/v1/pos/till'), 'pos-till');
+  assert.equal(changedArea('/api/v1/pos/till/7/revoke'), 'pos-till');
+  assert.equal(changedArea('/api/v1/pos/tills-report'), 'pos');
   assert.equal(changedArea('/api/v1/restaurant-menus'), 'restaurant-menus');
   assert.equal(changedArea('/health'), null);
 });

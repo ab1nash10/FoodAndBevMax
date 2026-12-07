@@ -30,9 +30,17 @@ const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // Long enough to fold a burst (a save that also writes its audit log, an import) into one notice.
 const BURST_MS = 50;
 
-/** The area a request writes to: the first path segment after /api/v1, or null outside it. */
+/**
+ * The area a request writes to: the first path segment after /api/v1, or null outside it. A
+ * till's set-up and revoke (/pos/till…) are their own area, `pos-till`: under `pos` they read as
+ * bills, and the screens that ask who this till is never heard of them.
+ */
 export function changedArea(path: string): string | null {
-  return /\/api\/v1\/([^/?#]+)/.exec(path)?.[1] ?? null;
+  const [, area, next] = /\/api\/v1\/([^/?#]+)(?:\/([^/?#]+))?/.exec(path) ?? [];
+
+  if (!area) return null;
+
+  return area === 'pos' && next === 'till' ? 'pos-till' : area;
 }
 
 type Notifier = { $executeRawUnsafe(query: string, ...values: unknown[]): Promise<unknown> };

@@ -47,6 +47,15 @@ export class UpdateUserDto {
   @IsUUID()
   roleId?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Restaurant/POS, Delivery or Kitchen Operator, held beside the main role; null removes it, left out keeps it.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsUUID()
+  operatorRoleId?: string | null;
+
   @ApiPropertyOptional({ description: 'null clears it', example: 'Store Manager', nullable: true })
   @IsOptional()
   @IsString()

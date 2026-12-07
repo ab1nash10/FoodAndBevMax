@@ -37,6 +37,8 @@ const roles = {
   admin: role('role-admin', 'Admin', 'MULTI', ['perm-user']),
   kitchen: role('role-kitchen', 'Kitchen', 'SINGLE', ['perm-kot']),
   menu: role('role-menu', 'Menu Lead', 'SINGLE', ['perm-menu']),
+  delivery: role('role-delivery', 'Delivery Operator', 'SINGLE', []),
+  pos: role('role-pos', 'Restaurant/POS Operator', 'SINGLE', ['perm-kot']),
   retired: role('role-retired', 'Retired', 'SINGLE', [], 'INACTIVE'),
   superAdmin: role('role-sa', 'Super Admin', 'ALL', ['perm-kot', 'perm-menu', 'perm-user']),
 };
@@ -250,6 +252,10 @@ function usersService(options: { createError?: Error; superAdminsLeft?: number }
         },
       ),
     },
+    // What a user is mapped to in the organization service's tables.
+    posDeviceUser: { deleteMany: write('posDeviceUser.deleteMany') },
+    restaurantOrder: { updateMany: write('restaurantOrder.updateMany') },
+    transfer: { updateMany: write('transfer.updateMany') },
     userPermission: {
       createMany: write('userPermission.createMany'),
       findMany: () => Promise.resolve([]),
@@ -539,7 +545,12 @@ test('re-sending unchanged details keeps the user signed in; a real change ends 
     await service.update('u-cook', dto, admin);
     assert.deepEqual(
       sessionsEnded().slice(before),
-      [{ data: { sessionVersion: { increment: 1 } }, where: { id: { in: ['u-cook'] } } }],
+      [
+        {
+          data: { lastActiveAt: null, sessionVersion: { increment: 1 } },
+          where: { id: { in: ['u-cook'] } },
+        },
+      ],
       JSON.stringify(dto),
     );
   }
@@ -691,6 +702,99 @@ test('assigning locations in bulk is all or nothing, held to each user’s role'
     { updated: [{ id: 'u-cook', name: 'Cook' }], updatedCount: 1 },
   );
   assert.deepEqual(wrote('user.updateMany').slice(before), [
-    { data: { sessionVersion: { increment: 1 } }, where: { id: { in: ['u-cook'] } } },
+    {
+      data: { lastActiveAt: null, sessionVersion: { increment: 1 } },
+      where: { id: { in: ['u-cook'] } },
+    },
   ]);
+});
+
+test('a user holds one role, plus at most one operator role beside an admin-side role', async () => {
+  const create = (roleId: string, operatorRoleId: string | null, hospitalIds = ['h1']) =>
+    usersService().service.create({ ...newUser(roleId, hospitalIds), operatorRoleId }, superAdmin);
+  const names = (user: { roles: Array<{ name: string }> } | undefined) =>
+    user?.roles.map(({ name }) => name);
+
+  // Admin + Restaurant/POS Operator; the Admin role still decides the locations (several).
+  const both = await create('role-admin', 'role-pos', ['h1', 'h2']);
+  assert.deepEqual(names(both), ['Admin', 'Restaurant/POS Operator']);
+  assert.deepEqual(
+    both?.hospitals.map(({ id }) => id),
+    ['h1', 'h2'],
+  );
+  assert.deepEqual(
+    both?.roles.map(({ isAddOn }) => isAddOn),
+    [false, true],
+  );
+
+  // Never two operator roles, and only an operator role goes in the operator slot.
+  await assert.rejects(create('role-pos', 'role-delivery'), badRequest(/already an operator role/));
+  await assert.rejects(create('role-admin', 'role-menu'), badRequest(/operator role must be/));
+  await assert.rejects(create('role-admin', 'role-sa'), badRequest(/operator role must be/));
+  assert.deepEqual(names(await create('role-pos', null)), ['Restaurant/POS Operator']);
+});
+
+test('an edit adds, keeps or removes the operator role', async () => {
+  const { service, users } = usersService();
+  const names = () => users.get('u-admin')?.roles.map(({ role: held }) => held.name);
+  const anil = { hospitalIds: ['h1', 'h2'], roleId: 'role-admin' };
+
+  await service.update('u-admin', { ...anil, operatorRoleId: 'role-delivery' }, superAdmin);
+  assert.deepEqual(names(), ['Admin', 'Delivery Operator']);
+
+  // Left out, it stays.
+  await service.update('u-admin', { name: 'Anil K' }, superAdmin);
+  await service.update('u-admin', anil, superAdmin);
+  assert.deepEqual(names(), ['Admin', 'Delivery Operator']);
+
+  // Changing the main role to an operator role while one is held beside it is refused.
+  await assert.rejects(
+    service.update('u-admin', { hospitalIds: ['h1'], roleId: 'role-pos' }, superAdmin),
+    badRequest(/already an operator role/),
+  );
+
+  await service.update('u-admin', { ...anil, operatorRoleId: null }, superAdmin);
+  assert.deepEqual(names(), ['Admin']);
+});
+
+test('the main role comes first, however the roles were stored', async () => {
+  const { service, users } = usersService();
+  users.get('u-admin')!.roles = [{ role: roles.pos }, { role: roles.admin }];
+
+  const anil = await service.getById('u-admin', superAdmin);
+
+  assert.deepEqual(
+    anil.roles.map(({ name }) => name),
+    ['Admin', 'Restaurant/POS Operator'],
+  );
+  assert.equal(anil.locationScope, 'MULTI');
+});
+
+test('an inactive or deleted user is taken off their POS devices, open room orders and waiting transfers', async () => {
+  for (const leave of [
+    (service: UsersService) => service.update('u-cook', { status: 'DISABLED' }, superAdmin),
+    (service: UsersService) => service.remove('u-cook', superAdmin),
+  ]) {
+    const { service, wrote } = usersService();
+    await leave(service);
+
+    assert.deepEqual(wrote('posDeviceUser.deleteMany'), [{ where: { userId: 'u-cook' } }]);
+    assert.deepEqual(wrote('restaurantOrder.updateMany'), [
+      {
+        data: { stewardId: null },
+        where: { status: { in: ['PLACED', 'PREPARING', 'READY'] }, stewardId: 'u-cook' },
+      },
+    ]);
+    assert.deepEqual(wrote('transfer.updateMany'), [
+      {
+        data: { receiverId: null },
+        where: { receiverId: 'u-cook', status: 'PENDING_ACKNOWLEDGEMENT' },
+      },
+    ]);
+  }
+
+  // Any other edit leaves them where they are.
+  const { service, wrote } = usersService();
+  await service.update('u-cook', { name: 'Cook K' }, superAdmin);
+  assert.equal(wrote('posDeviceUser.deleteMany').length, 0);
 });

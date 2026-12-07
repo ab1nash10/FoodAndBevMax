@@ -17,7 +17,23 @@ void test('carries the Prisma 6 URL options over and strips them from the pg URL
   assert.equal(settings.pool.connectionTimeoutMillis, 20_000);
   assert.equal(settings.schema, 'public');
   assert.equal(settings.sslmode, 'prefer');
-  assert.deepEqual(settings.pool.ssl, { rejectUnauthorized: false });
+  // TLS, when used, checks the server's certificate: otherwise anyone on the path could pose as it.
+  assert.deepEqual(settings.pool.ssl, { rejectUnauthorized: true });
+});
+
+void test('only sslaccept=accept_invalid_certs, said outright, skips the certificate check', () => {
+  assert.deepEqual(
+    prismaPgSettings('postgresql://h/db?sslmode=require&sslaccept=accept_invalid_certs').pool.ssl,
+    { rejectUnauthorized: false },
+  );
+});
+
+void test('an RDS database insists on TLS, so the connection cannot be talked down to plain text', () => {
+  const rds = 'postgresql://u:p@fandb.abc123.ap-south-1.rds.amazonaws.com:5432/aahar';
+
+  assert.equal(prismaPgSettings(rds).sslmode, 'require');
+  assert.deepEqual(prismaPgSettings(rds).pool.ssl, { rejectUnauthorized: true });
+  assert.equal(prismaPgSettings(`${rds}?sslmode=disable`).sslmode, 'disable');
 });
 
 void test('defaults match Prisma 6 when the URL has no options', () => {
