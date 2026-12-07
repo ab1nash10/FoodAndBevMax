@@ -10,6 +10,7 @@ import { ChevronDown, Eye, EyeOff, Minus, Plus, Search, X } from 'lucide-react';
 import {
   forwardRef,
   useEffect,
+  useId,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
@@ -52,6 +53,217 @@ export const PasswordInput = forwardRef<
 });
 
 PasswordInput.displayName = 'PasswordInput';
+
+const quarterHours = Array.from(
+  { length: 96 },
+  (_, index) =>
+    `${String(Math.floor(index / 4)).padStart(2, '0')}:${String((index % 4) * 15).padStart(2, '0')}`,
+);
+
+const minutesOf = (time: string) => {
+  const [hours = 0, minutes = 0] = time.split(':').map(Number);
+  return hours * 60 + minutes;
+};
+
+/** "07:00" → "7:00 am", "12:30" → "12:30 pm", "00:15" → "12:15 am". */
+export function timeLabel(time: string): string {
+  const [hours = 0, minutes = 0] = time.split(':').map(Number);
+  return `${hours % 12 || 12}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'am' : 'pm'}`;
+}
+
+function lengthLabel(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  return [hours ? `${hours} h` : '', minutes % 60 ? `${minutes % 60} min` : '']
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * "9", "9:10", "9.10pm", "0910", "21:10", "9 pm" → "HH:MM"; null when it isn't a time. With no
+ * am/pm, "9" is 9 am, except in an end time (`after`), where it is whichever 9 comes first
+ * after the start. A leading zero ("07:00") always reads as the 24-hour clock.
+ */
+export function parseTime(text: string, after?: string): string | null {
+  const match = /^(\d{1,2})(?:[:.]?(\d{2}))?\s*(?:([ap])\.?m?\.?)?$/i.exec(text.trim());
+
+  if (!match) return null;
+
+  const [, hourText = '', minuteText = '00', meridiem] = match;
+  const minutes = Number(minuteText);
+  let hours = Number(hourText);
+
+  if (hours > 23 || minutes > 59 || (meridiem && (hours < 1 || hours > 12))) return null;
+
+  if (meridiem) {
+    hours = (hours % 12) + (meridiem.toLowerCase() === 'p' ? 12 : 0);
+  } else if (after && hours >= 1 && hours <= 12 && !hourText.startsWith('0')) {
+    const wait = (hour: number) => (hour * 60 + minutes - minutesOf(after) + 1440) % 1440 || 1440;
+    hours = wait((hours % 12) + 12) < wait(hours % 12) ? (hours % 12) + 12 : hours % 12;
+  }
+
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+/** Scrolls a list so its `index`th item sits in the middle. */
+function centre(list: HTMLElement | null, index: number) {
+  const item = list?.children[index] as HTMLElement | undefined;
+
+  if (list && item) list.scrollTop = item.offsetTop - (list.clientHeight - item.offsetHeight) / 2;
+}
+
+/**
+ * A time box that takes any typed time ("9:10", "9:10 pm", "2110") or one picked from a list
+ * every 15 minutes, and reads it back as "9:10 pm" (no hour, minute and am/pm boxes to fill in).
+ * A typed time is taken as soon as it reads as one. With `after`, it is an end time: the list
+ * starts just after it and each option says how long that is, and whether it ends the next day.
+ */
+export function TimeSelect({
+  after,
+  'aria-label': ariaLabel,
+  disabled,
+  id,
+  onChange,
+  placeholder = 'Pick a time',
+  value,
+}: Readonly<{
+  after?: string;
+  'aria-label'?: string;
+  disabled?: boolean;
+  id?: string;
+  onChange: (time: string) => void;
+  placeholder?: string;
+  value: string;
+}>) {
+  const listId = useId();
+  const listRef = useRef<HTMLUListElement>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  // What is being typed (null when not typing), and the option the arrow keys or mouse are on.
+  const [text, setText] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const offset = (time: string) =>
+    after ? (minutesOf(time) - minutesOf(after) + 1440) % 1440 : minutesOf(time);
+  const options = (value && !quarterHours.includes(value) ? [...quarterHours, value] : quarterHours)
+    .filter((time) => offset(time) > 0 || !after || time === value)
+    .sort((left, right) => offset(left) - offset(right));
+  const typed = text === null ? null : parseTime(text, after);
+  const target = typed ?? value;
+  // The list opens on the typed or saved time; with neither, on 7:00 am for a start time.
+  const active =
+    cursor ??
+    Math.max(
+      0,
+      target
+        ? options.findIndex((time) => offset(time) >= offset(target))
+        : after
+          ? 0
+          : options.indexOf('07:00'),
+    );
+
+  useEffect(() => {
+    if (isOpen && cursor === null) centre(listRef.current, active);
+  }, [active, cursor, isOpen]);
+
+  function close() {
+    setIsOpen(false);
+    setText(null);
+    setCursor(null);
+  }
+
+  function pick(time: string | undefined) {
+    if (time !== undefined && time !== value) onChange(time);
+    close();
+  }
+
+  function move(step: number) {
+    if (!isOpen) {
+      setIsOpen(true);
+      return;
+    }
+
+    const next = Math.min(options.length - 1, Math.max(0, active + step));
+    setCursor(next);
+    centre(listRef.current, next);
+  }
+
+  return (
+    <div className="relative">
+      <Input
+        aria-activedescendant={isOpen ? `${listId}-${active}` : undefined}
+        aria-autocomplete="list"
+        aria-controls={listId}
+        aria-expanded={isOpen}
+        aria-label={ariaLabel}
+        autoComplete="off"
+        className="pr-8"
+        disabled={disabled}
+        id={id}
+        onBlur={close}
+        onChange={(event) => {
+          const next = event.target.value;
+          const time = next.trim() ? parseTime(next, after) : '';
+
+          setText(next);
+          setCursor(null);
+          setIsOpen(true);
+          if (time !== null && time !== value) onChange(time);
+        }}
+        onClick={() => setIsOpen(true)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            move(event.key === 'ArrowDown' ? 1 : -1);
+          } else if (event.key === 'Enter' && isOpen) {
+            event.preventDefault();
+            pick(cursor === null && typed ? typed : options[active]);
+          } else if (event.key === 'Escape' && isOpen) {
+            event.stopPropagation();
+            close();
+          }
+        }}
+        placeholder={placeholder}
+        role="combobox"
+        value={text ?? (value ? timeLabel(value) : '')}
+      />
+      <ChevronDown
+        aria-hidden="true"
+        className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-muted"
+      />
+      {isOpen ? (
+        <ul
+          className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-control border border-ds-border bg-ds-surface p-1 shadow-card"
+          id={listId}
+          // Keeps the box focused while the list is clicked or scrolled.
+          onMouseDown={(event) => event.preventDefault()}
+          ref={listRef}
+          role="listbox"
+        >
+          {options.map((time, index) => (
+            <li
+              aria-selected={time === value}
+              className={cn(
+                'flex min-h-9 cursor-pointer items-center gap-1 rounded-control px-2.5 text-sm text-ds-text',
+                index === active && 'bg-ds-subtle',
+                time === value && 'font-semibold text-ds-link',
+              )}
+              id={`${listId}-${index}`}
+              key={time}
+              onClick={() => pick(time)}
+              onMouseEnter={() => setCursor(index)}
+              role="option"
+            >
+              {timeLabel(time)}
+              {after && offset(time) ? (
+                <span className="font-normal text-ds-muted">
+                  {` ${minutesOf(time) < minutesOf(after) ? 'next day ' : ''}(${lengthLabel(offset(time))})`}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
 
 interface ToggleProps {
   /** Accessible name when there is no visible `label`. */

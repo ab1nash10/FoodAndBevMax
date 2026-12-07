@@ -87,8 +87,7 @@ const restaurantMenuSchema = z
   .object({
     accompaniments: z.string().trim().max(500, 'Keep it under 500 characters.'),
     addOn: z.string().trim().max(255, 'Keep it under 255 characters.'),
-    availableFrom: z.string(),
-    availableTo: z.string(),
+    availableTimes: z.array(z.object({ from: z.string(), to: z.string() })),
     daysOfWeek: z.array(
       z.custom<RestaurantMenuDayOfWeek>(
         (value) => dayOfWeekValues.includes(value as RestaurantMenuDayOfWeek),
@@ -121,19 +120,22 @@ const restaurantMenuSchema = z
     serves: optionalWholeNumber(1, 'Enter how many people it serves.'),
   })
   .superRefine((values, context) => {
-    if (Boolean(values.availableFrom) !== Boolean(values.availableTo)) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Set both times, or leave both empty for all day.',
-        path: [values.availableFrom ? 'availableTo' : 'availableFrom'],
-      });
-    } else if (values.availableFrom && values.availableFrom === values.availableTo) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Choose a different time from "Available from".',
-        path: ['availableTo'],
-      });
-    }
+    values.availableTimes.forEach(({ from, to }, index) => {
+      const message =
+        Boolean(from) !== Boolean(to)
+          ? 'set both times, or leave both empty for all day.'
+          : from && from === to
+            ? 'choose a different "to" time from "from".'
+            : null;
+
+      if (message) {
+        context.addIssue({
+          code: 'custom',
+          message: `Time ${index + 1}: ${message}`,
+          path: ['availableTimes'],
+        });
+      }
+    });
 
     if (values.serveAt !== 'ROOM' && !values.price) {
       context.addIssue({ code: 'custom', message: 'Enter the price.', path: ['price'] });
@@ -163,11 +165,9 @@ const restaurantMenuSchema = z
 type AvailabilityFilter = '' | 'available' | 'unavailable';
 type DayFilter = '' | RestaurantMenuDayOfWeek;
 
-/** "07:00–10:30", or "All day" when the menu has no window of its own. */
+/** "07:00 – 10:30, 19:00 – 22:00", or "All day" when the menu has no window of its own. */
 function windowText(menu: RestaurantMenu): string {
-  return menu.availableFrom && menu.availableTo
-    ? `${menu.availableFrom} – ${menu.availableTo}`
-    : 'All day';
+  return menu.availableTimes.map((time) => time.replace('-', ' – ')).join(', ') || 'All day';
 }
 
 const serveAtLabels: Record<MenuServeAt, string> = {
@@ -201,8 +201,7 @@ function emptyRestaurantMenuFormValues(): RestaurantMenuFormValues {
   return {
     accompaniments: '',
     addOn: '',
-    availableFrom: '',
-    availableTo: '',
+    availableTimes: [{ from: '', to: '' }],
     categoryId: '',
     daysOfWeek: [],
     gstPercent: String(gstSlabs[0]),
@@ -231,8 +230,12 @@ function restaurantMenuToFormValues(menu: RestaurantMenu): RestaurantMenuFormVal
   return {
     accompaniments: text(menu.accompaniments),
     addOn: text(menu.addOn),
-    availableFrom: text(menu.availableFrom),
-    availableTo: text(menu.availableTo),
+    availableTimes: menu.availableTimes.length
+      ? menu.availableTimes.map((time) => {
+          const [from = '', to = ''] = time.split('-');
+          return { from, to };
+        })
+      : [{ from: '', to: '' }],
     categoryId: menu.categoryId ?? '',
     daysOfWeek: menu.daysOfWeek,
     gstPercent: String(menu.gstPercent),
@@ -442,8 +445,9 @@ export function RestaurantMenusPageClient() {
     const body: RestaurantMenuInput = {
       accompaniments: data.accompaniments || null,
       addOn: data.addOn || null,
-      availableFrom: data.availableFrom || null,
-      availableTo: data.availableTo || null,
+      availableTimes: data.availableTimes
+        .filter(({ from, to }) => from && to)
+        .map(({ from, to }) => `${from}-${to}`),
       categoryId: data.categoryId,
       daysOfWeek: data.daysOfWeek,
       gstPercent: Number(data.gstPercent),

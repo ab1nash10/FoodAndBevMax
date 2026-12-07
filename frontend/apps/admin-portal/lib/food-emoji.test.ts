@@ -16,6 +16,14 @@ describe('food pictures for the kiosk', () => {
     expect(foodEmoji('Chef special')).toBe('🍽️');
   });
 
+  it('never pictures a veg dish as meat, whatever its tikka or kebab', () => {
+    expect(foodEmoji('Paneer Tikka Roll')).toBe('🌯');
+    expect(foodEmoji('Paneer Tikka')).toBe('🍛');
+    expect(foodEmoji('Veg Seekh Kebab')).not.toBe('🍗');
+    expect(foodEmoji('Soya Tandoori Chaap')).not.toBe('🍗');
+    expect(foodEmoji('Chicken Tikka')).toBe('🍗');
+  });
+
   it('gives each category one bold colour, the same every time', () => {
     const tone = categoryTone('cat-meals');
     expect(kioskTones).toContain(tone);

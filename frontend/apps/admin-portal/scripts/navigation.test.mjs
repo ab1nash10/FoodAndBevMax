@@ -161,20 +161,9 @@ for (const path of [
   }
 }
 
-// Every dashboard route on disk is a registry page or sub-route (redirect-only routes aside),
-// so a new page cannot ship with a guessed breadcrumb.
+// Every dashboard route on disk is a registry page or sub-route, so a new page cannot ship with a
+// guessed breadcrumb, nor be refused by the shell. Moved screens forward in next.config.ts instead.
 const appDir = fileURLToPath(new URL('../app/(dashboard)', import.meta.url));
-const redirects = new Set([
-  '/masters/companies',
-  '/masters/companies/new',
-  '/masters/counters',
-  '/masters/counters/new',
-  // Now tabs of /masters/item-mapping.
-  '/masters/kitchen-items',
-  '/masters/store-items',
-  // Now Logs → Activity logs.
-  '/reports/audit',
-]);
 const known = new Set([
   ...navigationGroups.flatMap((group) => group.items.map((page) => page.href)),
   ...subRoutes.map((route) => route.pattern),
@@ -186,9 +175,7 @@ const walk = (dir) =>
   });
 for (const file of walk(appDir)) {
   const route = `/${relative(appDir, file).split(sep).slice(0, -1).join('/')}`;
-  if (!redirects.has(route)) {
-    assert.ok(known.has(route), `${route} is in lib/navigation.ts`);
-  }
+  assert.ok(known.has(route), `${route} is in lib/navigation.ts`);
 }
 
 // Sidebar highlight: the deepest page a path sits under, hidden pages highlight their stand-in.

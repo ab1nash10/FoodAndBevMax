@@ -34,12 +34,12 @@ async function keypad(page: Page, digits: string) {
 
 async function addChaiAndCheckout(page: Page) {
   await page.getByRole('button', { name: /Tap to order/ }).click();
-  await page
-    .getByRole('button', { name: /Masala Chai/ })
-    .first()
-    .click();
-  await page.getByRole('button', { name: 'Add to order' }).click();
+  await page.getByRole('button', { name: 'Add Masala Chai' }).click();
   await page.getByRole('button', { name: /Checkout/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Your order' })).toContainText('₹30 each');
+  // Nothing to pay with before the guest is confirmed: their details come next.
+  await expect(page.getByRole('button', { name: /Pay by UPI/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /Continue/ }).click();
 }
 
 test('a kiosk order needs the guest confirmed by OTP; an employee is discounted; the order goes home on their phone', async ({
@@ -111,17 +111,17 @@ test('a kiosk order needs the guest confirmed by OTP; an employee is discounted;
   await addChaiAndCheckout(page);
 
   // Paying needs the guest confirmed first.
-  await page.getByRole('button', { name: /Pay by UPI/ }).click();
-  await expect(page.getByText('Confirm your mobile number with the OTP to pay.')).toBeVisible();
   expect(placed).toBeUndefined();
 
-  // Name, the mobile on the big number pad, the OTP: its sixth digit confirms it.
+  // Name, the mobile on the big number pad, the OTP: its sixth digit confirms it and moves on
+  // to paying by itself, the number asked for once.
   await page.getByLabel('Your name').fill('Ravi Kumar');
   await keypad(page, '9876543210');
   await expect(page.getByLabel('Mobile number')).toHaveValue('9876543210');
   await page.getByRole('button', { name: 'Send OTP' }).click();
   expect(otpAsked).toEqual({ mobile: '9876543210', name: 'Ravi Kumar' });
   await keypad(page, '123456');
+  await expect(page.getByRole('heading', { name: 'How would you like to pay?' })).toBeVisible();
   await expect(page.getByText(/Ravi Kumar\s*Mobile \*{6}3210 · confirmed/)).toBeVisible();
   // An employee's mobile: their staff discount, by itself; no Employee ID asked anywhere.
   await expect(page.getByText(/20% staff discount applied/)).toBeVisible();

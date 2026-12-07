@@ -22,7 +22,6 @@ const lists = [
   'masters/kitchens',
   'masters/restaurants',
   'masters/pos',
-  'masters/pos?tab=counters',
   'users',
 ];
 

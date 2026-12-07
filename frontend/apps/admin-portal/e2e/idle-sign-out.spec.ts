@@ -36,9 +36,10 @@ test('a screen opened again after 8 idle hours signs out, says why, and ends the
   await page.goto('dashboard');
 
   await expect(page).toHaveURL(/\/auth\/login\?reason=idle$/);
+  // Exactly once: dev runs a page's effects twice on mount, and it showed twice (2026-12-05).
   await expect(
-    page.getByText('You were signed out after 8 hours without activity.', { exact: false }).first(),
-  ).toBeVisible();
+    page.getByText('You were signed out after 8 hours without activity.', { exact: false }),
+  ).toHaveCount(1);
   await expect.poll(() => logoutBody).toEqual({ refreshToken: 'e2e-refresh-token' });
   expect(await page.evaluate(() => window.localStorage.getItem('aahar.admin.auth'))).toBeNull();
 });

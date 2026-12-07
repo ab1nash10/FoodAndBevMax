@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { QueryClient } from '@tanstack/react-query';
 import { test } from 'vitest';
-import { applyChanges, reconnectDelay, refreshDelay, takeEvents } from './live-changes';
+import { applyChanges, readWithin, reconnectDelay, refreshDelay, takeEvents } from './live-changes';
 import { queryKeys } from './query-keys';
 
 function clientWith(keys: readonly (readonly unknown[])[]) {
@@ -42,6 +42,27 @@ test('a bill refreshes only what bills change: billing elsewhere does not reload
     'order-board',
     'qr-menu',
   ]);
+});
+
+test('a till set up or revoked refreshes who the till is, not the bills', async () => {
+  const keys = [queryKeys.posWhoAmI(), queryKeys.posCounters(), queryKeys.posBills('today')];
+  const { client, invalidated } = clientWith(keys);
+  await applyChanges(client, ['pos-till']);
+  assert.deepEqual(invalidated(), ['pos-whoami', 'pos-counters']);
+});
+
+// The server pings every 20 s; a line that died without closing would otherwise never end its
+// read, and that screen would hear no change again.
+test('a read with nothing for too long is given up, so the screen connects again', async () => {
+  const silent = new ReadableStream<string>().getReader();
+  assert.deepEqual(await readWithin(silent, 10), { done: true, value: undefined });
+
+  const talking = new ReadableStream<string>({
+    start(controller) {
+      controller.enqueue(': ping\n\n');
+    },
+  }).getReader();
+  assert.deepEqual(await readWithin(talking, 10), { done: false, value: ': ping\n\n' });
 });
 
 test('the stream is read event by event, keeping a partly received one for the next chunk', () => {

@@ -260,7 +260,7 @@ describe('the portal shell', () => {
     const dialog = within(
       await screen.findByRole('dialog', { name: 'End your shift before you log out' }),
     );
-    expect(dialog.getByText('Counter 2')).toBeInTheDocument();
+    expect(dialog.queryByText('Counter 2')).not.toBeInTheDocument();
     expect(dialog.getByText('Cafe Max')).toBeInTheDocument();
     expect(logout).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Log out anyway' }));

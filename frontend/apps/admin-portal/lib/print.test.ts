@@ -8,9 +8,16 @@ describe('print', () => {
     );
   });
 
-  it('prints on an 80 mm roll unless a page style is given', () => {
-    expect(printDocument('A<1>', '<p>x</p>')).toContain('<title>A&lt;1&gt;</title>');
-    expect(printDocument('A', '<p>x</p>')).toContain('size: 80mm auto');
-    expect(printDocument('A', '', '@page { size: A4; }')).not.toContain('80mm');
+  it('prints on whatever roll the printer has: 72 mm of print on 80 mm paper, 48 mm on 58 mm', () => {
+    const receipt = printDocument('A<1>', '<p>x</p>');
+
+    expect(receipt).toContain('<title>A&lt;1&gt;</title>');
+    // "size: 80mm auto" is not CSS: Chrome and Edge dropped it and printed on Letter. The printer's
+    // own paper sets the page; no page margin, so the slip sits in the width the head prints.
+    expect(receipt).toContain('@page { margin: 0; }');
+    expect(receipt).not.toMatch(/[{;\s]size\s*:/);
+    expect(receipt).toMatch(/body \{[^}]*max-width: 72mm/);
+    expect(receipt).toMatch(/@media \(max-width: 65mm\) \{\s*body \{[^}]*max-width: 48mm/);
+    expect(printDocument('A', '', '@page { size: A4; }')).not.toContain('72mm');
   });
 });

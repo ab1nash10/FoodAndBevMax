@@ -43,6 +43,7 @@ export const queryKeys = {
   orderBoard: key('order-board'),
   kioskMenu: key('kiosk-menu'),
   restaurantBoardLink: key('restaurant-board-link'),
+  restaurantKitchenPrinterLink: key('restaurant-kitchen-printer-link'),
   restaurantOrders: key('restaurant-orders'),
   restaurants: key('restaurants'),
   rooms: key('rooms'),

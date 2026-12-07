@@ -12,10 +12,13 @@ import {
   FormPanel,
   Modal,
   MultiSelectDropdown,
+  parseTime,
   PasswordInput,
   QuantityStepper,
   SavedViewTabs,
   SegmentedControl,
+  TimeSelect,
+  timeLabel,
   Toggle,
 } from './ui-controls';
 
@@ -185,6 +188,113 @@ describe('the password box', () => {
     expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text');
     await user.click(screen.getByRole('button', { name: 'Hide password' }));
     expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password');
+  });
+});
+
+describe('the time picker', () => {
+  function Picker({ after, start = '' }: Readonly<{ after?: string; start?: string }>) {
+    const [time, setTime] = useState(start);
+
+    return (
+      <>
+        <TimeSelect after={after} aria-label="Time" onChange={setTime} value={time} />
+        <output>{time}</output>
+      </>
+    );
+  }
+
+  it('reads times the way people say them', () => {
+    expect(['00:15', '07:00', '12:30', '23:45'].map(timeLabel)).toEqual([
+      '12:15 am',
+      '7:00 am',
+      '12:30 pm',
+      '11:45 pm',
+    ]);
+  });
+
+  it('understands times typed many ways', () => {
+    const typed = ['9', '9:10', '9.10pm', '0910', '2110', '9 pm', '12 am', '12:30 PM', '7:05 a.m.'];
+
+    expect(typed.map((text) => parseTime(text))).toEqual([
+      '09:00',
+      '09:10',
+      '21:10',
+      '09:10',
+      '21:10',
+      '21:00',
+      '00:00',
+      '12:30',
+      '07:05',
+    ]);
+    expect(['', 'soon', '25:00', '9:75', '13 pm', '9:1'].map((text) => parseTime(text))).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it('reads an end time with no am or pm as the first one after the start', () => {
+    expect(parseTime('3', '12:00')).toBe('15:00');
+    expect(parseTime('11', '22:00')).toBe('23:00');
+    expect(parseTime('2', '22:00')).toBe('02:00');
+    expect(parseTime('7', '07:00')).toBe('19:00');
+    // A leading zero is the 24-hour clock.
+    expect(parseTime('07:00', '12:00')).toBe('07:00');
+  });
+
+  it('takes a custom time typed in, and shows it back as people say it', async () => {
+    const user = userEvent.setup();
+    render(<Picker />);
+
+    await user.type(screen.getByRole('combobox', { name: 'Time' }), '9:10 pm');
+    await user.tab();
+
+    expect(screen.getByRole('status')).toHaveTextContent('21:10');
+    expect(screen.getByRole('combobox', { name: 'Time' })).toHaveValue('9:10 pm');
+  });
+
+  it('lists every 15 minutes to pick from, by mouse or arrow keys', async () => {
+    const user = userEvent.setup();
+    render(<Picker start="07:00" />);
+    const box = screen.getByRole('combobox', { name: 'Time' });
+
+    await user.click(box);
+    expect(screen.getAllByRole('option')).toHaveLength(96);
+    await user.click(screen.getByRole('option', { name: '7:15 am' }));
+    expect(screen.getByRole('status')).toHaveTextContent('07:15');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    await user.click(box);
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    expect(screen.getByRole('status')).toHaveTextContent('07:45');
+  });
+
+  it('starts an end time just after the start, saying how long and when it runs overnight', async () => {
+    const user = userEvent.setup();
+    render(<Picker after="22:00" />);
+
+    await user.click(screen.getByRole('combobox', { name: 'Time' }));
+    const options = screen.getAllByRole('option').map((option) => option.textContent);
+
+    expect(options[0]).toBe('10:15 pm (15 min)');
+    expect(options).toContain('6:30 am next day (8 h 30 min)');
+    expect(options).not.toContain('10:00 pm');
+  });
+
+  it('keeps a saved time that is off the 15-minute list', async () => {
+    const user = userEvent.setup();
+    render(<Picker start="09:12" />);
+    const box = screen.getByRole('combobox', { name: 'Time' });
+
+    expect(box).toHaveValue('9:12 am');
+    await user.click(box);
+    expect(screen.getByRole('option', { name: '9:12 am' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 });
 

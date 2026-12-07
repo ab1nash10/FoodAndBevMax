@@ -4,7 +4,7 @@ import signIn from './sign-in';
 // The saved session may have been ended by another spec signing in (one browser at a time).
 test.beforeAll(() => signIn());
 
-// Time Slots is gone: no tab, no page, and a menu item's hours are typed, not picked from a slot.
+// Time Slots is gone: no tab, no page, and a menu item's hours are set on the item itself, not picked from a slot.
 test('time slots are gone; menu items keep their own on-sale hours', async ({ page }) => {
   page.setDefaultTimeout(60_000);
   await page.goto('masters/restaurant-menus');

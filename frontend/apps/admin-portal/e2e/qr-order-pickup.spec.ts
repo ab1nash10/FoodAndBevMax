@@ -88,7 +88,7 @@ test("the restaurant's QR is pickup at the counter only, with no room offered or
   );
 
   await page.goto('order/restaurant-1?token=t');
-  await expect(page.getByText('Pick up at Counter1')).toBeVisible();
+  await expect(page.getByText('Pick up at the counter')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Deliver to my room' })).toHaveCount(0);
   await expect(page.getByText(/Delivering to|To your bed/)).toHaveCount(0);
   // The counter's menu and price, never the room's.
@@ -99,7 +99,7 @@ test("the restaurant's QR is pickup at the counter only, with no room offered or
   await page.getByRole('button', { name: /View order/ }).click();
   await expect(page.getByLabel('Room', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Where it goes' })).toContainText(
-    'Pick up at Counter1Show your order number to collect it.',
+    'Pick up at the counterShow your order number to collect it.',
   );
   await expect(page.getByRole('dialog')).toHaveCount(0);
 

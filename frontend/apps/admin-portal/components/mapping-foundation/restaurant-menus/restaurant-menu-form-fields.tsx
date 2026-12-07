@@ -1,8 +1,10 @@
 'use client';
 
+import { Button, cn } from '@aahar/ui';
 import { useQuery } from '@tanstack/react-query';
+import { ArrowRight, Plus, X } from 'lucide-react';
 import Link from 'next/link';
-import type { UseFormReturn } from 'react-hook-form';
+import { useFieldArray, type UseFormReturn } from 'react-hook-form';
 import type {
   Item,
   ItemCategory,
@@ -10,7 +12,7 @@ import type {
   RestaurantMenu,
   RestaurantMenuPositionType,
 } from '@aahar/api-client';
-import { Field, Input, Select } from '@/components/ui';
+import { Field, FieldError, Input, Select } from '@/components/ui';
 import {
   dayOfWeekValues,
   formatEnum,
@@ -22,7 +24,15 @@ import {
 import { fetchAllPages } from '@/components/csv-import-export';
 import { organizationApi } from '@/lib/api';
 import { Textarea } from '@/components/organization/shared/form-controls';
-import { MultiSelectDropdown, Toggle } from '@/components/ui-controls';
+import { MultiSelectDropdown, TimeSelect, timeLabel, Toggle } from '@/components/ui-controls';
+
+/** The usual windows a hospital restaurant sells in; one tap fills one in. */
+const mealWindows = [
+  { from: '07:00', label: 'Breakfast', to: '11:00' },
+  { from: '12:00', label: 'Lunch', to: '15:00' },
+  { from: '16:00', label: 'Evening snacks', to: '19:00' },
+  { from: '19:00', label: 'Dinner', to: '23:00' },
+] as const;
 
 type BooleanField = 'isActive' | 'isAvailable' | 'isDiscountable' | 'isFeatured' | 'isGstInclusive';
 
@@ -163,6 +173,7 @@ export function RestaurantMenuFormFields({
   restaurants: Restaurant[] | undefined;
 }>) {
   const { errors } = form.formState;
+  const times = useFieldArray({ control: form.control, name: 'availableTimes' });
   const values = form.watch();
   const shouldShowReferenceMenu =
     values.positionType === 'BEFORE_ITEM' || values.positionType === 'AFTER_ITEM';
@@ -198,6 +209,29 @@ export function RestaurantMenuFormFields({
     value: RestaurantMenuFormValues[TName],
   ) {
     form.setValue(name, value as never, { shouldDirty: true, shouldValidate: true });
+  }
+
+  const windows = values.availableTimes ?? [];
+  const allDay = windows.every((window) => !window.from && !window.to);
+
+  function chip(label: string, hours: string, on: boolean, onClick: () => void) {
+    return (
+      <button
+        aria-pressed={on}
+        className={cn(
+          'flex h-9 items-center gap-1.5 rounded-full border px-3 text-[13px] transition',
+          on
+            ? 'border-ds-primary bg-ds-primary-soft text-ds-link'
+            : 'border-ds-border text-ds-text-2 hover:bg-ds-subtle',
+        )}
+        key={label}
+        onClick={onClick}
+        type="button"
+      >
+        <span className="font-semibold">{label}</span>
+        {hours ? <span className={on ? undefined : 'text-ds-muted'}>{hours}</span> : null}
+      </button>
+    );
   }
 
   function switchLine(label: string, name: BooleanField) {
@@ -389,16 +423,89 @@ export function RestaurantMenuFormFields({
       </Field>
 
       <SectionDivider>Availability</SectionDivider>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field error={errors.availableFrom?.message} label="Available from" name="available-from">
-          <Input id="available-from" type="time" {...form.register('availableFrom')} />
-        </Field>
-        <Field error={errors.availableTo?.message} label="Available to" name="available-to">
-          <Input id="available-to" type="time" {...form.register('availableTo')} />
-        </Field>
+      <div className="grid gap-2">
+        <p className="text-[13px] font-semibold text-ds-text-2">When it&apos;s on sale</p>
+        <div className="flex flex-wrap gap-2">
+          {chip('All day', '', allDay, () => times.replace([{ from: '', to: '' }]))}
+          {mealWindows.map((meal) => {
+            const at = windows.findIndex(
+              (window) => window.from === meal.from && window.to === meal.to,
+            );
+            const empty = windows.findIndex((window) => !window.from && !window.to);
+
+            return chip(
+              meal.label,
+              `${timeLabel(meal.from)} – ${timeLabel(meal.to)}`,
+              at >= 0,
+              () => {
+                const window = { from: meal.from, to: meal.to };
+
+                if (at >= 0 && windows.length === 1) times.replace([{ from: '', to: '' }]);
+                else if (at >= 0) times.remove(at);
+                else if (empty >= 0) times.update(empty, window);
+                else times.append(window);
+              },
+            );
+          })}
+        </div>
       </div>
+      {/* One row per window it is on sale in. */}
+      <div className="grid gap-2">
+        {times.fields.map((row, index) => {
+          const label = (end: 'from' | 'to') =>
+            index === 0 ? `Available ${end}` : `Available ${end}, time ${index + 1}`;
+          const pick = (end: 'from' | 'to', time: string) =>
+            form.setValue(`availableTimes.${index}.${end}`, time, {
+              shouldDirty: true,
+              shouldValidate: form.formState.isSubmitted,
+            });
+          const window = windows[index] ?? { from: '', to: '' };
+
+          return (
+            <div
+              className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-2"
+              key={row.id}
+            >
+              <TimeSelect
+                aria-label={label('from')}
+                onChange={(time) => pick('from', time)}
+                placeholder="From"
+                value={window.from}
+              />
+              <ArrowRight aria-hidden="true" className="h-4 w-4 text-ds-muted" />
+              <TimeSelect
+                after={window.from || undefined}
+                aria-label={label('to')}
+                onChange={(time) => pick('to', time)}
+                placeholder="To"
+                value={window.to}
+              />
+              {times.fields.length > 1 ? (
+                <Button
+                  aria-label={`Remove time ${index + 1}`}
+                  onClick={() => times.remove(index)}
+                  type="button"
+                  variant="ghost"
+                >
+                  <X aria-hidden="true" className="h-4 w-4" />
+                </Button>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <FieldError>{errors.availableTimes?.message}</FieldError>
+      <Button
+        className="-mt-1 justify-self-start"
+        onClick={() => times.append({ from: '', to: '' })}
+        type="button"
+        variant="outline"
+      >
+        <Plus aria-hidden="true" className="h-4 w-4" />
+        Add time
+      </Button>
       <p className="-mt-2 text-xs text-ds-muted">
-        Leave both empty to sell it all day. A "to" time earlier than "from" runs past midnight.
+        Tap a meal to add its hours, or pick your own. With no times it&apos;s on sale all day.
       </p>
       <Field error={errors.daysOfWeek?.message} label="Days of week" name="days-of-week">
         <MultiSelectDropdown

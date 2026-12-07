@@ -207,6 +207,9 @@ exports[`every prefix stays as it is 1`] = `
   "restaurantBoardLink": [
     "restaurant-board-link",
   ],
+  "restaurantKitchenPrinterLink": [
+    "restaurant-kitchen-printer-link",
+  ],
   "restaurantMenuReferenceOptions": [
     "restaurant-menu-reference-options",
   ],

@@ -60,6 +60,12 @@ const nextConfig: NextConfig = {
         destination: `${organizationApiBase}/order-board/:path*`,
         source: `${BASE_PATH}/api/v1/order-board/:path*`,
       },
+      // The kitchen printer's feed (components/kitchen-printer), with no sign-in, as the board's.
+      {
+        basePath: false,
+        destination: `${organizationApiBase}/kitchen-printer/:path*`,
+        source: `${BASE_PATH}/api/v1/kitchen-printer/:path*`,
+      },
       // Live changes (lib/live-changes.ts): every screen, guests' phones included, on one URL.
       {
         basePath: false,
@@ -80,21 +86,35 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
   output: 'standalone',
   poweredByHeader: false,
-  // The bare origin has no page under the prefix, so send it in. Only reachable locally: the
-  // ingress routes nothing outside the prefix to the portal.
   redirects() {
-    return Promise.resolve(
-      BASE_PATH
+    return Promise.resolve([
+      // The bare origin has no page under the prefix, so send it in. Only reachable locally: the
+      // ingress routes nothing outside the prefix to the portal.
+      ...(BASE_PATH
         ? [
             {
-              basePath: false,
+              basePath: false as const,
               destination: `${BASE_PATH}/dashboard`,
               permanent: false,
               source: '/',
             },
           ]
-        : [],
-    );
+        : []),
+      // Screens that moved, for old links and bookmarks. Forwarded here, before any page loads:
+      // as pages they were refused by the shell's path check first, Super Admin included.
+      ...(
+        [
+          ['/kitchen/deliveries', '/pos/orders?view=room'],
+          ['/masters/companies', '/masters/hospitals'],
+          ['/masters/companies/new', '/masters/hospitals/new'],
+          ['/masters/counters', '/masters/pos'],
+          ['/masters/counters/new', '/masters/pos'],
+          ['/masters/kitchen-items', '/masters/item-mapping?tab=kitchen'],
+          ['/masters/store-items', '/masters/item-mapping?tab=store'],
+          ['/reports/audit', '/logs/activity'],
+        ] as const
+      ).map(([source, destination]) => ({ destination, permanent: false, source })),
+    ]);
   },
   reactStrictMode: true,
   transpilePackages: ['@aahar/api-client', '@aahar/types', '@aahar/ui'],

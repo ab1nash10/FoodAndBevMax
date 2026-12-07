@@ -3,7 +3,6 @@ import type { QrOrderView } from '@aahar/api-client';
 import {
   clockLabel,
   guestSession,
-  isSettled,
   myOrders,
   orderStatus,
   progressSteps,
@@ -74,16 +73,6 @@ describe('QR order progress', () => {
       'done',
       'done',
     ]);
-  });
-
-  it('stops checking once delivered, cancelled, closed or paid but not billed', () => {
-    expect(isSettled(view({ status: 'AWAITING_PAYMENT' }))).toBe(false);
-    expect(isSettled(view({ kitchenStatus: 'PREPARING' }))).toBe(false);
-    expect(isSettled(view({ kitchenStatus: 'COLLECTED' }))).toBe(true);
-    expect(isSettled(view({ kitchenStatus: 'CANCELLED' }))).toBe(true);
-    expect(isSettled(view({ status: 'CLOSED' }))).toBe(true);
-    expect(isSettled(view({ status: 'PAID_NOT_BILLED' }))).toBe(true);
-    expect(isSettled(view({ status: 'REFUNDED' }))).toBe(true);
   });
 
   it('comes back to this page with its link secret, without old order details', () => {

@@ -171,7 +171,7 @@ export const navigationGroups: NavGroup[] = [
         href: '/masters/pos',
         icon: CreditCard,
         label: 'POS & payment machines',
-        permissions: ['POS_DEVICE_VIEW', 'PAYMENT_MACHINE_VIEW', 'COUNTER_VIEW'],
+        permissions: ['POS_DEVICE_VIEW', 'PAYMENT_MACHINE_VIEW'],
       },
       {
         href: '/masters/orders',
@@ -380,13 +380,6 @@ export const navigationGroups: NavGroup[] = [
         icon: ChefHat,
         label: 'Kitchen stock',
         permissions: ['KITCHEN_STOCK_VIEW'],
-      },
-      {
-        // Every open room order and the steward taking it, for those who run them.
-        href: '/kitchen/deliveries',
-        icon: BedDouble,
-        label: 'Room deliveries',
-        permissions: ['ORDER_VIEW'],
       },
       {
         // A steward's own room orders, marked delivered at the bed: the Delivery Operator role's

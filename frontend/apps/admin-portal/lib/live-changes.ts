@@ -62,6 +62,8 @@ const busyAreas: Record<string, QueryKey[]> = {
   kiosk: billKeys,
   'order-reports': [...billKeys, queryKeys.orderAmendments()],
   pos: billKeys,
+  // A till set up or revoked: who this browser's till is, and its counters.
+  'pos-till': [queryKeys.posWhoAmI(), queryKeys.posCounters()],
   qr: billKeys,
   rooms: [queryKeys.rooms()],
   'stock-discards': stockKeys,
@@ -122,6 +124,27 @@ export function reconnectDelay(retryMs: number, random = Math.random()): number 
   return Math.floor(retryMs * (0.5 + random));
 }
 
+/** The server pings every 20 s (HEARTBEAT_MS): this long with nothing means the line is dead. */
+const SILENCE_LIMIT_MS = 45_000;
+
+/**
+ * One read, given up after `ms` with nothing: a connection that died without closing (a laptop
+ * that slept, a proxy that dropped it) never ends its read, so the screen would never hear
+ * another change. Cancelling ends the read as done, and the caller connects again.
+ */
+export async function readWithin<T>(
+  reader: ReadableStreamDefaultReader<T>,
+  ms = SILENCE_LIMIT_MS,
+): Promise<ReadableStreamReadResult<T>> {
+  const timer = setTimeout(() => void reader.cancel().catch(() => undefined), ms);
+
+  try {
+    return await reader.read();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const wait = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, ms);
@@ -175,7 +198,7 @@ export function LiveChanges(): null {
           const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
           let buffer = '';
           for (;;) {
-            const { done, value } = await reader.read();
+            const { done, value } = await readWithin(reader);
             if (done) break;
             const { areas, rest } = takeEvents(buffer + value);
             buffer = rest;

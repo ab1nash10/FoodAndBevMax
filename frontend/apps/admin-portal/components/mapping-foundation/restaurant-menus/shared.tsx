@@ -30,9 +30,8 @@ export const serveAtOptions: Array<{ label: string; value: MenuServeAt }> = [
 export interface RestaurantMenuFormValues {
   accompaniments: string;
   addOn: string;
-  /** HH:mm from the time inputs; both empty means all day. */
-  availableFrom: string;
-  availableTo: string;
+  /** Each on-sale window, HH:mm from the time inputs; rows left empty are dropped, none = all day. */
+  availableTimes: Array<{ from: string; to: string }>;
   /** Narrows the Food Item list; not saved. */
   categoryId: string;
   daysOfWeek: RestaurantMenuDayOfWeek[];

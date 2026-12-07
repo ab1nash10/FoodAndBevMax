@@ -5,7 +5,7 @@ import { useMutation } from '@tanstack/react-query';
 import type { SendOtpRequest, VerifyOtpRequest } from '@aahar/api-client';
 import { ArrowRight, ChefHat, Mail, Package, Receipt, ShieldCheck, Smartphone } from 'lucide-react';
 import Image from 'next/image';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useAuth } from '@/components/auth-provider';
 import { useGoHomeWhenSignedIn } from '@/components/auth/use-go-home';
@@ -66,7 +66,9 @@ export default function LoginPage() {
   const { showToast } = useToast();
   const [loginMethod, setLoginMethod] = useState<LoginMethod>('email');
   const [isOtpStep, setIsOtpStep] = useState(false);
-  const [hasShownSessionNotice, setHasShownSessionNotice] = useState(false);
+  // A ref, not state: dev runs this page's effects twice on mount, both before a state change
+  // lands, and the "Signed out" toast showed twice.
+  const shownSessionNotice = useRef(false);
   // Errors appear on the first submit, then follow the user's typing.
   const [hasTriedSubmit, setHasTriedSubmit] = useState(false);
   const [resendAt, setResendAt] = useState(0);
@@ -94,10 +96,11 @@ export default function LoginPage() {
     // However the ended session got here: by the expiry redirect, or by a page's own sign-in check.
     const idle = reason === 'idle';
 
-    if (hasShownSessionNotice || (reason !== 'session-expired' && !idle && !sessionNotice)) {
+    if (shownSessionNotice.current || (reason !== 'session-expired' && !idle && !sessionNotice)) {
       return;
     }
 
+    shownSessionNotice.current = true;
     showToast({
       // One browser at a time: signing in elsewhere ends this browser's session too.
       description: idle
@@ -106,9 +109,8 @@ export default function LoginPage() {
       title: 'Signed out',
       variant: 'info',
     });
-    setHasShownSessionNotice(true);
     dismissSessionNotice();
-  }, [dismissSessionNotice, hasShownSessionNotice, sessionNotice, showToast]);
+  }, [dismissSessionNotice, sessionNotice, showToast]);
 
   useEffect(() => {
     if (!hasTriedSubmit) {

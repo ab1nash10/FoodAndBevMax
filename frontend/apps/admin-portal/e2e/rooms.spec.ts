@@ -116,6 +116,16 @@ test('rooms import from a hospital room list, and a room QR orders to that room'
     .filter((restaurant) => restaurant.inRoomDiningEnabled)
     .map((restaurant) => restaurant.id);
   expect(data.restaurants.filter((restaurant) => !delivering.includes(restaurant.id))).toEqual([]);
+  // The QR names them, as the guest's phone will offer them (or warns when there are none).
+  const qrPanel = page.getByRole('dialog', { name: new RegExp(`^${beds[0]} · `) });
+  for (const restaurant of data.restaurants) {
+    await expect(qrPanel).toContainText(restaurant.restaurantName);
+  }
+  if (!data.restaurants.length) {
+    await expect(qrPanel.getByRole('status')).toContainText(
+      'No restaurant at this location has In-room dining on',
+    );
+  }
 
   // A guest's phone, no sign-in: the bed, and the restaurants that deliver to it.
   const phone = await browser.newContext({
@@ -154,12 +164,15 @@ test('tables are added to a restaurant in a run or imported, each with its own Q
   const location =
     locations.find((candidate) => /patparganj/i.test(candidate.hospitalName)) ?? locations[0];
   test.skip(!location, 'no active location');
-  const [restaurant] = await list<{
-    atTableDining: boolean;
-    id: string;
-    restaurantCode: string;
-    restaurantName: string;
-  }>(request, `/restaurants?hospitalId=${location!.id}&isActive=true&limit=100`);
+  // A real one, not a restaurant another spec made (E2E Kitchen Printer): runs keep to one.
+  const restaurant = (
+    await list<{
+      atTableDining: boolean;
+      id: string;
+      restaurantCode: string;
+      restaurantName: string;
+    }>(request, `/restaurants?hospitalId=${location!.id}&isActive=true&limit=100`)
+  ).find((candidate) => !/^e2e /i.test(candidate.restaurantName));
   test.skip(!restaurant, 'no active restaurant');
   await page.addInitScript(
     (id) => localStorage.setItem('aahar.location-context', id),
@@ -193,9 +206,12 @@ test('tables are added to a restaurant in a run or imported, each with its own Q
   await result.getByRole('button', { name: 'Done' }).click();
 
   await page.getByRole('searchbox', { name: 'Search tables' }).fill('E2E T1');
-  const row = page.getByRole('row', { name: /E2E T1/ });
-  await expect(row).toContainText(restaurant!.restaurantName);
-  await page.getByRole('button', { name: 'QR code for E2E T1' }).click();
+  // Its own: a table of the same name at another restaurant is another row.
+  const row = page
+    .getByRole('row', { name: /E2E T1/ })
+    .filter({ hasText: restaurant!.restaurantName });
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: 'QR code for E2E T1' }).click();
   const link = await page.getByLabel('Ordering link').inputValue();
   expect(link).toMatch(/\/order\/table\/[0-9a-f-]{36}$/);
 

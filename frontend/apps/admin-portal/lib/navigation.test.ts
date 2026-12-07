@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import {
   canOpenPath,
@@ -10,6 +10,7 @@ import {
   homeHref,
   navigationGroups,
 } from './navigation';
+import nextConfig from '../next.config';
 
 const holding =
   (...codes: string[]) =>
@@ -30,15 +31,17 @@ test('lands each role on the screen its permissions point to', () => {
   expect(canOpenPath('/deliveries', holding('ORDER_VIEW', 'ORDER_UPDATE'))).toBe(false);
 });
 
-test('My deliveries is a steward’s own screen; whoever runs orders gets Room deliveries', () => {
+test('My deliveries is a steward’s own screen; room deliveries sit beside the POS orders', () => {
   // Admins hold every permission, ORDER_DELIVER included: still not a steward's phone screen.
   const admin = holding('ORDER_DELIVER', 'ORDER_VIEW', 'ORDER_STEWARD_ASSIGN');
   const steward = holding('role:Delivery Operator', 'ORDER_DELIVER');
 
   expect(canOpenPath('/deliveries', admin)).toBe(false);
-  expect(canOpenPath('/kitchen/deliveries', admin)).toBe(true);
+  expect(canOpenPath('/pos/orders', admin)).toBe(true);
   expect(canOpenPath('/deliveries', steward)).toBe(true);
-  expect(canOpenPath('/kitchen/deliveries', steward)).toBe(false);
+  expect(canOpenPath('/pos/orders', steward)).toBe(false);
+  // No longer a Kitchen screen of its own: its old link sends on to the orders.
+  expect(canOpenPath('/kitchen/deliveries', admin)).toBe(false);
 });
 
 test('Reconciliation is for whoever gives shift reasons, Approvals for the Supervisor', () => {
@@ -80,6 +83,52 @@ test('a user with no permissions can open no screen but the dashboard, typed URL
 
   expect(routes.length).toBeGreaterThan(50);
   expect(routes.filter((route) => canOpenPath(route, () => false))).toEqual(['/dashboard']);
+});
+
+// As pages, they were refused by the shell's path check before they could forward, Super Admin
+// included (2026-12-04 deploy rehearsal); the server forwards them before any page loads.
+test('moved screens forward from their old addresses to a screen that opens', async () => {
+  const rules = (await nextConfig.redirects?.()) ?? [];
+  const forwards = Object.fromEntries(rules.map((rule) => [rule.source, rule.destination]));
+
+  for (const [from, to] of Object.entries({
+    '/masters/companies': '/masters/hospitals',
+    '/masters/companies/new': '/masters/hospitals/new',
+    '/kitchen/deliveries': '/pos/orders?view=room',
+    '/masters/counters': '/masters/pos',
+    '/masters/counters/new': '/masters/pos',
+    '/masters/kitchen-items': '/masters/item-mapping?tab=kitchen',
+    '/masters/store-items': '/masters/item-mapping?tab=store',
+    '/reports/audit': '/logs/activity',
+  })) {
+    expect(forwards[from], from).toBe(to);
+    expect(
+      canOpenPath(to, () => true),
+      to,
+    ).toBe(true);
+  }
+});
+
+// IfCanOpen hides a link the shell would refuse, so a link to a moved address just vanished:
+// Transfers' "Create a counter" did, for everyone (2026-12-04).
+test('no screen links to a moved address', async () => {
+  const moved = ((await nextConfig.redirects?.()) ?? [])
+    .map((rule) => rule.source)
+    .filter((source) => source !== '/');
+  const root = join(__dirname, '..');
+  const offenders = ['app', 'components', 'lib'].flatMap((dir) =>
+    (readdirSync(join(root, dir), { recursive: true }) as string[])
+      .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+      .flatMap((file) => {
+        const text = readFileSync(join(root, dir, file), 'utf8');
+        return moved
+          .filter((path) => new RegExp(`['"\`]${path}['"\`?]`).test(text))
+          .map((path) => `${dir}/${file}: ${path}`);
+      }),
+  );
+
+  expect(moved.length).toBeGreaterThan(5);
+  expect(offenders).toEqual([]);
 });
 
 test('Time Slots is no longer a screen: no tab, no new-slot page, nothing to open', () => {

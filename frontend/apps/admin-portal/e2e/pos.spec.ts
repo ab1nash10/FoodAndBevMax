@@ -152,6 +152,7 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
     await allItems.click();
     const sellable = page.locator('button[aria-label^="Add "]:not([disabled])').first();
     await expect(sellable, 'the counter has an item it can sell now').toBeVisible();
+    const itemName = (await sellable.getAttribute('aria-label'))!.replace(/^Add /, '');
     await sellable.click();
     await expect(page.getByRole('button', { name: 'Back to categories' })).toBeVisible();
     // Tapping the count opens a box to type how many; past the line limit it is refused.
@@ -164,6 +165,34 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
     await howMany.getByLabel('Quantity').press('Enter');
     await expect(howMany).toHaveCount(0);
     await expect(page.getByText('Total (1 item)')).toBeVisible();
+
+    // A barcode gun is a keyboard: it types the code and Enter at speed, wherever the focus is.
+    // With the focus on no field at all, the scan still lands in the search box and adds the item.
+    const tillHeaders = {
+      Authorization: `Bearer ${session.accessToken}`,
+      'X-Till-Key': (await page.evaluate(() => localStorage.getItem('aahar.pos.tillKey'))) ?? '',
+    };
+    const tillCounters = (await (
+      await fetch(`${orgUrl}/pos/counters?till=true`, { headers: tillHeaders })
+    ).json()) as { data: Array<{ id: string }> };
+    let itemCode = '';
+    for (const { id } of tillCounters.data) {
+      const menu = (await (
+        await fetch(`${orgUrl}/pos/menu?counterId=${id}&channel=COUNTER`, { headers: tillHeaders })
+      ).json()) as { data?: { items: Array<{ itemCode: string; itemName: string }> } };
+      itemCode = menu.data?.items.find((item) => item.itemName === itemName)?.itemCode ?? itemCode;
+    }
+    expect(itemCode, `${itemName}'s item code`).toBeTruthy();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.type(itemCode);
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Total (2 items)')).toBeVisible();
+    await page.getByRole('button', { name: /^Type how many .+ \(now 2\)$/ }).click();
+    await howMany.getByLabel('Quantity').fill('1');
+    await howMany.getByLabel('Quantity').press('Enter');
+    await expect(page.getByText('Total (1 item)')).toBeVisible();
+
     await page.getByRole('button', { exact: true, name: 'Cash' }).click();
     // Notes the guest hands over add up; the change due shows once they cover the bill.
     await page.getByRole('button', { exact: true, name: '₹500' }).click();

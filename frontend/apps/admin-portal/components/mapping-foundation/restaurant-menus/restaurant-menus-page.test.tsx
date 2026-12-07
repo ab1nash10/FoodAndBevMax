@@ -87,8 +87,7 @@ const mainStore = { id: id(32), isActive: true, storeCode: 'STR01', storeName: '
 const dosaMenu: RestaurantMenu = {
   accompaniments: null,
   addOn: null,
-  availableFrom: '07:00',
-  availableTo: '10:30',
+  availableTimes: ['07:00-10:30', '19:00-22:00'],
   category: snacks,
   categoryId: snacks.id,
   createdAt: '2026-10-01T00:00:00Z',
@@ -192,7 +191,7 @@ describe('Restaurant menus', () => {
     expect(row.getByText('RMI0001')).toBeInTheDocument();
     expect(row.getByText('Cafe Max')).toBeInTheDocument();
     expect(row.getByText('Main Kitchen')).toBeInTheDocument();
-    expect(row.getByText('07:00 – 10:30')).toBeInTheDocument();
+    expect(row.getByText('07:00 – 10:30, 19:00 – 22:00')).toBeInTheDocument();
     expect(row.getByText('Mon, Wed')).toBeInTheDocument();
     expect(row.getByText(/^₹80(\.00)?$/)).toBeInTheDocument();
     // Served in rooms too, but with no room price yet.
@@ -286,8 +285,7 @@ describe('Restaurant menus', () => {
       expect(organizationApi.createRestaurantMenu.mock.calls[0]![0]).toEqual({
         accompaniments: null,
         addOn: null,
-        availableFrom: null,
-        availableTo: null,
+        availableTimes: [],
         categoryId: packaged.id,
         daysOfWeek: [],
         gstPercent: 0,
@@ -334,9 +332,72 @@ describe('Restaurant menus', () => {
       expect(await dialog.findByText('Enter the price.')).toBeInTheDocument();
       expect(dialog.getByText('Enter the in-room price.')).toBeInTheDocument();
       expect(
-        dialog.getByText('Set both times, or leave both empty for all day.'),
+        dialog.getByText('Time 1: set both times, or leave both empty for all day.'),
       ).toBeInTheDocument();
       expect(organizationApi.createRestaurantMenu).not.toHaveBeenCalled();
+    });
+
+    it('sells an item in more than one window a day', async () => {
+      const { user } = renderScreen(<RestaurantMenusPageClient />);
+      const dialog = await openNew(user);
+      await user.selectOptions(
+        dialog.getByRole('combobox', { name: /^Food item/ }),
+        dialog.getByRole('option', { name: 'Potato Chips - Packaged · Main Store' }),
+      );
+      await user.type(dialog.getByLabelText(/^Price/), '20');
+      await user.type(dialog.getByLabelText(/^In-Room Price/), '25');
+
+      await user.type(dialog.getByLabelText('Available from'), '07:00');
+      await user.type(dialog.getByLabelText('Available to'), '10:30');
+      await user.click(dialog.getByRole('button', { name: 'Add time' }));
+      await user.type(dialog.getByLabelText('Available from, time 2'), '19:00');
+      await user.type(dialog.getByLabelText('Available to, time 2'), '22:00');
+      // A third, left empty, is ignored.
+      await user.click(dialog.getByRole('button', { name: 'Add time' }));
+      await user.click(dialog.getByRole('button', { name: 'Add to menu' }));
+
+      await waitFor(() =>
+        expect(organizationApi.createRestaurantMenu).toHaveBeenCalledWith(
+          expect.objectContaining({ availableTimes: ['07:00-10:30', '19:00-22:00'] }),
+        ),
+      );
+    });
+
+    it('fills in a meal’s hours with one tap, and takes them out with another', async () => {
+      const { user } = renderScreen(<RestaurantMenusPageClient />);
+      const dialog = await openNew(user);
+      await user.selectOptions(
+        dialog.getByRole('combobox', { name: /^Food item/ }),
+        dialog.getByRole('option', { name: 'Potato Chips - Packaged · Main Store' }),
+      );
+      await user.type(dialog.getByLabelText(/^Price/), '20');
+      await user.type(dialog.getByLabelText(/^In-Room Price/), '25');
+      expect(dialog.getByRole('button', { name: 'All day' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+
+      await user.click(dialog.getByRole('button', { name: /^Breakfast/ }));
+      expect(dialog.getByLabelText('Available from')).toHaveValue('7:00 am');
+      expect(dialog.getByLabelText('Available to')).toHaveValue('11:00 am');
+      await user.click(dialog.getByRole('button', { name: /^Lunch/ }));
+      await user.click(dialog.getByRole('button', { name: /^Dinner/ }));
+      await user.click(dialog.getByRole('button', { name: /^Lunch/ }));
+      expect(dialog.getByRole('button', { name: /^Lunch/ })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      );
+      expect(dialog.getByRole('button', { name: 'All day' })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      );
+      await user.click(dialog.getByRole('button', { name: 'Add to menu' }));
+
+      await waitFor(() =>
+        expect(organizationApi.createRestaurantMenu).toHaveBeenCalledWith(
+          expect.objectContaining({ availableTimes: ['07:00-11:00', '19:00-23:00'] }),
+        ),
+      );
     });
 
     it('needs only the counter price for counter-only items', async () => {
@@ -371,6 +432,25 @@ describe('Restaurant menus', () => {
 
       expect(dialog.getByLabelText('Preparation Time (In Minutes)')).toHaveValue(12);
     });
+  });
+
+  it('shows each of an item’s windows when editing, and removes one', async () => {
+    const { user } = renderScreen(<RestaurantMenusPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'Edit Masala Dosa' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit Menu Item' }));
+    expect(dialog.getByLabelText('Available from')).toHaveValue('7:00 am');
+    expect(dialog.getByLabelText('Available to, time 2')).toHaveValue('10:00 pm');
+    await user.type(dialog.getByLabelText(/^In-Room Price/), '90');
+    await user.click(dialog.getByRole('button', { name: 'Remove time 1' }));
+    await user.click(dialog.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(organizationApi.updateRestaurantMenu).toHaveBeenCalledWith(
+        id(51),
+        expect.objectContaining({ availableTimes: ['19:00-22:00'] }),
+      ),
+    );
   });
 
   it('moves an item after another, which must then be picked', async () => {

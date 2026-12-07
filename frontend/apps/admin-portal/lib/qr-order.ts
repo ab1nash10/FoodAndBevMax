@@ -48,17 +48,6 @@ export function progressSteps(order: Progress): Array<{ label: string; state: St
   ];
 }
 
-/** Nothing more will change: the page stops checking. */
-export function isSettled(order: Pick<QrOrderView, 'kitchenStatus' | 'status'>): boolean {
-  return (
-    order.status === 'CLOSED' ||
-    order.status === 'PAID_NOT_BILLED' ||
-    order.status === 'REFUNDED' ||
-    order.kitchenStatus === 'COLLECTED' ||
-    order.kitchenStatus === 'CANCELLED'
-  );
-}
-
 /** Where the order is now, in a word or two: the list of orders on this phone. */
 export function orderStatus(order: Progress): string {
   if (order.status === 'AWAITING_PAYMENT') return 'Waiting for payment';

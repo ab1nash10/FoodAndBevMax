@@ -5,9 +5,11 @@
  */
 const foodEmojis: Array<[RegExp, string]> = [
   [/cold coffee|frapp|bubble|boba/i, '🧋'],
-  [/chicken|mutton|kebab|tikka|tandoori/i, '🍗'],
+  // Tikka, kebab and tandoori are meat only when no veg word says otherwise (paneer tikka is veg).
+  [/chicken|mutton|^(?!.*\b(paneer|veg|soya|mushroom|aloo)\b).*(kebab|tikka|tandoori)/i, '🍗'],
   [/fish|prawn/i, '🐟'],
   [/egg|omelette|anda/i, '🍳'],
+  [/roll|wrap|frankie|shawarma/i, '🌯'],
   [/thali|curry|paneer|dal|rajma|chole|sabzi|masala(?! (chai|tea|dosa))/i, '🍛'],
   [/biryani|pulao|rice|khichdi|fried rice/i, '🍚'],
   [/dosa|uttapam|chilla|pancake/i, '🥞'],
@@ -16,7 +18,6 @@ const foodEmojis: Array<[RegExp, string]> = [
   [/sandwich|toast/i, '🥪'],
   [/burger|patty|vada pav|pav/i, '🍔'],
   [/pizza/i, '🍕'],
-  [/roll|wrap|frankie|shawarma/i, '🌯'],
   [/samosa|kachori|momo|dumpling|pakora|bhaji/i, '🥟'],
   [/noodle|chowmein|maggi|ramen/i, '🍜'],
   [/pasta|macaroni|spaghetti/i, '🍝'],

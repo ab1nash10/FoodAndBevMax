@@ -56,6 +56,8 @@ test('a restaurant returns stock to the store and the store counts it in', async
     },
   ]);
   expect(grn.status(), await grn.text()).toBe(200);
+  // The storeman scans the batch in (here its number, typed): only then can it leave the store.
+  await api(request, 'POST', `/grn-entries/${batch}/scan`, { code: batch });
   const [receiver] = await api<{ id: string }[]>(
     request,
     'GET',
