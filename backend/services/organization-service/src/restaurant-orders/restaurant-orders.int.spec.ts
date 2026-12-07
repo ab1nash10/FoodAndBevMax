@@ -14,11 +14,13 @@ import { SmsService } from '@aahar/auth';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
+  day,
   firstOf,
   listOnTill,
   run,
   shape,
   startHarness,
+  stockCounter,
   type Body,
   type Harness,
 } from '../testing/int-harness.js';
@@ -45,6 +47,7 @@ describe.skipIf(!databaseUrl)(
     let h: Harness;
     const fx = {
       boardToken: '',
+      categoryId: '',
       counterCode: '',
       counterId: '',
       elsewhereId: '',
@@ -54,8 +57,12 @@ describe.skipIf(!databaseUrl)(
       orderKey: '',
       restaurantCode: '',
       restaurantId: '',
+      storeId: '',
     };
     const as = { cashier: '', elsewhere: '', stock: '' };
+    // Dosa and tea are MRP: the pickup counter holds one batch of each, which tills sell by.
+    const itemIds: string[] = [];
+    const shelf = { batchNumber: `RO-${run}`, expiryDate: day(60) };
 
     // The fake gateway: every call off the test server lands here and is answered with `gatewayReply`.
     const gatewayCalls: GatewayCall[] = [];
@@ -162,8 +169,9 @@ describe.skipIf(!databaseUrl)(
       });
       fx.restaurantId = idOf(restaurant);
       fx.restaurantCode = restaurant.restaurantCode as string;
-      // This run's browser is the till of a POS device for its restaurant, set up by name.
-      await h.ok('POST', '/pos-devices', {
+      // This run's browser is the till of a POS device for its restaurant, set up by name. Its
+      // counter, made with it, is the restaurant's only one: where pushed, kiosk and QR orders go.
+      const device = await h.ok('POST', '/pos-devices', {
         code: `OT${run}`,
         hospitalId: fx.hospitalId,
         hostName: `ORD-TILL-${run}`,
@@ -171,6 +179,7 @@ describe.skipIf(!databaseUrl)(
         restaurantIds: [fx.restaurantId],
         users: [{ hostName: `ORD-TILL-${run}`, userId: h.superAdmin.id }],
       });
+      fx.counterId = idOf((device.counters as Body[])[0]!);
       h.tillKey = (
         (await h.ok('POST', '/pos/till', {
           computerName: `ORD-TILL-${run}`,
@@ -179,11 +188,13 @@ describe.skipIf(!databaseUrl)(
       const categoryId = idOf(
         await h.ok('POST', '/item-categories', { categoryName: `Int Orders ${run}` }),
       );
+      Object.assign(fx, { categoryId, storeId });
       const menuItem = async (name: string, menu: Body) => {
         const itemId = idOf(
           await h.ok('POST', '/items', { itemName: `${name} ${run}`, type: 'VEG' }),
         );
         await h.ok('POST', '/store-items', { categoryId, itemId, storeId });
+        itemIds.push(itemId);
         return idOf(
           await h.ok('POST', '/restaurant-menus', {
             categoryId,
@@ -286,14 +297,14 @@ describe.skipIf(!databaseUrl)(
 
     it('push: the order key decides the restaurant; refusals for bad keys and bodies', async () => {
       fx.counterCode = `RC${run}`.toUpperCase();
-      fx.counterId = idOf(
-        await h.ok('POST', '/counters', {
-          counterCode: fx.counterCode,
-          counterName: `Int Pickup ${run}`,
-          hospitalId: fx.hospitalId,
-          restaurantId: fx.restaurantId,
-        }),
-      );
+      // The till's counter, renamed for the pickup point.
+      await h.ok('PUT', `/counters/${fx.counterId}`, {
+        counterCode: fx.counterCode,
+        counterName: `Int Pickup ${run}`,
+      });
+      for (const itemId of itemIds) {
+        await stockCounter(h, fx.counterId, itemId, shelf.batchNumber, 1000, shelf.expiryDate);
+      }
       const order = {
         counterCode: fx.counterCode.toLowerCase(),
         items: [
@@ -405,16 +416,19 @@ describe.skipIf(!databaseUrl)(
           "bedNumber": null,
           "billNumber": null,
           "channel": null,
+          "collectedAt": null,
           "id": "string",
           "instructions": null,
           "items": [],
           "orderNumber": "string",
+          "paymentMode": null,
           "placedAt": "string",
           "readyAt": null,
           "roomNumber": null,
           "source": "string",
           "status": "string",
           "stewardId": null,
+          "stewardMachineId": null,
           "stewardName": null,
           "tableName": null,
           "undeliveredReason": null,
@@ -698,7 +712,7 @@ describe.skipIf(!databaseUrl)(
       const draft = () => ({
         channel: 'COUNTER',
         counterId: fx.counterId,
-        lines: [{ menuId: fx.menuId, quantity: 1 }],
+        lines: [{ ...shelf, menuId: fx.menuId, quantity: 1 }],
         provider: 'RAZORPAY',
       });
       const created = (id: string) => ({
@@ -761,7 +775,7 @@ describe.skipIf(!databaseUrl)(
             body: {
               amount: 5800,
               currency: 'INR',
-              description: `Int Orders ${Run} · Int Pickup ${Run}`,
+              description: `Int Orders ${Run}`,
               reference_id: started.data.id,
             },
             method: 'POST',
@@ -1001,6 +1015,108 @@ describe.skipIf(!databaseUrl)(
         await h.ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, { countedCash: 0, handover: false });
       });
 
+      // A payment sets its stock aside while it is open (the user, 2026-12-05): no one else sells
+      // what a guest is paying for, so a paid order always has its stock.
+      it('an open payment holds its stock until it is billed or let go', async () => {
+        const item = await h.ok('POST', '/items', { itemName: `Int Chips ${run}`, type: 'VEG' });
+        const itemId = idOf(item);
+        // As saved (names are recased).
+        const chips = item.itemName as string;
+        await h.ok('POST', '/store-items', {
+          categoryId: fx.categoryId,
+          itemId,
+          storeId: fx.storeId,
+        });
+        const menuId = idOf(
+          await h.ok('POST', '/restaurant-menus', {
+            categoryId: fx.categoryId,
+            gstPercent: 5,
+            isGstInclusive: true,
+            itemId,
+            price: 20,
+            restaurantId: fx.restaurantId,
+            serveAt: 'COUNTER',
+            storeId: fx.storeId,
+          }),
+        );
+        const pack = await stockCounter(h, fx.counterId, itemId, `CH-${run}`, 2);
+        const lines = (quantity: number) => [{ ...pack, menuId, quantity }];
+        const shift = await h.ok('POST', '/pos/shifts', {
+          counterId: fx.counterId,
+          openingCash: 0,
+        });
+        const bill = (name: string, quantity: number, extra: Body = { paymentMode: 'CASH' }) =>
+          h.api('POST', '/pos/orders', {
+            channel: 'COUNTER',
+            clientOrderId: `hold-${name}-${run}`,
+            counterId: fx.counterId,
+            lines: lines(quantity),
+            ...extra,
+          });
+        const pay = (name: string, quantity: number) => {
+          gatewayReply = () => created(`plink_${run}_hold_${name}`);
+          return h.api('POST', '/pos/online-payments', { ...draft(), lines: lines(quantity) });
+        };
+        const onSale = async () =>
+          (
+            (await h.ok('GET', `/pos/menu?counterId=${fx.counterId}&channel=COUNTER`))
+              .items as Body[]
+          ).find((item) => item.id === menuId)?.stock;
+
+        try {
+          // Paying for both packs: the till's menu shows none, a cash sale and a second payment
+          // are refused.
+          const first = await pay('first', 2);
+          expect(first.status).toBe(201);
+          expect(await onSale()).toBe(0);
+          const refused = await bill('refused', 1);
+          expect([refused.status, refused.body.message]).toEqual([
+            400,
+            `Only 0 of ${chips} batch CH-${run} can be sold at this counter: 2 more are set aside for an online payment in progress. Take the rest off the bill.`,
+          ]);
+          expect((await pay('second', 1)).status).toBe(400);
+
+          // Let go: the packs are on sale again.
+          gatewayReply = (call) =>
+            call.method === 'POST'
+              ? { body: { status: 'cancelled' }, status: 200 }
+              : { body: { status: 'created' }, status: 200 };
+          const cancelled = await h.ok('POST', `/pos/online-payments/${idOf(first.data)}/cancel`);
+          expect(cancelled.status).toBe('CANCELLED');
+          expect(await onSale()).toBe(2);
+
+          // Paid, they stay set aside until its own bill takes them.
+          const paid = await pay('paid', 2);
+          gatewayReply = () => ({
+            body: { payments: [{ payment_id: `pay_${run}_hold` }], status: 'paid' },
+            status: 200,
+          });
+          expect((await h.ok('GET', `/pos/online-payments/${idOf(paid.data)}`)).status).toBe(
+            'PAID',
+          );
+          expect(await onSale()).toBe(0);
+          expect((await bill('cash-after-paid', 1)).status).toBe(400);
+          const billed = await bill('paid', 2, {
+            onlinePaymentId: idOf(paid.data),
+            paymentMode: 'UPI',
+          });
+          expect(billed.status).toBe(201);
+          const [left] = await h.rawQuery<{ qty: number }>(
+            `SELECT available_qty::float AS qty FROM stock_balances
+             WHERE location_id = $1::uuid AND item_id = $2::uuid`,
+            fx.counterId,
+            itemId,
+          );
+          expect(left?.qty).toBe(0);
+        } finally {
+          await h.ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, {
+            countedCash: 0,
+            handover: false,
+          });
+          await h.ok('DELETE', `/restaurant-menus/${menuId}`);
+        }
+      });
+
       it('QR ordering: a guest orders on their phone, pays by UPI, and the paid order is billed at the QR counter', async () => {
         // Typed unknown: expect.any() is any, which the lint refuses in object literals.
         const anyString: unknown = expect.any(String);
@@ -1148,6 +1264,27 @@ describe.skipIf(!databaseUrl)(
         expect(pickup).toMatchObject({ open: true, pickupCounter: anyString });
         expect((pickup.items as Body[]).map((item) => item.id)).toContain(fx.inclusiveMenuId);
 
+        // The counter's shelf of dosa empty (a kiosk guest once paid for chai there was none of,
+        // 2026-12-05): refused in the guest's words before any payment is opened.
+        const shelfQty = (qty: number) =>
+          h.rawQuery(
+            `UPDATE stock_balances SET available_qty = $3
+             WHERE location_id = $1::uuid AND location_type = 'COUNTER'
+               AND item_id = (SELECT item_id FROM restaurant_menus WHERE id = $2::uuid)`,
+            fx.counterId,
+            fx.menuId,
+            qty,
+          );
+        await shelfQty(0);
+        gatewayCalls.length = 0;
+        const soldOut = await order('sold-out');
+        expect(soldOut.status).toBe(400);
+        expect(soldOut.body.message).toMatch(
+          / is sold out right now\. Please take it off your order\.$/,
+        );
+        expect(gatewayCalls).toHaveLength(0);
+        await shelfQty(1000);
+
         // The order: priced by the server with the discount, paid in Razorpay's checkout on the
         // guest's own page (a Razorpay order, not a link page that asks for the mobile again).
         gatewayCalls.length = 0;
@@ -1213,12 +1350,32 @@ describe.skipIf(!databaseUrl)(
           roomNumber: bedName,
         });
         expect(billed).toMatchObject({ channel: 'ROOM', roomNumber: bedName });
+        // The guest scans no pack: the bill took the batch on the counter's shelf.
+        expect(
+          await h.rawQuery(
+            `SELECT batch_number, qty_out::int AS qty FROM stock_ledgers
+              WHERE reference_id = $1::uuid AND transaction_type = 'SALE_OUT'`,
+            idOf(bill!),
+          ),
+        ).toEqual([{ batch_number: shelf.batchNumber, qty: 1 }]);
         expect((await listOrders()).map((o) => o.billNumber)).toContain(billed.billNumber);
         const [row] = (await h.ok('GET', `/order-reports?search=${billed.billNumber as string}`))
           .items as Body[];
         expect(row).toMatchObject({ online: true, posOrder: false });
         // Asked again, the same bill: billed once.
         expect((await status()).data.billNumber).toBe(billed.billNumber);
+        // The guest's own tax invoice, the bill the till prints: their key opens it, no other.
+        const invoice = (orderKey = key) =>
+          guest('GET', `/qr/orders/${id}/invoice?key=${orderKey}`);
+        expect((await invoice('wrong-key')).status).toBe(404);
+        expect((await invoice()).data).toMatchObject({
+          billNumber: billed.billNumber,
+          grandTotal: 53,
+          id: idOf(bill!),
+          lines: [{ itemName: anyString, quantity: 1 }],
+          paymentMode: 'UPI',
+          restaurant: { restaurantName: anyString },
+        });
 
         // A dine-in table (At Table Dining on): its own QR orders from the counter menu, and the
         // table's name goes on the bill. Staff bring it over, so it stays off the pickup board.
@@ -1279,6 +1436,34 @@ describe.skipIf(!databaseUrl)(
           await h.ok('GET', `/order-reports?search=${served.billNumber as string}`)
         ).items as Body[];
         expect(tableRow).toMatchObject({ inRoom: false, tableName });
+        // Cancelled at the till once billed: the guest's money is owed back, and their page says
+        // why and stops asking.
+        expect(
+          (
+            await h.api('PATCH', `/pos/orders/${idOf(tableBill!)}/cancel`, {
+              reason: 'Guest left',
+            })
+          ).status,
+        ).toBe(200);
+        expect(
+          (
+            await guest(
+              'GET',
+              `/qr/orders/${tableOrder.data.id as string}?key=${tableOrder.data.key as string}`,
+            )
+          ).data,
+        ).toMatchObject({
+          message: 'Your order was cancelled. Please show this screen at the counter for a refund.',
+          settled: true,
+          status: 'PAID_NOT_BILLED',
+        });
+        expect(
+          ((await h.ok('GET', '/order-reports/refunds')).items as Body[]).find(
+            (entry) => entry.billNumber === served.billNumber,
+          ),
+        ).toMatchObject({
+          reason: `Bill ${served.billNumber as string} was cancelled: Guest left`,
+        });
         // Only a table's own QR orders to it.
         const noTable = await atTable('table-2', { tableId: undefined });
         expect([noTable.status, noTable.body.message]).toEqual([
@@ -1301,6 +1486,31 @@ describe.skipIf(!databaseUrl)(
         });
         expect(pickupOrder.status).toBe(201);
         expect(pickupOrder.data).toMatchObject({ channel: 'COUNTER', roomNumber: null });
+        // The guest lets it go unpaid: closed, yet their page keeps asking for half an hour, as a
+        // payment made just before can still arrive (and becomes paid, not billed).
+        gatewayReply = (call) =>
+          call.method === 'POST'
+            ? { body: {}, status: 200 }
+            : { body: { status: 'created' }, status: 200 };
+        const pickupPage = `/qr/orders/${pickupOrder.data.id as string}?key=${pickupOrder.data.key as string}`;
+        const letGo = await guest(
+          'POST',
+          `/qr/orders/${pickupOrder.data.id as string}/cancel?key=${pickupOrder.data.key as string}`,
+        );
+        expect([letGo.status, letGo.data.status, letGo.data.settled]).toEqual([
+          201,
+          'CLOSED',
+          false,
+        ]);
+        await h.rawQuery(
+          `UPDATE online_payments SET updated_at = now() - interval '31 minutes'
+             WHERE id = (SELECT online_payment_id FROM qr_orders WHERE id = $1::uuid)`,
+          pickupOrder.data.id,
+        );
+        expect((await guest('GET', pickupPage)).data).toMatchObject({
+          settled: true,
+          status: 'CLOSED',
+        });
         gatewayReply = () => created(`order_${run}_room`);
         const counterOnly = await order('room-2', {
           lines: [{ menuId: fx.inclusiveMenuId, quantity: 1 }],
@@ -1326,16 +1536,137 @@ describe.skipIf(!databaseUrl)(
         expect(lateStatus.data).toMatchObject({
           message:
             'Your payment was received, but the order could not be placed. Please show this screen at the counter for a refund.',
+          settled: true,
           status: 'PAID_NOT_BILLED',
         });
-        const unbilled = (await h.ok('GET', '/order-reports/paid-not-billed')).items as Body[];
-        expect(unbilled.map((entry) => entry.id)).toContain(late.data.id);
-        expect(unbilled.find((entry) => entry.id === late.data.id)).toMatchObject({
+        const [paidWith] = await h.rawQuery<{ paymentId: string }>(
+          'SELECT online_payment_id::text AS "paymentId" FROM qr_orders WHERE id = $1::uuid',
+          late.data.id,
+        );
+        const paymentId = paidWith!.paymentId;
+        const owed = (await h.ok('GET', '/order-reports/refunds')).items as Body[];
+        expect(owed.find((entry) => entry.id === paymentId)).toMatchObject({
           // The same signed-in employee: their 10% staff discount, by itself.
           amount: 53,
           paymentReference: `pay_${run}_late`,
           reason: 'Open a shift at this counter before billing.',
         });
+        // Refunded through Razorpay: once, and the guest's page says so.
+        const refund = () => h.api('POST', `/order-reports/refunds/${paymentId}/refunded`);
+        expect((await refund()).status).toBe(201);
+        const refundAgain = await refund();
+        expect([refundAgain.status, refundAgain.body.message]).toEqual([
+          409,
+          'This payment is no longer owed back: a bill took it, or it is already marked refunded.',
+        ]);
+        expect(
+          (
+            await guest(
+              'GET',
+              `/qr/orders/${late.data.id as string}?key=${late.data.key as string}`,
+            )
+          ).data,
+        ).toMatchObject({
+          message: 'The order could not be placed, and your payment has been refunded.',
+          settled: true,
+          status: 'REFUNDED',
+        });
+        expect(
+          ((await h.ok('GET', '/order-reports/refunds')).items as Body[]).map((entry) => entry.id),
+        ).not.toContain(paymentId);
+      });
+
+      it('money owed back: a till payment no bill took, and a bill paid online then cancelled', async () => {
+        const shift = await h.ok('POST', '/pos/shifts', {
+          counterId: fx.counterId,
+          openingCash: 0,
+        });
+        const paidPayment = async (name: string) => {
+          gatewayReply = () => created(`plink_${run}_${name}`);
+          const id = idOf(await h.ok('POST', '/pos/online-payments', draft()));
+          gatewayReply = () => ({
+            body: { payments: [{ payment_id: `pay_${run}_${name}` }], status: 'paid' },
+            status: 200,
+          });
+          expect((await h.ok('GET', `/pos/online-payments/${id}`)).status).toBe('PAID');
+          return id;
+        };
+        const owedIds = async () =>
+          ((await h.ok('GET', '/order-reports/refunds')).items as Body[]).map((entry) => entry.id);
+        const billWith = (name: string, onlinePaymentId: string) =>
+          h.api('POST', '/pos/orders', {
+            channel: 'COUNTER',
+            clientOrderId: `${name}-${run}`,
+            counterId: fx.counterId,
+            lines: draft().lines,
+            onlinePaymentId,
+            paymentMode: 'UPI',
+          });
+
+        // Paid at the till, and no bill took it (given up, or its queued bill thrown away): the
+        // till has 15 minutes to bill it, then the server lists it to refund.
+        const unbilled = await paidPayment('unbilled');
+        expect(await owedIds()).not.toContain(unbilled);
+        await h.rawQuery(
+          `UPDATE online_payments SET paid_at = now() - interval '20 minutes' WHERE id = $1::uuid`,
+          unbilled,
+        );
+        expect(
+          ((await h.ok('GET', '/order-reports/refunds')).items as Body[]).find(
+            (entry) => entry.id === unbilled,
+          ),
+        ).toMatchObject({ amount: 58, reason: 'Paid at the till, but no bill took it.' });
+
+        // Paid online, billed, then cancelled at the till: owed back, and the report says so.
+        const billed = await paidPayment('billed');
+        const made = await billWith('refund-billed', billed);
+        expect(made.status).toBe(201);
+        const cancelled = await h.api('PATCH', `/pos/orders/${idOf(made.data)}/cancel`, {
+          reason: 'Wrong order',
+        });
+        expect(cancelled.status).toBe(200);
+        expect(
+          ((await h.ok('GET', '/order-reports/refunds')).items as Body[]).find(
+            (entry) => entry.id === billed,
+          ),
+        ).toMatchObject({
+          billNumber: made.data.billNumber,
+          reason: `Bill ${made.data.billNumber as string} was cancelled: Wrong order`,
+        });
+        const reportRow = async () =>
+          firstOf(
+            (await h.ok('GET', `/order-reports?search=${made.data.billNumber as string}`))
+              .items as Body[],
+          );
+        expect(await reportRow()).toMatchObject({
+          cancelled: true,
+          refundDue: true,
+          refunded: false,
+        });
+
+        // Marked refunded: off the list, and no bill can take that money any more.
+        for (const id of [unbilled, billed]) {
+          expect((await h.api('POST', `/order-reports/refunds/${id}/refunded`)).status).toBe(201);
+        }
+        expect(await owedIds()).not.toContain(unbilled);
+        expect(await reportRow()).toMatchObject({ refundDue: false, refunded: true });
+        const late = await billWith('refund-late', unbilled);
+        expect([late.status, late.body.message]).toEqual([
+          409,
+          'This payment was refunded to the guest, so no bill can take it. Take the payment again.',
+        ]);
+        // Only an admin who amends bills marks refunds.
+        expect(
+          (
+            await h.api(
+              'POST',
+              `/order-reports/refunds/${unbilled}/refunded`,
+              undefined,
+              as.cashier,
+            )
+          ).status,
+        ).toBe(403);
+        await h.ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, { countedCash: 0, handover: false });
       });
 
       it('kiosk: the guest pays at the kiosk by UPI (a QR for the amount) or card, and the paid order is billed at the kiosk counter', async () => {
@@ -1400,21 +1731,32 @@ describe.skipIf(!databaseUrl)(
           'This kiosk has no card machine. Please pay by UPI.',
         ]);
 
+        // UPI: a Razorpay order paid in its checkout on the guest's phone (the kiosk's QR opens
+        // their order page), their confirmed name and number filled in: nothing typed twice.
         gatewayCalls.length = 0;
-        gatewayReply = () => created(`plink_${run}_kiosk`);
+        gatewayReply = () => created(`order_${run}_kiosk`);
         const placed = await pay('upi', 'UPI');
         expect(placed.status).toBe(201);
         expect(placed.data).toMatchObject({
+          checkout: {
+            amount: 5800,
+            orderId: `order_${run}_kiosk`,
+            prefill: {
+              contact: expect.stringMatching(/^\+91\d{10}$/) as unknown,
+              name: expect.any(String) as unknown,
+            },
+          },
           grandTotal: 58,
-          paymentUrl: `https://rzp.io/i/plink_${run}_kiosk`,
+          paymentUrl: null,
           status: 'AWAITING_PAYMENT',
         });
+        expect(gatewayCalls[0]?.url).toBe('https://api.razorpay.com/v1/orders');
         const { id, key } = placed.data as { id: string; key: string };
         const status = () => guest('GET', `/qr/orders/${id}?key=${key}`);
 
         // Paid: a counter bill (not a room order) at the kiosk counter, in its open shift.
         gatewayReply = () => ({
-          body: { payments: [{ payment_id: `pay_${run}_kiosk` }], status: 'paid' },
+          body: { items: [{ id: `pay_${run}_kiosk`, status: 'captured' }] },
           status: 200,
         });
         const billed = (await status()).data;
@@ -1437,7 +1779,7 @@ describe.skipIf(!databaseUrl)(
         });
 
         // The guest walks away from the QR: cancelling closes it, and nothing is billed.
-        gatewayReply = () => created(`plink_${run}_kiosk_x`);
+        gatewayReply = () => created(`order_${run}_kiosk_x`);
         const left = await pay('left', 'UPI');
         gatewayReply = (call) =>
           call.method === 'POST'
@@ -1452,6 +1794,187 @@ describe.skipIf(!databaseUrl)(
         await h.ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, { countedCash: 0, handover: false });
         await setKioskCounter(null);
       });
+    });
+
+    it('Pay later at the bed: the steward collects on the Pine Labs machine given with the order, then delivers', async () => {
+      // A room bill on Pay later, made at this run's till while its shift is open.
+      await h.rawQuery(
+        `UPDATE restaurants SET in_room_dining_enabled = true WHERE id = $1::uuid`,
+        fx.restaurantId,
+      );
+      await h.rawQuery(
+        `UPDATE restaurant_menus SET serve_at = 'BOTH' WHERE id = $1::uuid`,
+        fx.menuId,
+      );
+      const shift = await h.ok('POST', '/pos/shifts', { counterId: fx.counterId, openingCash: 0 });
+      const bill = await h.ok('POST', '/pos/orders', {
+        bedNumber: 'B',
+        channel: 'ROOM',
+        clientOrderId: `later-bed-${run}`,
+        counterId: fx.counterId,
+        lines: [{ ...shelf, menuId: fx.menuId, quantity: 1 }],
+        paymentMode: 'PAY_LATER',
+        roomNumber: '210',
+      });
+      const billId = idOf(bill);
+      const total = bill.grandTotal as number;
+      expect(bill.paymentMode).toBe('PAY_LATER');
+
+      // The ward's card machine (on a POS device of its own) and two stewards of the location.
+      const device = idOf(
+        await h.ok('POST', '/pos-devices', {
+          code: `WD${run}`,
+          hospitalId: fx.hospitalId,
+          name: `Int Ward Device ${run}`,
+        }),
+      );
+      const machine = await h.ok('POST', '/payment-machines', {
+        hospitalId: fx.hospitalId,
+        name: `Int Ward EDC ${run}`,
+        pinelabImei: `IMEI-${run}`,
+        pinelabMerchantId: '29610',
+        pinelabMerchantStorePosCode: '1221258437',
+        pinelabSecurityToken: 'int-token',
+        posDeviceId: device,
+      });
+      // As stored (names are title-cased).
+      const machineId = idOf(machine);
+      const machineName = machine.name as string;
+      const stewardToken = await userWith('Delivery Operator', fx.hospitalId, 'D');
+      const otherSteward = await userWith('Delivery Operator', fx.hospitalId, 'DD');
+      const [steward] = await h.rawQuery<{ id: string }>(
+        'SELECT id FROM users WHERE employee_code = $1',
+        `ROD${run}`.toUpperCase(),
+      );
+      const asSteward = (method: string, path: string, body?: Body) =>
+        h.api(method, path, body, stewardToken);
+
+      try {
+        // Whoever gives the order to a steward picks the machine they take with it.
+        expect(
+          await h.ok('GET', `/restaurant-orders/steward-machines?restaurantId=${fx.restaurantId}`),
+        ).toContainEqual({ id: machineId, name: machineName });
+        const give = (body: Body) => h.api('PATCH', `/restaurant-orders/${billId}/steward`, body);
+        const noMachine = await give({ stewardId: steward!.id });
+        expect([noMachine.status, noMachine.body.message]).toEqual([
+          409,
+          'This bill is Pay later: pick the Pine Labs machine the steward takes, to collect it at the bed.',
+        ]);
+        const given = await give({ paymentMachineId: machineId, stewardId: steward!.id });
+        expect([given.status, given.data.stewardMachineId]).toEqual([200, machineId]);
+        expect((await listOrders()).find((order) => order.id === billId)).toMatchObject({
+          collectedAt: null,
+          paymentMode: 'PAY_LATER',
+          stewardId: steward!.id,
+          stewardMachineId: machineId,
+        });
+        await h.ok('PATCH', `/restaurant-orders/${billId}/status`, { status: 'PREPARING' });
+        await h.ok('PATCH', `/restaurant-orders/${billId}/status`, { status: 'READY' });
+
+        // The steward's list says what to collect, on which machine; Delivered waits for it.
+        const mine = (await asSteward('GET', '/restaurant-orders/deliveries'))
+          .data as unknown as Body[];
+        expect(mine.find((order) => order.id === billId)?.collect).toEqual({
+          amount: total,
+          machineName,
+        });
+        const early = await asSteward('POST', `/restaurant-orders/${billId}/delivered`);
+        expect([early.status, String(early.body.message)]).toEqual([
+          409,
+          expect.stringMatching(/^Collect ₹\d+\.\d\d before marking it delivered/),
+        ]);
+
+        // Collect: the bill's total goes to that machine, and waits there for the guest's card.
+        // Its own per run: the test database keeps earlier runs' payments, one per provider ref.
+        const plutusRef = Date.now() % 1_000_000_000;
+        gatewayCalls.length = 0;
+        gatewayReply = (call) =>
+          call.url.endsWith('/UploadBilledTransaction')
+            ? { body: { PlutusTransactionReferenceID: plutusRef, ResponseCode: 0 }, status: 200 }
+            : { body: { ResponseCode: 1001, ResponseMessage: 'TXN UPLOADED' }, status: 200 };
+        const started = await asSteward('POST', `/restaurant-orders/${billId}/machine-payment`, {
+          paymentMode: 'CARD',
+        });
+        expect(started.status).toBe(201);
+        expect(started.data).toMatchObject({
+          collected: false,
+          payment: { amount: total, paymentMode: 'CARD', provider: 'PINELABS', status: 'PENDING' },
+        });
+        expect(gatewayCalls[0]?.url).toMatch(/\/UploadBilledTransaction$/);
+        expect(gatewayCalls[0]?.body).toMatchObject({
+          AllowedPaymentMode: '1',
+          Amount: Math.round(total * 100),
+          IMEI: `IMEI-${run}`,
+        });
+        const check = () => asSteward('GET', `/restaurant-orders/${billId}/machine-payment`);
+        expect((await check()).data).toMatchObject({
+          collected: false,
+          payment: { status: 'PENDING' },
+        });
+        // Only the steward it was given to.
+        const foreign = await h.api(
+          'GET',
+          `/restaurant-orders/${billId}/machine-payment`,
+          undefined,
+          otherSteward,
+        );
+        expect(foreign.status).toBe(404);
+
+        // Paid on the machine: collected onto the bill, into the till's open shift.
+        gatewayReply = () => ({
+          body: {
+            ResponseCode: 0,
+            ResponseMessage: 'TXN APPROVED',
+            TransactionData: [{ Tag: 'RRN', Value: `RRN${run}` }],
+          },
+          status: 200,
+        });
+        expect((await check()).data).toMatchObject({
+          collected: true,
+          payment: { status: 'PAID' },
+        });
+        const [stored] = await h.rawQuery<Body>(
+          `SELECT o.collected_mode::text AS mode, o.collected_reference AS reference,
+                  o.collected_shift_id::text AS "shiftId", o.collected_by::text AS "collectedBy",
+                  p.order_id::text AS "paymentOrderId"
+             FROM restaurant_orders o JOIN online_payments p ON p.id = o.machine_payment_id
+            WHERE o.id = $1::uuid`,
+          billId,
+        );
+        expect(stored).toEqual({
+          collectedBy: steward!.id,
+          mode: 'CARD',
+          paymentOrderId: billId,
+          reference: `RRN${run}`,
+          shiftId: idOf(shift),
+        });
+        // Asked again, it stays collected, once.
+        gatewayCalls.length = 0;
+        expect((await check()).data).toEqual({ collected: true, payment: null });
+        expect(gatewayCalls).toEqual([]);
+
+        // Paid: handed over at the bed, and its history shows the payment by the steward.
+        expect((await asSteward('POST', `/restaurant-orders/${billId}/delivered`)).status).toBe(
+          201,
+        );
+        // Steps are audit rows, written off the request (they never fail it): wait for them.
+        await vi.waitFor(async () => {
+          const history = (await h.ok(
+            'GET',
+            `/restaurant-orders/${billId}/history`,
+          )) as unknown as Array<{
+            text: string;
+          }>;
+          expect(history.slice(-2).map((step) => step.text)).toEqual([
+            'Payment collected · Card',
+            'Delivered at the bed',
+          ]);
+        });
+      } finally {
+        await h.ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, { countedCash: 0, handover: false });
+        // Its location's later Pay later room bills go back to being collected at the till.
+        await h.api('DELETE', `/payment-machines/${machineId}`);
+      }
     });
   },
 );

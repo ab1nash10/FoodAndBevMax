@@ -13,6 +13,7 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
+import { OnlinePaymentStatus } from '@prisma/client';
 import { ApiBearerAuth, ApiHeader, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { getActorId, getIpAddress, type RequestContextLike } from '../common/request-context';
@@ -21,12 +22,15 @@ import {
   ListRestaurantOrdersQueryDto,
   MarkDeliveredDto,
   NotDeliveredDto,
-  RoomDeliveriesQueryDto,
   SetQrCounterDto,
   SetStewardDto,
+  StartMachinePaymentDto,
   UpdateOrderStatusDto,
 } from './dto/order-requests.dto';
 import { PushOrderDto } from './dto/push-order.dto';
+import { OnlinePaymentsService } from '../pos/online-payments.service';
+import { PosService } from '../pos/pos.service';
+import { StewardPaymentsService } from '../pos/steward-payments.service';
 import { RestaurantOrdersService } from './restaurant-orders.service';
 
 // POS terminals, kiosks and board TVs often share one network address, so they get more room
@@ -36,7 +40,12 @@ const sharedAddressLimit = { default: { limit: 600, ttl: 60_000 } };
 @ApiTags('restaurant-orders')
 @Controller()
 export class RestaurantOrdersController {
-  constructor(private readonly orders: RestaurantOrdersService) {}
+  constructor(
+    private readonly orders: RestaurantOrdersService,
+    private readonly stewardPayments: StewardPaymentsService,
+    private readonly payments: OnlinePaymentsService,
+    private readonly pos: PosService,
+  ) {}
 
   @Post('orders')
   @Public()
@@ -109,15 +118,24 @@ export class RestaurantOrdersController {
   @ApiBearerAuth('access-token')
   @Permissions('ORDER_VIEW')
   @ApiOperation({
-    summary: 'Room deliveries: open room orders at a location, their stewards, delivered today',
+    summary: "Room deliveries: a restaurant's open room orders, their stewards, delivered today",
   })
   @ApiOkResponse({ description: 'Room deliveries returned.' })
-  async roomDeliveries(@Query() query: RoomDeliveriesQueryDto) {
+  async roomDeliveries(@Query() query: ListRestaurantOrdersQueryDto) {
     return {
-      data: await this.orders.roomDeliveries(query.hospitalId),
+      data: await this.orders.roomDeliveries(query.restaurantId),
       message: 'Success',
       success: true,
     };
+  }
+
+  @Get('restaurant-orders/:id/history')
+  @ApiBearerAuth('access-token')
+  @Permissions('ORDER_VIEW')
+  @ApiOperation({ summary: 'Every step of an order, from ordering to delivery, and who took it' })
+  @ApiOkResponse({ description: 'Order history returned.' })
+  async history(@Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.orders.history(id), message: 'Success', success: true };
   }
 
   @Get('restaurant-orders/stewards')
@@ -128,6 +146,21 @@ export class RestaurantOrdersController {
   async stewards(@Query() query: ListRestaurantOrdersQueryDto) {
     return {
       data: await this.orders.stewards(query.restaurantId),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Get('restaurant-orders/steward-machines')
+  @ApiBearerAuth('access-token')
+  @Permissions('ORDER_STEWARD_ASSIGN')
+  @ApiOperation({
+    summary: "Pine Labs machines a restaurant's stewards may carry to collect Pay later bills",
+  })
+  @ApiOkResponse({ description: 'Machines returned.' })
+  async stewardMachines(@Query() query: ListRestaurantOrdersQueryDto) {
+    return {
+      data: await this.orders.stewardMachines(query.restaurantId),
       message: 'Success',
       success: true,
     };
@@ -144,8 +177,86 @@ export class RestaurantOrdersController {
     @CurrentUser() user: JwtRequestUser | undefined,
     @Req() request: RequestContextLike,
   ) {
+    const context = { actorId: getActorId(user), ipAddress: getIpAddress(request) };
+
     return {
-      data: await this.orders.setSteward(id, body.stewardId, {
+      data: await this.orders.setSteward(
+        id,
+        body.stewardId,
+        context,
+        body.paymentMachineId,
+        // The machine payment under way goes off the machine it was sent to; one the guest paid
+        // meanwhile is the bill's, collected into its counter's shift as the steward's would be.
+        async (paymentId, counterId) => {
+          const last = await this.payments.cancel(paymentId);
+
+          if (last.status === OnlinePaymentStatus.PAID) {
+            await this.pos.collect(id, { counterId, onlinePaymentId: paymentId }, context);
+          }
+        },
+      ),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Get('restaurant-orders/:id/machine-payment')
+  @ApiBearerAuth('access-token')
+  @Permissions('ORDER_DELIVER')
+  @ApiOperation({
+    summary: "The steward's Pine Labs payment for a Pay later bill; paid, it is collected",
+  })
+  @ApiOkResponse({ description: 'Payment returned.' })
+  async machinePayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.stewardPayments.check(id, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('restaurant-orders/:id/machine-payment')
+  @ApiBearerAuth('access-token')
+  @Permissions('ORDER_DELIVER')
+  @ApiOperation({
+    summary: "The steward sends a Pay later bill's total to their Pine Labs machine at the bed",
+  })
+  @ApiOkResponse({ description: 'Payment started.' })
+  async startMachinePayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: StartMachinePaymentDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.stewardPayments.start(id, body.paymentMode, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('restaurant-orders/:id/machine-payment/cancel')
+  @ApiBearerAuth('access-token')
+  @Permissions('ORDER_DELIVER')
+  @ApiOperation({ summary: "The steward lets their machine's payment go; paid, it is collected" })
+  @ApiOkResponse({ description: 'Payment returned.' })
+  async cancelMachinePayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.stewardPayments.cancel(id, {
         actorId: getActorId(user),
         ipAddress: getIpAddress(request),
       }),
@@ -243,6 +354,45 @@ export class RestaurantOrdersController {
   ) {
     return {
       data: await this.orders.boardLink(id, body.regenerate ?? false, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Get('kitchen-printer/:restaurantId')
+  @Public()
+  @Throttle(sharedAddressLimit)
+  @ApiOperation({
+    summary: "Kitchen printer feed: the last hour's orders as kitchen tickets (KOTs)",
+  })
+  @ApiOkResponse({ description: 'Kitchen tickets returned.' })
+  async kitchenTickets(
+    @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
+    @Query('token') token: string | undefined,
+  ) {
+    return {
+      data: await this.orders.kitchenTickets(restaurantId, token),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('restaurants/:id/kitchen-printer-link')
+  @ApiBearerAuth('access-token')
+  @Permissions('RESTAURANT_UPDATE')
+  @ApiOperation({ summary: "The restaurant's kitchen printer link (created on first use)" })
+  @ApiOkResponse({ description: 'Kitchen printer link returned.' })
+  async kitchenPrinterLink(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: BoardLinkDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.orders.kitchenPrinterLink(id, body.regenerate ?? false, {
         actorId: getActorId(user),
         ipAddress: getIpAddress(request),
       }),

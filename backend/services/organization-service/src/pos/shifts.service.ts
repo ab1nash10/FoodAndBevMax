@@ -5,14 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import {
-  CounterShiftStatus,
-  OrderStatus,
-  PaymentMode,
-  Prisma,
-  ShiftMode,
-  type CounterShift,
-} from '@prisma/client';
+import { CounterShiftStatus, Prisma, ShiftMode, type CounterShift } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { ActorContext } from '../common/request-context';
@@ -30,8 +23,7 @@ import {
   counterStockNow,
   countersWithTill,
   fixedShiftAt,
-  roundMoney,
-  tally,
+  shiftFigures,
   toShiftViews,
   userNames,
   type ShiftTiming,
@@ -83,7 +75,7 @@ export class ShiftsService {
           where: { counterId: counter.id, status: CounterShiftStatus.OPEN },
         }),
         tx.counterShift.findFirst({
-          select: { counter: { select: { counterName: true } } },
+          select: { counter: { select: { restaurant: { select: { restaurantName: true } } } } },
           where: { openedBy: actorId, status: CounterShiftStatus.OPEN },
         }),
         tx.counterShift.findFirst({
@@ -107,7 +99,7 @@ export class ShiftsService {
 
       if (mine) {
         throw new ConflictException(
-          `You already have a shift open at ${mine.counter.counterName}. End it before opening another.`,
+          `You already have a shift open at ${mine.counter.restaurant.restaurantName}. End it before opening another.`,
         );
       }
 
@@ -228,35 +220,15 @@ export class ShiftsService {
     audited: Record<string, unknown> = {},
   ) {
     const id = existing.id;
-    const summary = tally(
-      await tx.restaurantOrder.findMany({
-        select: { grandTotal: true, isComplimentary: true, paymentMode: true, status: true },
-        where: { shiftId: id },
-      }),
-    );
-    // Pay later bills collected in this shift (billed here or earlier), in the mode paid by.
-    const collected = tally(
-      (
-        await tx.restaurantOrder.findMany({
-          select: { collectedMode: true, grandTotal: true, isComplimentary: true, status: true },
-          where: { collectedShiftId: id, status: { not: OrderStatus.CANCELLED } },
-        })
-      ).map(({ collectedMode, ...bill }) => ({ ...bill, paymentMode: collectedMode })),
-    );
-    const cashIn = (taken: typeof summary) =>
-      taken.byPaymentMode.find((entry) => entry.mode === PaymentMode.CASH)?.amount ?? 0;
-    const cashSales = cashIn(summary) + cashIn(collected);
     const ended = await tx.counterShift.update({
       data: {
+        ...(await shiftFigures(tx, existing)),
         closedAt: new Date(),
         closedBy: context.actorId ?? null,
         countedCash: dto.countedCash,
-        expectedCash: roundMoney(toNumber(existing.openingCash) + cashSales),
         handoverStock: dto.handover ? await counterStockNow(tx, existing.counterId) : Prisma.DbNull,
         note: optionalText(dto.note) ?? null,
         status: dto.handover ? CounterShiftStatus.HANDED_OVER : CounterShiftStatus.CLOSED,
-        // Pay later payments taken in this shift, by mode: its money, not its sales.
-        summary: { ...summary, collected: collected.byPaymentMode },
       },
       where: { id },
     });

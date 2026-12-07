@@ -100,16 +100,22 @@ test('rounding down shows a negative round-off', () => {
   assert.equal(odd.roundOff, -0.32);
 });
 
-test('a menu item is on sale on its days, inside its window, while switched on', () => {
+test('a menu item is on sale on its days, inside one of its windows, while switched on', () => {
   // Thursday 15 Oct 2026, 13:12 in India.
   const lunch = new Date('2026-10-15T07:42:00Z');
-  const base = { availableFrom: null, availableTo: null, daysOfWeek: [], isAvailable: true };
+  const base = { availableTimes: [], daysOfWeek: [], isAvailable: true };
 
   assert.equal(isOnSale(base, lunch), true);
   assert.equal(isOnSale({ ...base, isAvailable: false }, lunch), false);
   assert.equal(isOnSale({ ...base, daysOfWeek: ['THURSDAY'] }, lunch), true);
   assert.equal(isOnSale({ ...base, daysOfWeek: ['FRIDAY'] }, lunch), false);
-  assert.equal(isOnSale({ ...base, availableFrom: '12:00', availableTo: '15:00' }, lunch), true);
-  assert.equal(isOnSale({ ...base, availableFrom: '07:00', availableTo: '10:30' }, lunch), false);
-  assert.equal(isOnSale({ ...base, availableFrom: '22:00', availableTo: '01:00' }, lunch), false);
+  assert.equal(isOnSale({ ...base, availableTimes: ['12:00-15:00'] }, lunch), true);
+  assert.equal(isOnSale({ ...base, availableTimes: ['07:00-10:30'] }, lunch), false);
+  assert.equal(isOnSale({ ...base, availableTimes: ['22:00-01:00'] }, lunch), false);
+  // Breakfast and lunch: on sale in either, not between them.
+  const twice = { ...base, availableTimes: ['07:00-10:30', '12:00-15:00'] };
+  assert.equal(isOnSale(twice, lunch), true);
+  assert.equal(isOnSale(twice, new Date('2026-10-15T02:30:00Z')), true); // 08:00
+  assert.equal(isOnSale(twice, new Date('2026-10-15T05:45:00Z')), false); // 11:15
+  assert.equal(isOnSale({ ...twice, daysOfWeek: ['FRIDAY'] }, lunch), false);
 });

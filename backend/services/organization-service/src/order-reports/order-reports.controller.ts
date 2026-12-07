@@ -36,17 +36,19 @@ export class OrderReportsController {
     return ok(await this.reports.operators(query));
   }
 
-  @Get('paid-not-billed')
+  @Get('refunds')
   @Permissions('ORDER_REPORT_VIEW')
-  @ApiOperation({ summary: 'QR orders paid by the guest but not billed: to refund' })
+  @ApiOperation({
+    summary: 'Online payments owed back to the guest: not billed, or their bill cancelled',
+  })
   @ApiOkResponse({ description: 'Payments returned.' })
-  async paidNotBilled(@Query() query: OperatorsQueryDto) {
-    return ok(await this.reports.paidNotBilled(query));
+  async refunds(@Query() query: OperatorsQueryDto) {
+    return ok(await this.reports.refunds(query));
   }
 
-  @Post('paid-not-billed/:id/refunded')
+  @Post('refunds/:id/refunded')
   @Permissions('ORDER_AMEND')
-  @ApiOperation({ summary: 'Mark a paid, not billed QR order as refunded through the gateway' })
+  @ApiOperation({ summary: 'Mark an online payment owed back as refunded through its provider' })
   @ApiOkResponse({ description: 'Marked refunded.' })
   async markRefunded(
     @Param('id', ParseUUIDPipe) id: string,

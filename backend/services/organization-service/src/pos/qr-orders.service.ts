@@ -58,12 +58,21 @@ const SWEEP_EVERY_MS = 10_000;
 const SWEEP_AFTER_MS = 90_000;
 /** Still unpaid this long after it was placed, an order is let go as the kiosk's Cancel does. */
 const GIVE_UP_AFTER_MS = PAYMENT_WINDOW_MS;
-/** One the sweep cannot settle (its gateway refusing it, say) stops being tried after this. */
+/**
+ * One the sweep cannot settle (its gateway refusing it, say) is tried every run for this long,
+ * then once an hour (STUCK_RETRY_MS) until it settles: never left waiting for good.
+ */
 const SWEEP_WINDOW_MS = 24 * 60 * 60_000;
+const STUCK_RETRY_MS = 60 * 60_000;
 /** A cancelled Razorpay order is asked again this long: an open checkout can still be paid. */
 const RECHECK_CANCELLED_MS = 30 * 60_000;
 const SWEEP_BATCH = 20;
 const paidLate = 'Paid after the order was cancelled.';
+
+/** A payment the provider cannot cancel (a Razorpay order, a PayU link): one let go is asked again. */
+const lateRecheckable = (payment: { provider: string; providerRef: string }) =>
+  payment.provider === 'PAYU' ||
+  (payment.provider === 'RAZORPAY' && payment.providerRef.startsWith('order_'));
 
 const notTaking = 'Ordering is closed right now. Please try again later.';
 const kioskNotTaking = 'This kiosk is not taking orders right now. Please order at the counter.';
@@ -72,6 +81,10 @@ const notAtTable = (restaurantName: string) =>
 const notBilled =
   'Your payment was received, but the order could not be placed. Please show this screen at the counter for a refund.';
 const refunded = 'The order could not be placed, and your payment has been refunded.';
+// Billed, then its bill cancelled at the till: owed back the same way, said as it happened.
+const cancelledOwed =
+  'Your order was cancelled. Please show this screen at the counter for a refund.';
+const cancelledRefunded = 'Your order was cancelled, and your payment has been refunded.';
 
 /** "MAX-PATPARGANJ, New Delhi, Delhi": what the location's own fields give, in order. */
 const addressOf = (place: { address: string | null; city: string | null; state: string | null }) =>
@@ -681,8 +694,9 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
   }
 
   /**
-   * A kiosk order the guest pays at the kiosk: by UPI (the gateway's QR for the amount, shown on
-   * the kiosk) or a card on the kiosk counter's machine. Billed there once paid.
+   * A kiosk order the guest pays at the kiosk: by UPI (a QR on the kiosk the guest scans: on
+   * Razorpay, their order page with its checkout; on PayU, its link) or a card on the kiosk
+   * counter's machine. Billed there once paid.
    */
   async createKioskOrder(
     restaurantId: string,
@@ -728,6 +742,9 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       counter,
       customerMobile: guest.mobile,
       customerName: guest.name,
+      // UPI on Razorpay: the kiosk's QR opens the guest's order page, where Razorpay's checkout
+      // takes their confirmed name and number (its link page asked for the mobile again).
+      embedded: provider === 'RAZORPAY',
       employeeCode: staff?.employeeCode,
       instructions: null,
       lines: dto.lines,
@@ -762,8 +779,13 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
   }) {
     const { channel, clientOrderId, counter, employeeCode, provider, restaurantId } = input;
     const lines = input.lines.map(({ menuId, quantity }) => ({ menuId, quantity }));
-    // Refuses what is not sold for this channel now, before any payment is opened.
-    const totals = await this.pos.quoteBill(counter, { channel, employeeCode, lines });
+    // Refuses what is not sold for this channel now, or the counter cannot sell, before any
+    // payment is opened.
+    const { totals } = await this.pos.quoteBill(
+      counter,
+      { channel, employeeCode, lines },
+      { guest: true },
+    );
     const id = randomUUID();
     const key = this.keyFor(id);
     const payment = await this.onlinePayments.start(
@@ -839,6 +861,15 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     return this.view(id);
   }
 
+  /** The guest's own tax invoice: the bill their paid order was billed as, as the till prints it. */
+  async invoice(id: string, key: string) {
+    const order = await this.ownOrder(id, key);
+
+    if (!order.billedOrderId) throw new NotFoundException('This order has no invoice yet.');
+
+    return this.pos.detail(order.billedOrderId);
+  }
+
   /** Where its payment stands decides the order: billed once paid, closed once it ended unpaid. */
   private async settle(order: Prisma.QrOrderGetPayload<object>, payment: OnlinePaymentStatus) {
     if (payment === OnlinePaymentStatus.PAID) {
@@ -904,13 +935,25 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
         orderBy: { createdAt: 'asc' },
         take: SWEEP_BATCH,
         where: {
-          createdAt: { gte: new Date(now - SWEEP_WINDOW_MS), lt: new Date(now - SWEEP_AFTER_MS) },
+          createdAt: { lt: new Date(now - SWEEP_AFTER_MS) },
+          OR: [
+            { createdAt: { gte: new Date(now - SWEEP_WINDOW_MS) } },
+            { updatedAt: { lt: new Date(now - STUCK_RETRY_MS) } },
+          ],
           status: QrOrderStatus.AWAITING_PAYMENT,
         },
       });
 
       for (const order of orders) {
         try {
+          // Past its day: tried again in an hour if this attempt does not settle it either.
+          if (now - order.createdAt.valueOf() > SWEEP_WINDOW_MS) {
+            await this.prisma.qrOrder.updateMany({
+              data: { updatedAt: new Date(now) },
+              where: { id: order.id, status: QrOrderStatus.AWAITING_PAYMENT },
+            });
+          }
+
           const payment =
             now - order.createdAt.valueOf() > GIVE_UP_AFTER_MS
               ? await this.onlinePayments.cancel(order.onlinePaymentId)
@@ -945,7 +988,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       take: SWEEP_BATCH,
       where: {
         // Neither can be cancelled at the provider: a Razorpay order, a PayU payment link.
-        // case matters: Razorpay's own id prefix, not a search.
+        // case matters: Razorpay's own id prefix, not a search. As lateRecheckable says.
         OR: [{ provider: 'RAZORPAY', providerRef: { startsWith: 'order_' } }, { provider: 'PAYU' }],
         status: OnlinePaymentStatus.CANCELLED,
         updatedAt: { gte: new Date(now - RECHECK_CANCELLED_MS) },
@@ -1079,6 +1122,8 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
             paymentUrl: true,
             provider: true,
             providerRef: true,
+            status: true,
+            updatedAt: true,
           },
         },
         restaurant: { select: { restaurantName: true } },
@@ -1087,8 +1132,14 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     });
 
     const billed = order.billedOrder;
+    const billCancelled = billed?.status === OrderStatus.CANCELLED;
     const payment = order.onlinePayment;
     const awaiting = order.status === QrOrderStatus.AWAITING_PAYMENT;
+    // Let go unpaid, it may still turn out paid while recheckCancelled asks again.
+    const latePaymentPossible =
+      payment.status === OnlinePaymentStatus.CANCELLED &&
+      lateRecheckable(payment) &&
+      Date.now() - payment.updatedAt.valueOf() < RECHECK_CANCELLED_MS;
     // A Razorpay order is paid in Razorpay's checkout on the guest's page: it needs the key id.
     const keyId =
       awaiting && payment.provider === 'RAZORPAY' && payment.providerRef.startsWith('order_')
@@ -1134,9 +1185,13 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       })),
       message:
         order.status === QrOrderStatus.PAID_NOT_BILLED
-          ? notBilled
+          ? billCancelled
+            ? cancelledOwed
+            : notBilled
           : order.status === QrOrderStatus.REFUNDED
-            ? refunded
+            ? billCancelled
+              ? cancelledRefunded
+              : refunded
             : null,
       orderNumber: order.billedOrder?.orderNumber ?? null,
       paymentUrl: awaiting ? payment.paymentUrl || null : null,
@@ -1149,6 +1204,17 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
           : null,
       restaurantName: order.restaurant.restaurantName,
       roomNumber: order.roomNumber,
+      /**
+       * Nothing more will change for the guest, so their page stops asking: refunded or owed a
+       * refund, handed over or cancelled, or let go unpaid once a late payment can no longer
+       * turn up. Until then a let-go order ("not paid") may still become paid but not billed.
+       */
+      settled:
+        order.status === QrOrderStatus.REFUNDED ||
+        order.status === QrOrderStatus.PAID_NOT_BILLED ||
+        (order.status === QrOrderStatus.CLOSED && !latePaymentPossible) ||
+        billed?.status === OrderStatus.COLLECTED ||
+        billCancelled,
       status: order.status,
       tableName: order.tableName,
     };

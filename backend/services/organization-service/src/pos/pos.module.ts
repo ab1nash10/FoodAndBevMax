@@ -10,6 +10,7 @@ import { PosService } from './pos.service';
 import { QrOrdersController } from './qr-orders.controller';
 import { QrOrdersService } from './qr-orders.service';
 import { StaffDiscountOtpService } from './staff-discount-otp.service';
+import { StewardPaymentsService } from './steward-payments.service';
 import { ShiftReconciliationController } from './shift-reconciliation.controller';
 import { ShiftReconciliationService } from './shift-reconciliation.service';
 import { ShiftsController } from './shifts.controller';
@@ -25,7 +26,7 @@ import { ShiftsService } from './shifts.service';
     QrOrdersController,
   ],
   imports: [CommonModule],
-  exports: [PosService],
+  exports: [OnlinePaymentsService, PosService, StewardPaymentsService],
   providers: [
     PosService,
     KioskService,
@@ -34,6 +35,7 @@ import { ShiftsService } from './shifts.service';
     OnlinePaymentsService,
     QrOrdersService,
     StaffDiscountOtpService,
+    StewardPaymentsService,
     // QR guests' sign-in codes: Redis when REDIS_URL is set, else this process's memory.
     RedisService,
     SmsService,

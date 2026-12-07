@@ -4,6 +4,20 @@ exports[`organization setup masters (integration) > POS devices: create with res
 {
   "data": {
     "code": "string",
+    "counters": [
+      {
+        "counterCode": "string",
+        "counterName": "string",
+        "hasTill": "boolean",
+        "id": "string",
+        "isActive": "boolean",
+        "openShift": null,
+        "restaurant": {
+          "restaurantName": "string",
+        },
+        "restaurantId": "string",
+      },
+    ],
     "createdAt": "string",
     "deletedAt": null,
     "hasActiveTillKey": "boolean",

@@ -63,6 +63,7 @@ exports[`stock and money paths (integration) > stock views: balances list and th
     "items": [
       {
         "availableQty": "number",
+        "awaitingScan": "boolean",
         "batchNumber": "string",
         "businessDate": null,
         "createdAt": "string",
@@ -95,7 +96,6 @@ exports[`stock and money paths (integration) > stock views: balances list and th
         },
         "locationId": "string",
         "locationType": "string",
-        "reservedQty": "number",
         "status": "string",
         "updatedAt": "string",
       },
@@ -123,7 +123,6 @@ exports[`stock and money paths (integration) > stock views: balances list and th
             "availableQty": "number",
             "batchNumber": "string",
             "expiryDate": "string",
-            "reservedQty": "number",
             "status": "string",
             "stockBalanceId": "string",
           },
@@ -141,7 +140,6 @@ exports[`stock and money paths (integration) > stock views: balances list and th
         "storeId": "string",
         "storeName": "string",
         "totalAvailableQty": "number",
-        "totalReservedQty": "number",
       },
     ],
     "meta": {

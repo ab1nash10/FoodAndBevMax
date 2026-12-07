@@ -141,9 +141,17 @@ function serviceWith(grandTotal = 105, settings = config, machines: Machine[] = 
       },
     },
   };
+  Object.assign(prisma, {
+    $transaction: (handler: (tx: typeof prisma) => unknown) => handler(prisma),
+  });
+  const collected: Array<{ dto: Record<string, unknown>; id: string }> = [];
   const pos = {
+    collect: (id: string, dto: Record<string, unknown>) => {
+      collected.push({ dto, id });
+      return Promise.resolve({});
+    },
     findCounter: () => Promise.resolve(counter),
-    quoteBill: () => Promise.resolve({ grandTotal }),
+    quoteBill: () => Promise.resolve({ held: [], totals: { grandTotal } }),
   };
   const audits: string[] = [];
   const auditLog = {
@@ -155,6 +163,7 @@ function serviceWith(grandTotal = 105, settings = config, machines: Machine[] = 
 
   return {
     audits,
+    collected,
     payments,
     queries,
     service: new OnlinePaymentsService(
@@ -475,4 +484,79 @@ test('a Pay later bill’s payment is started for its own total, while it is sti
     (error: unknown) => error instanceof ConflictException && /no payment due/.test(error.message),
   );
   dueBill = null;
+});
+
+test('Pine Labs: a steward’s payment goes to the machine they carry, not the till’s', async () => {
+  const machines = [
+    cardMachine(),
+    cardMachine({ id: 'ward-1', name: 'Ward EDC', pinelabImei: 'IMEI-W', posDeviceId: 'pos-9' }),
+    cardMachine({ id: 'ward-2', name: 'No token', pinelabSecurityToken: null }),
+  ];
+  const { payments, service } = serviceWith(999, plutusConfig, machines);
+  plutus = {
+    UploadBilledTransaction: { PlutusTransactionReferenceID: 823490, ResponseCode: 0 },
+  };
+  plutusSent.length = 0;
+  link = { status: 'created' };
+  dueBill = {
+    collectedAt: null,
+    grandTotal: new Prisma.Decimal(150),
+    hospitalId: 'hospital-1',
+    paymentMode: 'PAY_LATER',
+    status: 'READY',
+  };
+  const collect = { ...card, orderId: 'bill-1', paymentMode: 'UPI' } as never;
+
+  const started = await service.start(collect, {}, undefined, false, 'ward-1');
+  assert.equal(plutusSent[0]!.IMEI, 'IMEI-W');
+  assert.equal(plutusSent[0]!.Amount, 15000);
+  assert.equal(payments[0]!.paymentMachineId, 'ward-1');
+  assert.equal(started.paymentMode, 'UPI');
+
+  // One missing its Pine Labs details takes nothing.
+  await assert.rejects(
+    service.start(collect, {}, undefined, false, 'ward-2'),
+    (error: unknown) =>
+      error instanceof BadRequestException && /steward’s Pine Labs machine/.test(error.message),
+  );
+  dueBill = null;
+
+  // Stewards are offered the location's machines that are set up, by name.
+  assert.deepEqual(await service.machinesAt('hospital-1'), [
+    { id: 'machine-1', name: 'Till 1 card machine' },
+    { id: 'ward-1', name: 'Ward EDC' },
+  ]);
+  assert.deepEqual(await serviceWith(105, config, machines).service.machinesAt('hospital-1'), []);
+});
+
+test('a steward’s payment found paid by the server is collected onto its bill, not refunded', async () => {
+  const { audits, collected, payments, service } = serviceWith();
+  const now = Date.now();
+  payments.push({
+    amount: new Prisma.Decimal(150),
+    counterId: 'counter-1',
+    createdAt: new Date(now - 4 * 60_000),
+    createdBy: 'steward-1',
+    hospitalId: 'hospital-1',
+    id: 'pay-bed',
+    paidReference: null,
+    provider: 'RAZORPAY',
+    providerRef: 'plink_1',
+    status: 'PENDING',
+  } as unknown as OnlinePayment);
+  // The bill whose steward started it (its machine payment), made at counter-1.
+  dueBill = { counterId: 'counter-1', id: 'bill-1' };
+  link = { payments: [{ payment_id: 'pay_BED' }], status: 'paid' };
+
+  await service.cancelAbandoned(now);
+  link = { status: 'created' };
+  dueBill = null;
+
+  assert.deepEqual(collected, [
+    { dto: { counterId: 'counter-1', onlinePaymentId: 'pay-bed' }, id: 'bill-1' },
+  ]);
+  assert.equal(
+    audits.some((summary) => /refund/.test(summary)),
+    false,
+  );
 });

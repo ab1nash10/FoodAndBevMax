@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { BadRequestException } from '@nestjs/common';
 import { MenuServeAt } from '@prisma/client';
 import { test } from 'vitest';
-import { assertPricesFor, assertWindow, menuDetails } from './restaurant-menus.service';
+import { assertPricesFor, menuDetails, saleWindows } from './restaurant-menus.service';
 
 test('each place an item is served at needs its own price', () => {
   assert.doesNotThrow(() =>
@@ -39,20 +39,17 @@ test('an update only touches the fields it sends, and blank text clears a field'
   });
 });
 
-test('an on-sale window has both times or neither, and they differ', () => {
-  assert.doesNotThrow(() => assertWindow({}));
-  assert.doesNotThrow(() => assertWindow({ availableFrom: null, availableTo: null }));
-  assert.doesNotThrow(() => assertWindow({ availableFrom: '07:00', availableTo: '10:30' }));
+test('on-sale windows are kept once each, earliest first, and each ends at another time', () => {
+  // None: all day.
+  assert.deepEqual(saleWindows([]), []);
   // Ends before it starts: runs past midnight.
-  assert.doesNotThrow(() => assertWindow({ availableFrom: '22:00', availableTo: '02:00' }));
+  assert.deepEqual(saleWindows(['22:00-02:00', '07:00-10:30', '22:00-02:00']), [
+    '07:00-10:30',
+    '22:00-02:00',
+  ]);
 
-  assert.throws(() => assertWindow({ availableFrom: '07:00' }), BadRequestException);
-  assert.throws(
-    () => assertWindow({ availableFrom: null, availableTo: '10:30' }),
-    BadRequestException,
-  );
-  assert.throws(
-    () => assertWindow({ availableFrom: '07:00', availableTo: '07:00' }),
-    BadRequestException,
-  );
+  assert.throws(() => saleWindows(['07:00-10:30', '12:00-12:00']), {
+    constructor: BadRequestException,
+    message: 'Time 2 starts and ends at 12:00; pick a different "to" time',
+  });
 });

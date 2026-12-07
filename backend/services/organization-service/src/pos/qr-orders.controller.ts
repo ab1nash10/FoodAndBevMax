@@ -132,4 +132,13 @@ export class QrOrdersController {
   async status(@Param('id', ParseUUIDPipe) id: string, @Query() query: QrOrderStatusQueryDto) {
     return ok(await this.qr.status(id, query.key));
   }
+
+  @Get('orders/:id/invoice')
+  @Public()
+  @Throttle(sharedAddressLimit)
+  @ApiOperation({ summary: "A guest's billed QR order: its tax invoice, as the till prints it" })
+  @ApiOkResponse({ description: 'Bill returned.' })
+  async invoice(@Param('id', ParseUUIDPipe) id: string, @Query() query: QrOrderStatusQueryDto) {
+    return ok(await this.qr.invoice(id, query.key));
+  }
 }

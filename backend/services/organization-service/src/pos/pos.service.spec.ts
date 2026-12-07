@@ -51,8 +51,7 @@ const counter = {
 };
 
 const menu = (id: string, overrides: Record<string, unknown> = {}) => ({
-  availableFrom: null,
-  availableTo: null,
+  availableTimes: [],
   daysOfWeek: [],
   gstPercent: decimal(5),
   id,
@@ -128,6 +127,8 @@ function serviceWith(
     payments?: Array<Record<string, unknown>>;
     /** In-room dining off at the counter's restaurant: no room orders. */
     roomDiningOff?: boolean;
+    /** The restaurant's day was sent to the ERP: its bills are final. */
+    erpSent?: boolean;
     /** A Supervisor approved the shift's money check: its bills are final. */
     shiftApproved?: boolean;
     shiftEnded?: boolean;
@@ -147,6 +148,10 @@ function serviceWith(
   const lookups: string[] = [];
   // Row locks taken and the day-close reads, in order.
   const events: string[] = [];
+  // An ended shift's figures, counted again after a change to one of its bills.
+  const recounts: Array<Record<string, unknown>> = [];
+  // Staff discount confirmations an online payment was started with, by id, still unused.
+  const paymentOtps = new Set(['otp-paid']);
   let billSequence = 41;
   let ihcSequence = 945;
   // The financial year the two counts belong to (2026 is 2026-27).
@@ -182,11 +187,18 @@ function serviceWith(
         );
       },
     },
+    erpPosting: { findFirst: () => (options.erpSent ? { id: 'posting-1' } : null) },
+    qrOrder: { updateMany: () => ({ count: 0 }) },
     shiftReconciliation: {
       findFirst: () => (options.shiftApproved ? { id: 'reconciliation-1' } : null),
     },
     counterShift: {
       findFirst: () => (options.noShift ? null : { id: 'shift-1' }),
+      findMany: () => (options.shiftEnded ? [{ id: 'shift-1', openingCash: decimal(100) }] : []),
+      update: ({ data }: { data: Record<string, unknown> }) => {
+        recounts.push(data);
+        return data;
+      },
       findUnique: () => ({ status: options.shiftEnded ? 'HANDED_OVER' : 'OPEN' }),
       findUniqueOrThrow: () => ({
         id: 'shift-1',
@@ -258,14 +270,21 @@ function serviceWith(
     },
     // One confirmed staff discount (the code E100 read out at the till), used up by one bill.
     staffDiscountOtp: {
-      updateMany: ({ where }: { where: { tokenHash: string } }) => {
-        const count = Number(staffTokens.delete(where.tokenHash));
+      findFirst: ({ where }: { where: { tokenHash: string } }) =>
+        staffTokens.has(where.tokenHash) ? { id: 'otp-1' } : null,
+      updateMany: ({ where }: { where: { id: string; tokenHash: string | { not: null } } }) => {
+        const count =
+          typeof where.tokenHash === 'string'
+            ? Number(staffTokens.delete(where.tokenHash))
+            : Number(paymentOtps.delete(where.id));
         return { count };
       },
     },
     onlinePayment: {
       findFirst: ({ where }: { where: { id: string } }) =>
         payments.find((payment) => payment.id === where.id) ?? null,
+      // Open payments holding stock: none here (the int spec covers holds).
+      findMany: () => [],
       updateMany: ({ data, where }: { data: { orderId: string }; where: { id: string } }) => {
         const payment = payments.find((entry) => entry.id === where.id && !entry.orderId);
         const order = orders.find((entry) => entry.id === data.orderId);
@@ -292,6 +311,7 @@ function serviceWith(
         const order = {
           ...data,
           counter: { counterCode: 'C1', counterName: 'Till 1', id: 'counter-1' },
+          hospital: counter.hospital,
           id: `order-${orders.length + 1}`,
           restaurant: {
             accountNumber: '5010 0123 4567',
@@ -310,6 +330,13 @@ function serviceWith(
       },
       findFirst: ({ where }: { where: { id: string } }) =>
         orders.find((order) => order.id === where.id) ?? null,
+      // A shift's bills, as its figures are counted.
+      findMany: ({ where }: { where: { collectedShiftId?: string; shiftId?: string } }) =>
+        orders.filter((order) =>
+          where.shiftId
+            ? order.shiftId === where.shiftId
+            : order.collectedShiftId === where.collectedShiftId,
+        ),
       findUnique: ({
         where,
       }: {
@@ -413,7 +440,18 @@ function serviceWith(
     options.config,
   );
 
-  return { audits, balances, events, ledger, lookups, orders, payments, service };
+  return {
+    audits,
+    balances,
+    events,
+    ledger,
+    lookups,
+    orders,
+    paymentOtps,
+    payments,
+    recounts,
+    service,
+  };
 }
 
 const cashier = { actorId: 'cashier-1', permissions: ['POS_ORDER_CREATE'] };
@@ -550,7 +588,8 @@ test('a bill takes the location’s next invoice number and the counter’s next
   assert.equal(second.billNumber, 'SKT/26-27/000043');
   assert.equal(first.orderNumber, '0001');
   assert.equal(second.orderNumber, '0002');
-  assert.equal(first.kotNumber, 'C1/261022/0001');
+  // The location's short code, as the bill number has it (the user, 2026-12-04).
+  assert.equal(first.kotNumber, 'SKT/261022/0001');
   assert.equal(first.grandTotal, 140);
   assert.equal(first.paymentMode, 'CASH');
   assert.equal(first.cashierName, 'Asha');
@@ -625,6 +664,49 @@ test('an employee’s discount comes off discountable items only', async () => {
     service.createOrder(bill({ clientOrderId: 'till-2', employeeCode: 'E999' }), cashier),
     (error: unknown) =>
       error instanceof BadRequestException && /No active employee/.test(error.message),
+  );
+});
+
+test('a guest who paid with a staff discount is billed with it, however long they took to pay', async () => {
+  const staffBill = (clientOrderId: string, extra: Partial<CreatePosOrderDto> = {}) =>
+    bill({
+      clientOrderId,
+      employeeCode: 'E100',
+      lines: [
+        { menuId: 'samosa', quantity: 2 },
+        { menuId: 'chai', quantity: 1 },
+      ],
+      ...extra,
+    });
+  const priced = await serviceWith().service.createOrder(
+    staffBill('priced', { employeeToken: 't-e100' }),
+    cashier,
+  );
+  const paid = (extra: Record<string, unknown>) => ({
+    amount: decimal(Number(priced.grandTotal)),
+    counterId: 'counter-1',
+    id: 'paid',
+    orderId: null,
+    paidReference: 'pay_paid',
+    provider: 'RAZORPAY',
+    status: 'PAID',
+    ...extra,
+  });
+
+  // Started with the employee's code (otp-paid): its 15 minutes ran out while the guest paid, and
+  // the till sends no token. The payment's own proof is used up by this bill, once.
+  const { paymentOtps, service } = serviceWith({
+    payments: [paid({ staffDiscountOtpId: 'otp-paid' })],
+  });
+  const made = await service.createOrder(staffBill('late', { onlinePaymentId: 'paid' }), cashier);
+  assert.equal(made.discountPercent, 10);
+  assert.equal(paymentOtps.has('otp-paid'), false);
+
+  // Refunded to the guest meanwhile: no bill takes that money.
+  const refunded = serviceWith({ payments: [paid({ refundedAt: new Date() })] });
+  await assert.rejects(
+    refunded.service.createOrder(bill({ clientOrderId: 'r', onlinePaymentId: 'paid' }), cashier),
+    (error: unknown) => error instanceof ConflictException && /refunded/.test(error.message),
   );
 });
 
@@ -732,6 +814,49 @@ test('counter stock is taken earliest expiry first, skipping expired batches', a
       { balanceAfter: 3, batchNumber: 'later', qtyOut: 2, transactionType: 'SALE_OUT' },
     ],
   );
+});
+
+// A kiosk guest paid ₹216 for chai the counter had none of: billing refused it only after the
+// money was taken (2026-12-05). The stock is checked by the bill's own rules before any payment.
+test('no online payment opens for what the counter cannot sell: the guest is told first', async () => {
+  const balances = [balance('expired', 10, '2026-10-21'), balance('today', 1, '2026-10-22')];
+  const { service } = serviceWith({ balances });
+  const atCounter = await service.findCounter('counter-1');
+  const quote = (quantity: number, guest?: boolean) =>
+    service.quoteBill(
+      atCounter,
+      { channel: 'COUNTER', lines: [{ menuId: 'samosa', quantity }] },
+      { guest },
+    );
+  const refusedWith = (message: string) => (error: unknown) =>
+    error instanceof BadRequestException && error.message === message;
+
+  // The till hears it as the bill would say it; a guest in their own words.
+  await assert.rejects(
+    quote(2),
+    refusedWith(
+      'Only 1 of Samosa left at this counter; receive more stock or take it off the bill.',
+    ),
+  );
+  await assert.rejects(
+    quote(2, true),
+    refusedWith('Only 1 Samosa left right now. Please change your order.'),
+  );
+  assert.ok((await quote(1, true)).totals.grandTotal > 0);
+
+  balances[1]!.availableQty = decimal(0);
+  await assert.rejects(
+    quote(1, true),
+    refusedWith('Samosa is sold out right now. Please take it off your order.'),
+  );
+
+  // Chai keeps no stock at this counter: sold freely, so it is priced.
+  const chai = await service.quoteBill(
+    atCounter,
+    { channel: 'COUNTER', lines: [{ menuId: 'chai', quantity: 3 }] },
+    { guest: true },
+  );
+  assert.ok(chai.totals.grandTotal > 0);
 });
 
 test('a batch owed back to the vendor is on hold: the bill takes the other batches', async () => {
@@ -1133,6 +1258,46 @@ test('a bill whose shift a Supervisor approved can no longer be cancelled', asyn
   );
 });
 
+test('a bill whose day was sent to the ERP can no longer be cancelled', async () => {
+  const { service } = serviceWith({ erpSent: true });
+  const made = await service.createOrder(bill(), cashier);
+
+  await assert.rejects(
+    service.cancel(made.id, { reason: 'x' }, cashier),
+    (error: unknown) =>
+      error instanceof ConflictException &&
+      error.message ===
+        'This bill’s day has been sent to the ERP, so it can no longer be cancelled.',
+  );
+});
+
+test('a manager’s cancel after the shift ended counts the shift’s figures again', async () => {
+  const { orders, recounts, service } = serviceWith({ shiftEnded: true });
+  const made = await service.createOrder(bill({ paymentMode: 'CASH' }), cashier);
+  const manager = { actorId: 'manager-1', permissions: ['POS_ORDER_CANCEL', 'POS_DAY_CLOSE'] };
+
+  await service.cancel(made.id, { reason: 'wrong item' }, manager);
+
+  // The shift's cash is no longer expected: its one bill is now cancelled.
+  assert.equal(orders[0]!.status, 'CANCELLED');
+  assert.equal(recounts.length, 1);
+  assert.equal(recounts[0]!.expectedCash, 100);
+  assert.deepEqual((recounts[0]!.summary as { cancelled: unknown }).cancelled, {
+    amount: Number(orders[0]!.grandTotal),
+    count: 1,
+  });
+});
+
+test('a cancel takes the bill off its steward', async () => {
+  const { orders, service } = serviceWith();
+  const made = await service.createOrder(bill(), cashier);
+  Object.assign(orders[0]!, { stewardId: 'steward-1', stewardMachineId: 'machine-1' });
+
+  await service.cancel(made.id, { reason: 'x' }, cashier);
+
+  assert.deepEqual([orders[0]!.stewardId, orders[0]!.stewardMachineId], [null, null]);
+});
+
 test('a cancel holds the counter, shift and bill before reading the day close', async () => {
   // Closing the day takes the counter's lock: a cancel racing it lands before or sees it closed.
   const { events, service } = serviceWith();
@@ -1181,7 +1346,12 @@ function tillService() {
   ];
   const device = {
     id: 'device-1',
+    // Its print switches: the KOT prints by itself once a bill is paid, the bill does not.
+    isInvoicePrintEnabled: false,
+    isKotPrintEnabled: true,
     name: 'Saket Cafe Till',
+    // Goes up on every revoke; part of the till key.
+    tillKeyVersion: 0,
     restaurants: [
       { restaurant: { hospitalId: 'saket', restaurantName: 'Cafe' }, restaurantId: 'cafe' },
       { restaurant: { hospitalId: 'saket', restaurantName: 'Canteen' }, restaurantId: 'canteen' },
@@ -1229,6 +1399,9 @@ function tillService() {
       findMany: () => [],
     },
     posDevice: {
+      update: () => {
+        device.tillKeyVersion += 1;
+      },
       // The user's locations' live devices that list them (one here), with only their own row.
       findMany: ({ where }: { where: { users: { some: { userId: string } } } }) => {
         const mine = device.users.filter((row) => row.userId === where.users.some.userId);
@@ -1252,10 +1425,21 @@ function tillService() {
       },
     },
     posDeviceUser: {
-      update: ({ data, where }: { data: { tillKeyHash: string }; where: { id: string } }) => {
-        device.users.find((row) => row.id === where.id)!.tillKeyHash = data.tillKeyHash;
-      },
-      updateMany: () => {
+      // A set-up writes its row's key only at the version it was made with; a revoke clears all.
+      updateMany: ({
+        data,
+        where,
+      }: {
+        data: { tillKeyHash: string | null };
+        where: { id?: string; posDevice?: { tillKeyVersion: number } };
+      }) => {
+        if (data.tillKeyHash) {
+          const row = device.users.find((entry) => entry.id === where.id);
+          if (!row || where.posDevice?.tillKeyVersion !== device.tillKeyVersion)
+            return { count: 0 };
+          row.tillKeyHash = data.tillKeyHash;
+          return { count: 1 };
+        }
         const set = device.users.filter((row) => row.tillKeyHash);
         for (const row of set) row.tillKeyHash = null;
         return { count: set.length };
@@ -1352,6 +1536,12 @@ test('a till’s key is looked up once every few seconds, and a revoked till is 
     service.requireTill(tillKey, { counterId: 'c1' }, 'admin-1'),
     ForbiddenException,
   );
+
+  // Set up again after the revoke: a new key, and the one a browser kept stays refused.
+  const { tillKey: newKey } = await service.enrollTill('MAX-SKT-POS-01', admin);
+  assert.notEqual(newKey, tillKey);
+  assert.equal((await service.tillAccess(tillKey, 'admin-1')).till, null);
+  assert.equal((await service.tillAccess(newKey, 'admin-1')).till, 'Saket Cafe Till');
 });
 
 test('every POS request comes from a till, and only for its own counters', async () => {
@@ -1440,6 +1630,8 @@ test('the POS opens only for a user assigned to the location of one of its till�
   // Its locations: the POS opens only while one of them is the location picked in the portal.
   const saketTill = {
     hospitalIds: ['saket'],
+    printInvoice: false,
+    printKot: true,
     restaurants: ['Cafe', 'Canteen'],
     till: 'Saket Cafe Till',
   };
@@ -1460,6 +1652,8 @@ test('the POS opens only for a user assigned to the location of one of its till�
   assert.deepEqual(await as(['saket'], () => service.tillAccess(undefined, 'admin-1')), {
     allowed: false,
     hospitalIds: [],
+    printInvoice: false,
+    printKot: false,
     restaurants: [],
     till: null,
   });

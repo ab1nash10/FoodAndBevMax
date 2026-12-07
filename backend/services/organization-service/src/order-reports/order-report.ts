@@ -12,6 +12,8 @@ export interface ReportSource {
   isComplimentary: boolean;
   /** When the payment gateway or card machine confirmed it; null when the cashier recorded it. */
   onlinePaidAt: Date | null;
+  /** When that money was refunded through the provider (Orders & reports, Refunds). */
+  onlineRefundedAt?: Date | null;
   paymentMode: PaymentMode | null;
   placedAt: Date;
   readyAt: Date | null;
@@ -26,13 +28,15 @@ const reached = (status: OrderStatus, steps: OrderStatus[]) => steps.includes(st
 /**
  * The yes/no columns, the final status and the minutes each step took. A counter bill is paid
  * when it is billed (complimentary ones are never paid); a paid bill cancelled later is a
- * refund. A bill from before step times were kept still shows the steps its status has passed.
+ * refund: handed back at the counter when it is cancelled, or, paid online, owed until an admin
+ * marks it refunded through the provider. A bill from before step times were kept still shows the steps its status has passed.
  */
 export function reportFacts(order: ReportSource) {
   const cancelled = order.status === 'CANCELLED';
   // A Pay later room bill is paid once a till collects it.
   const due = order.paymentMode === 'PAY_LATER' && !order.collectedAt;
   const paid = !order.isComplimentary && order.paymentMode !== null && !due;
+  const refundDue = cancelled && paid && order.onlinePaidAt !== null && !order.onlineRefundedAt;
 
   return {
     accepted:
@@ -56,7 +60,8 @@ export function reportFacts(order: ReportSource) {
     paid,
     paidAt: paid ? (order.onlinePaidAt ?? order.collectedAt ?? order.placedAt) : null,
     ready: order.readyAt !== null || reached(order.status, ['READY', 'COLLECTED']),
-    refunded: cancelled && paid,
+    refundDue,
+    refunded: cancelled && paid && !refundDue,
     totalMinutes: minutesBetween(order.placedAt, order.deliveredAt),
   };
 }
@@ -78,7 +83,7 @@ export interface AmendableBill {
 
 export const AMEND_WINDOW_MS = 48 * 60 * 60 * 1000;
 
-const modeLabels: Record<PaymentMode, string> = {
+export const modeLabels: Record<PaymentMode, string> = {
   CARD: 'Card',
   CASH: 'Cash',
   OTHER: 'Other',

@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, test, vi } from 'vitest';
 import type { PrismaService } from '../common/prisma/prisma.service';
 import { KioskService } from './kiosk.service';
+import type { PosService } from './pos.service';
 import type { QrOrdersService } from './qr-orders.service';
 
 // Thursday 22 Oct 2026, 13:00 in India: menus' days and hours are read against this.
@@ -18,8 +19,7 @@ afterAll(() => {
 const decimal = (value: number) => new Prisma.Decimal(value);
 
 interface Menu {
-  availableFrom: string | null;
-  availableTo: string | null;
+  availableTimes: string[];
   category: { categoryName: string; id: string; sortOrder: number };
   daysOfWeek: string[];
   gstPercent: Prisma.Decimal;
@@ -29,7 +29,8 @@ interface Menu {
   isDiscountable: boolean;
   isFeatured: boolean;
   isGstInclusive: boolean;
-  item: { itemName: string; type: string };
+  item: { itemName: string; itemType: string | null; type: string };
+  itemId: string;
   preparationTimeMinutes: number | null;
   price: Prisma.Decimal | null;
   restaurantId: string;
@@ -37,8 +38,7 @@ interface Menu {
 }
 
 const menu = (id: string, itemName: string, overrides: Partial<Menu> = {}): Menu => ({
-  availableFrom: null,
-  availableTo: null,
+  availableTimes: [],
   category: { categoryName: 'Snacks', id: 'cat-1', sortOrder: 1 },
   daysOfWeek: [],
   gstPercent: decimal(5),
@@ -48,7 +48,8 @@ const menu = (id: string, itemName: string, overrides: Partial<Menu> = {}): Menu
   isDiscountable: true,
   isFeatured: false,
   isGstInclusive: true,
-  item: { itemName, type: 'VEG' },
+  item: { itemName, itemType: null, type: 'VEG' },
+  itemId: `item-${id}`,
   preparationTimeMinutes: 5,
   price: decimal(60),
   restaurantId: 'restaurant-1',
@@ -63,17 +64,21 @@ const menus = [
   menu('unpriced', 'Unpriced', { price: null }),
   menu('switched-off', 'Switched Off', { isAvailable: false }),
   menu('monday', 'Monday Special', { daysOfWeek: ['MONDAY'] }),
-  menu('dinner', 'Dinner Thali', { availableFrom: '19:00', availableTo: '23:00' }),
+  menu('dinner', 'Dinner Thali', { availableTimes: ['19:00-23:00'] }),
   menu('lunch', 'Lunch Thali', {
-    availableFrom: '12:00',
-    availableTo: '15:00',
+    availableTimes: ['12:00-15:00'],
     price: decimal(120),
   }),
 ];
 
 // Stands in for Prisma: one restaurant and its menu, filtered as the real query filters.
 function serviceWith(
-  options: { gstApplicable?: boolean; payment?: { open: boolean; payWith: string[] } } = {},
+  options: {
+    gstApplicable?: boolean;
+    payment?: { open: boolean; payWith: string[] };
+    /** Items the kiosk counter has none of to sell. */
+    soldOut?: string[];
+  } = {},
 ) {
   const restaurant = {
     hospital: { gstApplicable: options.gstApplicable ?? true, hospitalName: 'Max Saket' },
@@ -105,6 +110,11 @@ function serviceWith(
     prisma as unknown as PrismaService,
     // Whether the kiosk counter is open, and how it is paid, is the guest-orders service's.
     { kioskPayment: () => Promise.resolve(payment) } as unknown as QrOrdersService,
+    // What the counter's stock lets it sell is the till's rule.
+    {
+      soldOut: (counter: { id: string }) =>
+        Promise.resolve(new Set(counter.id === 'counter-1' ? (options.soldOut ?? []) : [])),
+    } as unknown as PosService,
   );
 }
 
@@ -156,4 +166,15 @@ test('a location without GST shows no GST; a closed kiosk counter takes no order
   assert.equal(shown.open, false);
   assert.deepEqual(shown.payWith, []);
   assert.ok(shown.items.every((item) => item.gstPercent === 0));
+});
+
+// A kiosk guest paid for chai the counter had none of (2026-12-05): what its stock cannot sell
+// is not on the kiosk. An order holding it loses it with a note (the kiosk screen's own rule).
+test('the kiosk leaves off what its counter has none of to sell', async () => {
+  const shown = await serviceWith({ soldOut: ['item-chai'] }).menu('restaurant-1', token);
+
+  assert.deepEqual(
+    shown.items.map((item) => item.id),
+    ['samosa', 'lunch'],
+  );
 });

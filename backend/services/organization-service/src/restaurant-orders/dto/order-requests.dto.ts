@@ -8,13 +8,6 @@ export class ListRestaurantOrdersQueryDto {
   restaurantId!: string;
 }
 
-export class RoomDeliveriesQueryDto {
-  @ApiPropertyOptional({ description: "The header's location; left out, all of the user's." })
-  @IsOptional()
-  @IsUUID()
-  hospitalId?: string;
-}
-
 export class UpdateOrderStatusDto {
   @ApiProperty({ enum: OrderStatus })
   @IsEnum(OrderStatus)
@@ -71,4 +64,23 @@ export class SetStewardDto {
   @ValidateIf((_, value) => value !== null)
   @IsUUID()
   stewardId!: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'A Pay later bill still due: the Pine Labs machine the steward takes to collect it at the bed. Needed where the location has one set up.',
+    nullable: true,
+    type: String,
+  })
+  @IsOptional()
+  @IsUUID()
+  paymentMachineId?: string | null;
+}
+
+export class StartMachinePaymentDto {
+  @ApiProperty({
+    description: "The guest's card, or the machine's UPI QR.",
+    enum: ['CARD', 'UPI'],
+  })
+  @IsIn(['CARD', 'UPI'])
+  paymentMode!: 'CARD' | 'UPI';
 }

@@ -33,8 +33,6 @@ function uniqueValues(values: string[] | undefined): string[] {
 const detailFields = [
   'accompaniments',
   'addOn',
-  'availableFrom',
-  'availableTo',
   'gstPercent',
   'isDiscountable',
   'isFeatured',
@@ -62,18 +60,22 @@ export function menuDetails(dto: UpdateRestaurantMenuDto): MenuDetails {
   );
 }
 
-/** A window has both ends or neither; neither means the item is on sale all day. */
-export function assertWindow(menu: {
-  availableFrom?: string | null;
-  availableTo?: string | null;
-}): void {
-  if (Boolean(menu.availableFrom) !== Boolean(menu.availableTo)) {
-    throw new BadRequestException('Set both the from and to times, or neither for all day');
-  }
+/**
+ * The on-sale windows to store ("HH:mm-HH:mm", the DTO checks the form): each once, earliest
+ * first. None means all day. A window must end at another time than it starts.
+ */
+export function saleWindows(times: readonly string[]): string[] {
+  times.forEach((time, index) => {
+    const [from, to] = time.split('-');
 
-  if (menu.availableFrom && menu.availableFrom === menu.availableTo) {
-    throw new BadRequestException('The from and to times cannot be the same');
-  }
+    if (from === to) {
+      throw new BadRequestException(
+        `Time ${index + 1} starts and ends at ${from}; pick a different "to" time`,
+      );
+    }
+  });
+
+  return [...new Set(times)].sort();
 }
 
 /** Counter sales need a price and in-room dining a room price, depending on where it is served. */
@@ -178,7 +180,6 @@ export class RestaurantMenusService {
           undefined,
           tx,
         );
-        assertWindow(dto);
         assertPricesFor({
           price: dto.price,
           roomPrice: dto.roomPrice,
@@ -203,6 +204,7 @@ export class RestaurantMenusService {
         const mapping = await this.restaurantMenus.create(
           {
             ...menuDetails(dto),
+            availableTimes: saleWindows(dto.availableTimes ?? []),
             categoryId: dto.categoryId,
             menuItemCode,
             createdBy: context.actorId,
@@ -345,19 +347,17 @@ export class RestaurantMenusService {
           );
         }
 
-        if (dto.availableFrom !== undefined || dto.availableTo !== undefined) {
-          assertWindow({
-            availableFrom:
-              dto.availableFrom === undefined ? existing.availableFrom : dto.availableFrom,
-            availableTo: dto.availableTo === undefined ? existing.availableTo : dto.availableTo,
-          });
+        if (dto.availableTimes !== undefined) {
+          data.availableTimes = { set: saleWindows(dto.availableTimes) };
         }
 
         if (dto.daysOfWeek !== undefined) {
           data.daysOfWeek = { set: uniqueValues(dto.daysOfWeek) };
         }
 
-        if (dto.positionType !== undefined || dto.restaurantId !== undefined) {
+        // Moved only when asked, or to the end of another restaurant's menu; the portal sends the
+        // restaurant with every edit, and that alone keeps the item where it is.
+        if (dto.positionType !== undefined || nextRestaurantId !== existing.restaurantId) {
           data.displayOrder = await this.resolveDisplayOrder(
             {
               positionType: dto.positionType ?? RestaurantMenuPositionType.LAST,
@@ -580,8 +580,7 @@ export class RestaurantMenusService {
     return mappings.map((mapping) => ({
       accompaniments: mapping.accompaniments,
       addOn: mapping.addOn,
-      availableFrom: mapping.availableFrom,
-      availableTo: mapping.availableTo,
+      availableTimes: mapping.availableTimes,
       createdAt: mapping.createdAt,
       daysOfWeek: mapping.daysOfWeek,
       deletedAt: mapping.deletedAt,

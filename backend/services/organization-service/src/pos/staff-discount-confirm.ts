@@ -25,18 +25,50 @@ export async function confirmStaffDiscount(
   client: Pick<Prisma.TransactionClient, 'staffDiscountOtp'>,
   input: { employeeCode: string; restaurantId: string; token: string | undefined },
   useUp: boolean,
-): Promise<void> {
+): Promise<string> {
   const where: Prisma.StaffDiscountOtpWhereInput = {
     employeeCode: { equals: input.employeeCode, mode: 'insensitive' },
     expiresAt: { gt: new Date() },
     restaurantId: input.restaurantId,
     tokenHash: sha256(input.token ?? ''),
   };
-  const found = !input.token
-    ? 0
-    : useUp
-      ? (await client.staffDiscountOtp.updateMany({ data: { tokenHash: null }, where })).count
-      : await client.staffDiscountOtp.count({ where });
+  const found = input.token
+    ? await client.staffDiscountOtp.findFirst({ select: { id: true }, where })
+    : null;
+  const used =
+    found && useUp
+      ? (
+          await client.staffDiscountOtp.updateMany({
+            data: { tokenHash: null },
+            where: { ...where, id: found.id },
+          })
+        ).count
+      : Number(Boolean(found));
 
-  if (found !== 1) throw new BadRequestException(unconfirmedStaffDiscount);
+  if (!found || used !== 1) throw new BadRequestException(unconfirmedStaffDiscount);
+
+  return found.id;
+}
+
+/**
+ * Uses up the confirmation an online payment was started with, for the bill made with it once
+ * paid: the guest's money already has the discount, so the 15 minutes the code is good for no
+ * longer matter. False when another bill used it meanwhile (the caller asks for a fresh code).
+ */
+export async function useStaffDiscountOf(
+  client: Pick<Prisma.TransactionClient, 'staffDiscountOtp'>,
+  otpId: string,
+  input: { employeeCode: string; restaurantId: string },
+): Promise<boolean> {
+  const { count } = await client.staffDiscountOtp.updateMany({
+    data: { tokenHash: null },
+    where: {
+      employeeCode: { equals: input.employeeCode, mode: 'insensitive' },
+      id: otpId,
+      restaurantId: input.restaurantId,
+      tokenHash: { not: null },
+    },
+  });
+
+  return count === 1;
 }

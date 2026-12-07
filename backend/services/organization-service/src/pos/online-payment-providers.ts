@@ -108,8 +108,8 @@ async function call(provider: OnlinePaymentProvider, url: string, init: RequestI
 }
 
 /**
- * Razorpay: Payment Links (the till's QR, the kiosk), or an Order paid in Razorpay's checkout on
- * the guest's own phone page (QR orders: the link page asks for the mobile again, the checkout
+ * Razorpay: Payment Links (the till's QR), or an Order paid in Razorpay's checkout on the guest's
+ * own phone page (QR and kiosk orders: the link page asks for the mobile again, the checkout
  * takes it prefilled). Amounts in paise, Basic auth with the key id and secret.
  */
 function razorpay(keyId: string, keySecret: string): PaymentProvider {
@@ -500,19 +500,51 @@ export async function findCardMachine(
   });
 
   for (const machine of machines) {
-    const details: PinelabsMachine = {
-      imei: machine.pinelabImei?.trim() ?? '',
-      merchantId: machine.pinelabMerchantId?.trim() ?? '',
-      merchantStorePosCode: machine.pinelabMerchantStorePosCode?.trim() ?? '',
-      securityToken: openField(machine.pinelabSecurityToken)?.trim() ?? '',
-    };
+    const details = pinelabsDetails(machine);
 
-    if (Object.values(details).every(Boolean)) {
+    if (details) {
       return { ...details, id: machine.id, name: machine.name };
     }
   }
 
   return null;
+}
+
+/** A machine's four Pine Labs details, or null while any is missing. */
+function pinelabsDetails(machine: {
+  pinelabImei: string | null;
+  pinelabMerchantId: string | null;
+  pinelabMerchantStorePosCode: string | null;
+  pinelabSecurityToken: string | null;
+}): PinelabsMachine | null {
+  const details: PinelabsMachine = {
+    imei: machine.pinelabImei?.trim() ?? '',
+    merchantId: machine.pinelabMerchantId?.trim() ?? '',
+    merchantStorePosCode: machine.pinelabMerchantStorePosCode?.trim() ?? '',
+    securityToken: openField(machine.pinelabSecurityToken)?.trim() ?? '',
+  };
+
+  return Object.values(details).every(Boolean) ? details : null;
+}
+
+/** A location's card machines with all four Pine Labs details, by name: what stewards carry. */
+export async function cardMachinesAt(
+  prisma: Pick<Prisma.TransactionClient, 'paymentMachine'>,
+  plutusUrl: string,
+  hospitalId: string,
+) {
+  if (!plutusUrl) {
+    return [];
+  }
+
+  const machines = await prisma.paymentMachine.findMany({
+    orderBy: { name: 'asc' },
+    where: { deletedAt: null, hospitalId, isActive: true },
+  });
+
+  return machines
+    .filter((machine) => pinelabsDetails(machine))
+    .map((machine) => ({ id: machine.id, name: machine.name }));
 }
 
 /** A location's gateway choice and its own keys (each null until set on the location). */

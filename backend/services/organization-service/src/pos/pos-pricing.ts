@@ -104,6 +104,14 @@ export function siteBusinessDate(now: Date): string {
   return siteClock(now).date;
 }
 
+/**
+ * The site's date as a DATE column holds it: what every expiry date is compared with. One clock
+ * for the till, stock status, goods-in and transfers; the UTC date ran 5 h 30 min behind.
+ */
+export function siteToday(now = new Date()): Date {
+  return new Date(`${siteBusinessDate(now)}T00:00:00.000Z`);
+}
+
 /** The Indian financial year (April to March) a date falls in, by its start: 2026 for 2026-27. */
 export function financialYear(date: Date): number {
   return date.getUTCFullYear() - (date.getUTCMonth() < 3 ? 1 : 0);
@@ -117,21 +125,28 @@ export function financialYearLabel(start: number): string {
 
 /**
  * Whether a menu item is on sale at `now`: switched on, on one of its days (none = every day)
- * and inside its HH:mm window (none = all day; one that ends before it starts runs past midnight).
+ * and inside one of its "HH:mm-HH:mm" windows (none = all day; one that ends before it starts
+ * runs past midnight).
  */
 export function isOnSale(
-  menu: {
-    availableFrom: string | null;
-    availableTo: string | null;
-    daysOfWeek: readonly string[];
-    isAvailable: boolean;
-  },
+  menu: { availableTimes: readonly string[]; daysOfWeek: readonly string[]; isAvailable: boolean },
   now: Date,
 ): boolean {
-  return (
-    menu.isAvailable &&
-    isInSchedule({ days: menu.daysOfWeek, from: menu.availableFrom, to: menu.availableTo }, now)
-  );
+  const days = menu.daysOfWeek;
+
+  if (!menu.isAvailable) {
+    return false;
+  }
+
+  if (menu.availableTimes.length === 0) {
+    return isInSchedule({ days, from: null, to: null }, now);
+  }
+
+  return menu.availableTimes.some((window) => {
+    const [from = null, to = null] = window.split('-');
+
+    return isInSchedule({ days, from, to }, now);
+  });
 }
 
 /**

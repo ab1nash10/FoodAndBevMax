@@ -21,7 +21,7 @@ import { UniqueItems } from '../../common/unique-items';
 
 export const menuGstSlabs = [0, 5, 12, 18];
 
-const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+const windowPattern = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
 
 export enum RestaurantMenuDayOfWeek {
   FRIDAY = 'FRIDAY',
@@ -57,22 +57,19 @@ export class CreateRestaurantMenuDto {
   categoryId!: string;
 
   @ApiPropertyOptional({
-    description: 'On sale from, HH:mm. Leave both times empty for all day.',
-    example: '07:00',
-    nullable: true,
+    description:
+      'When it is on sale each day, as HH:mm-HH:mm windows; none means all day. A window that ends before it starts runs past midnight.',
+    example: ['07:00-10:30', '19:00-22:00'],
+    type: [String],
+  })
+  @ArrayMaxSize(8)
+  @IsArray()
+  @Matches(windowPattern, {
+    each: true,
+    message: 'Each available time must be HH:mm-HH:mm, like 07:00-10:30',
   })
   @IsOptional()
-  @Matches(timePattern, { message: 'availableFrom must use HH:mm format' })
-  availableFrom?: string | null;
-
-  @ApiPropertyOptional({
-    description: 'On sale until, HH:mm. Earlier than availableFrom runs past midnight.',
-    example: '10:30',
-    nullable: true,
-  })
-  @IsOptional()
-  @Matches(timePattern, { message: 'availableTo must use HH:mm format' })
-  availableTo?: string | null;
+  availableTimes?: string[];
 
   @ApiPropertyOptional({
     enum: RestaurantMenuDayOfWeek,

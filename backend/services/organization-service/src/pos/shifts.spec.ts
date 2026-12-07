@@ -172,8 +172,16 @@ function serviceWith(
             (!where.openedBy || stored.openedBy === where.openedBy) &&
             (!where.status || stored.status === where.status),
         );
-        // The counter's name is its id here.
-        return found ? { ...found, counter: { counterName: found.counterId } } : null;
+        // The counter's restaurant is named after the counter's id here.
+        return found
+          ? {
+              ...found,
+              counter: {
+                counterName: 'Billing 2',
+                restaurant: { restaurantName: found.counterId },
+              },
+            }
+          : null;
       },
       update: ({ data, where }: { data: Partial<Shift>; where: { id: string } }) => {
         const stored = shifts.find((entry) => entry.id === where.id)!;
@@ -285,7 +293,7 @@ test('cashiers who find the counter already open are turned away before any lock
   assert.equal(transactions.count, 0);
 });
 
-test('a cashier has one open shift at a time: another counter waits until it ends', async () => {
+test('a cashier has one open shift at a time: another restaurant waits until it ends', async () => {
   const { service, shifts } = serviceWith({
     shifts: [shift({ counterId: 'counter-2', id: 'elsewhere', openedBy: 'cashier-1' })],
   });

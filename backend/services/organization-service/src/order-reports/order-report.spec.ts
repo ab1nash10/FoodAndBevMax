@@ -34,6 +34,7 @@ describe('reportFacts', () => {
       paid: true,
       paidAt: at('13:59:30'),
       ready: true,
+      refundDue: false,
       refunded: false,
       totalMinutes: 1,
     });
@@ -76,6 +77,27 @@ describe('reportFacts', () => {
     expect(reportFacts({ ...cancelled, isComplimentary: true, paymentMode: null })).toMatchObject({
       ihc: true,
       paid: false,
+      refunded: false,
+    });
+  });
+
+  it('a bill paid online and cancelled is owed back until an admin marks it refunded', () => {
+    const cancelled = {
+      ...paidCash,
+      cancelledAt: at('15:00:00'),
+      onlinePaidAt: at('13:59:30'),
+      paymentMode: 'UPI' as const,
+      status: 'CANCELLED' as const,
+    };
+    // The till hands cash back when it cancels; online money goes back through the provider.
+    expect(reportFacts(cancelled)).toMatchObject({ refundDue: true, refunded: false });
+    expect(reportFacts({ ...cancelled, onlineRefundedAt: at('16:00:00') })).toMatchObject({
+      refundDue: false,
+      refunded: true,
+    });
+    // Not cancelled, nothing is owed.
+    expect(reportFacts({ ...cancelled, cancelledAt: null, status: 'COLLECTED' })).toMatchObject({
+      refundDue: false,
       refunded: false,
     });
   });

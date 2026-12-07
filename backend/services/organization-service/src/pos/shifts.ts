@@ -1,13 +1,16 @@
 import { hospitalScopeStorage } from '@aahar/auth';
 import {
   CounterShiftStatus,
+  ErpPostingStatus,
   InventoryLocationType,
   OrderStatus,
+  ShiftReconciliationStatus,
   type CounterShift,
   type PaymentMode,
   type Prisma,
 } from '@prisma/client';
 import { siteInstant } from '../restaurant-orders/board-schedule';
+import { lockRow } from '../common/row-lock';
 import { toNumber } from '../common/values';
 import { isInSchedule } from './pos-pricing';
 
@@ -82,6 +85,158 @@ export function tally(
     complimentary,
     sales,
   };
+}
+
+/**
+ * A shift's figures from its bills as they are now: its sales by mode, the Pay later payments
+ * collected in it, and the cash its drawer should hold. Worked out when it ends, and again for an
+ * ended one whenever a bill of it changes afterwards (recountFrozen).
+ */
+export async function shiftFigures(
+  tx: Prisma.TransactionClient,
+  shift: { id: string; openingCash: Prisma.Decimal },
+) {
+  const summary = tally(
+    await tx.restaurantOrder.findMany({
+      select: { grandTotal: true, isComplimentary: true, paymentMode: true, status: true },
+      where: { shiftId: shift.id },
+    }),
+  );
+  // Pay later bills collected in this shift (billed here or earlier), in the mode paid by.
+  const collected = tally(
+    (
+      await tx.restaurantOrder.findMany({
+        select: { collectedMode: true, grandTotal: true, isComplimentary: true, status: true },
+        where: { collectedShiftId: shift.id, status: { not: OrderStatus.CANCELLED } },
+      })
+    ).map(({ collectedMode, ...bill }) => ({ ...bill, paymentMode: collectedMode })),
+  );
+  const cashIn = (taken: typeof summary) =>
+    taken.byPaymentMode.find((entry) => entry.mode === 'CASH')?.amount ?? 0;
+
+  return {
+    expectedCash: roundMoney(toNumber(shift.openingCash) + cashIn(summary) + cashIn(collected)),
+    // Pay later payments taken in this shift, by mode: its money, not its sales.
+    summary: { ...summary, collected: collected.byPaymentMode },
+  };
+}
+
+/** A bill as cancel and amend find it: where its money is counted. */
+export const countedSelect = {
+  businessDate: true,
+  collectedShiftId: true,
+  counterId: true,
+  hospitalId: true,
+  id: true,
+  restaurantId: true,
+  shiftId: true,
+  status: true,
+} satisfies Prisma.RestaurantOrderSelect;
+
+type CountedBill = Prisma.RestaurantOrderGetPayload<{ select: typeof countedSelect }>;
+
+/**
+ * Takes the locks a bill's money is counted under, in the order everything else takes them (the
+ * counter, as closing its day does; its shifts, as ending or approving one does; the bill), so a
+ * day close, a shift's end or its approval racing a cancel or amend lands first or after it.
+ * Returns the bill as it is under them.
+ */
+export async function lockBill(tx: Prisma.TransactionClient, bill: CountedBill) {
+  if (bill.counterId) await lockRow(tx, 'counters', bill.counterId);
+
+  for (const shiftId of [...new Set([bill.shiftId, bill.collectedShiftId])].sort()) {
+    if (shiftId) await lockRow(tx, 'counter_shifts', shiftId);
+  }
+
+  await lockRow(tx, 'restaurant_orders', bill.id);
+  const locked = await tx.restaurantOrder.findUniqueOrThrow({
+    select: countedSelect,
+    where: { id: bill.id },
+  });
+
+  // Collected meanwhile, in a shift not locked above: that one too, before it is counted.
+  if (locked.collectedShiftId && locked.collectedShiftId !== bill.collectedShiftId) {
+    await lockRow(tx, 'counter_shifts', locked.collectedShiftId);
+  }
+
+  return locked;
+}
+
+/**
+ * How final a bill's money is: its counter's day closed, its restaurant's day sent to the ERP, a
+ * Supervisor's approval of a shift it is counted in (billed in, or its Pay later payment collected
+ * in). Cancel and amend both ask here, under lockBill, each with its own rule of what may still
+ * change.
+ */
+export async function billFinality(tx: Prisma.TransactionClient, bill: CountedBill) {
+  const shiftIds = [bill.shiftId, bill.collectedShiftId].filter((id): id is string => Boolean(id));
+  const [dayClosed, erpSent, approved] = await Promise.all([
+    bill.counterId && bill.businessDate
+      ? tx.counterDayClose.findFirst({
+          select: { id: true },
+          where: { businessDate: bill.businessDate, counterId: bill.counterId },
+        })
+      : null,
+    bill.businessDate
+      ? tx.erpPosting.findFirst({
+          select: { id: true },
+          where: {
+            businessDate: bill.businessDate,
+            restaurantId: bill.restaurantId,
+            status: ErpPostingStatus.SUCCESS,
+          },
+        })
+      : null,
+    shiftIds.length
+      ? tx.shiftReconciliation.findFirst({
+          select: { id: true },
+          where: { shiftId: { in: shiftIds }, status: ShiftReconciliationStatus.APPROVED },
+        })
+      : null,
+  ]);
+
+  return {
+    dayClosed: Boolean(dayClosed),
+    erpSent: Boolean(erpSent),
+    shiftApproved: Boolean(approved),
+  };
+}
+
+/**
+ * An ended shift keeps its figures, and a closed day its takings, as they were then. A bill of
+ * either changed afterwards (a manager's cancel, an admin's payment-mode amendment) counts them
+ * again in its own transaction, so what was kept never disagrees with the bills.
+ */
+export async function recountFrozen(tx: Prisma.TransactionClient, bill: CountedBill) {
+  const ended = await tx.counterShift.findMany({
+    select: { id: true, openingCash: true },
+    where: {
+      id: { in: [bill.shiftId, bill.collectedShiftId].filter((id): id is string => Boolean(id)) },
+      status: { not: CounterShiftStatus.OPEN },
+    },
+  });
+
+  for (const shift of ended) {
+    await tx.counterShift.update({ data: await shiftFigures(tx, shift), where: { id: shift.id } });
+  }
+
+  if (!bill.counterId || !bill.businessDate) return;
+
+  const where = { businessDate: bill.businessDate, counterId: bill.counterId };
+  const close = await tx.counterDayClose.findFirst({ select: { id: true }, where });
+
+  if (close) {
+    const { bills, byPaymentMode, cancelled, complimentary, sales } = tally(
+      await tx.restaurantOrder.findMany({
+        select: { grandTotal: true, isComplimentary: true, paymentMode: true, status: true },
+        where: { ...where, source: 'COUNTER' },
+      }),
+    );
+    await tx.counterDayClose.update({
+      data: { summary: { bills, byPaymentMode, cancelled, complimentary, sales } },
+      where: { id: close.id },
+    });
+  }
 }
 
 export async function userNames(client: Client, ids: Array<string | null>) {

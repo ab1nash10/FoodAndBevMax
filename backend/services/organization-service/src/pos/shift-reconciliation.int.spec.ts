@@ -10,6 +10,7 @@ import {
   firstOf,
   run,
   startHarness,
+  stockCounter,
   type Body,
   type Harness,
 } from '../testing/int-harness.js';
@@ -136,6 +137,8 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
     ).tillKey;
 
     fx.counterId = counterId;
+    // Tea is MRP: the till sells it by the batch on the counter's shelf.
+    const tea = await stockCounter(h, counterId, itemId, `RECON-${run}`, 100);
     const shift = async (openingCash: number, bills: number, countedCash: number) => {
       const shiftId = idOf(await h.ok('POST', '/pos/shifts', { counterId, openingCash }));
       const billIds: string[] = [];
@@ -146,7 +149,7 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
               channel: 'COUNTER',
               clientOrderId: `recon-${shiftId}-${index}`,
               counterId,
-              lines: [{ menuId, quantity: 1 }],
+              lines: [{ ...tea, menuId, quantity: 1 }],
               paymentMode: 'CASH',
             }),
           ),

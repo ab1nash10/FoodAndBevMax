@@ -1,6 +1,6 @@
-// A shift whose counter no till reaches any more (its till was removed while the shift was open)
+// A shift whose counter no till reaches any more (its till was revoked while the shift was open)
 // can never be ended on a till, and its cashier can open no other shift. The till says where it
-// is, the Counters list flags it, and an admin ends it there with a reason.
+// is, its device and the Counters list flag it, and an admin ends it there with a reason.
 //
 // Runs only with DATABASE_URL_TEST. Every record is this run's own.
 import { randomInt } from 'node:crypto';
@@ -11,6 +11,7 @@ import {
   listOnTill,
   run,
   startHarness,
+  stockCounter,
   type Body,
   type Harness,
 } from '../testing/int-harness.js';
@@ -21,6 +22,7 @@ const idOf = (data: Body) => data.id as string;
 describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 }, () => {
   let h: Harness;
   const fx = {
+    doomedTillKey: '', // the revoked till's key, as its browser kept it
     keptCounterId: '', // on a till that stays
     keptTillKey: '',
     stuckCounterId: '', // its till is removed while a shift is open there
@@ -93,6 +95,8 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
     const stuckCounter = await counter('SS', idOf(stuck));
     fx.stuckCounterId = idOf(stuckCounter);
     fx.stuckCounterName = stuckCounter.counterName as string;
+    // Chai is MRP: the till sells it by the batch on the counter's shelf.
+    const chai = await stockCounter(h, fx.stuckCounterId, itemId, `CHAI-${run}`, 10);
 
     const till = async (code: string, restaurantId: string) => {
       const device = await h.ok('POST', '/pos-devices', {
@@ -110,6 +114,7 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
     };
     fx.keptTillKey = (await till('TK', idOf(kept))).tillKey;
     const doomed = await till('TS', idOf(stuck));
+    fx.doomedTillKey = doomed.tillKey;
 
     const [user] = await h.rawQuery<{ id: string; sessionVersion: number }>(
       `INSERT INTO users (id, employee_code, name, mobile, hospital_id, updated_at)
@@ -142,7 +147,7 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
       await h.ok('POST', '/pos/till', { computerName: `INT-${code}-${run}` }, cashier.token);
     }
 
-    // The cashier opens a shift and bills twice; then the till is removed with the shift open.
+    // The cashier opens a shift and bills twice; then the till is revoked with the shift open.
     await withTill(doomed.tillKey, async () => {
       stuckShiftId = idOf(
         await h.ok(
@@ -160,14 +165,15 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
             channel: 'COUNTER',
             clientOrderId: `stuck-${name}-${run}`,
             counterId: fx.stuckCounterId,
-            lines: [{ menuId, quantity: 1 }],
+            lines: [{ ...chai, menuId, quantity: 1 }],
             paymentMode: 'CASH',
           },
           cashier.token,
         );
       }
     });
-    await h.ok('DELETE', `/pos-devices/${doomed.id}`);
+    // (Deleting the device is refused while the shift is open: pos-devices/device-counters.)
+    await h.ok('POST', `/pos/till/${doomed.id}/revoke`);
   }, 120_000);
 
   afterAll(() => h?.app.close());
@@ -269,5 +275,23 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
       h.api('POST', '/pos/shifts', { counterId: fx.keptCounterId, openingCash: 0 }, cashier.token),
     );
     expect(opened.status).toBe(201);
+  });
+
+  // Last: it sets the revoked till up again.
+  it('a revoked till stays shut: set up again, it gets a new key, and the old one opens nothing', async () => {
+    const tillOf = async (key: string) =>
+      (await withTill<Body>(key, () => h.ok('GET', '/pos/whoami', undefined, cashier.token))).till;
+    expect(await tillOf(fx.doomedTillKey)).toBeNull();
+
+    const { tillKey } = (await h.ok(
+      'POST',
+      '/pos/till',
+      { computerName: `INT-TS-${run}` },
+      cashier.token,
+    )) as { tillKey: string };
+    expect(tillKey).not.toBe(fx.doomedTillKey);
+    expect(await tillOf(tillKey)).not.toBeNull();
+    // The browser that kept the old key is not let back in by the new set-up.
+    expect(await tillOf(fx.doomedTillKey)).toBeNull();
   });
 });

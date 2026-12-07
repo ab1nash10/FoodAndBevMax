@@ -12,13 +12,14 @@ import {
   CounterShiftStatus,
   EmploymentType,
   InventoryLocationType,
+  ItemType,
   MenuServeAt,
   OrderChannel,
   OrderSource,
   OrderStatus,
   PaymentMode,
   Prisma,
-  ShiftReconciliationStatus,
+  QrOrderStatus,
   StockReferenceType,
   StockTransactionType,
 } from '@prisma/client';
@@ -39,10 +40,17 @@ import type {
   EmployeeLookupQueryDto,
   ListPosOrdersQueryDto,
   PosMenuQueryDto,
+  PosOrderLineDto,
   PosSummaryQueryDto,
   SetStaffDiscountsDto,
 } from './dto/pos.dto';
-import { hashOrderKey, itemCount } from '../restaurant-orders/restaurant-orders.service';
+import { heldStock, type StockHold } from './stock-holds';
+import {
+  hashOrderKey,
+  itemCount,
+  kotNumber,
+  tillCancelRefusal,
+} from '../restaurant-orders/restaurant-orders.service';
 import {
   billModeOf,
   findCardMachine,
@@ -56,13 +64,104 @@ import {
   priceBill,
   sellableMenu,
   siteBusinessDate,
+  siteToday,
 } from './pos-pricing';
 import { erpUnit } from '../reports/erp-journal';
 import { computerName } from './computer-name';
-import { countersWithTill, shiftStates, shiftsOn, tally, userNames } from './shifts';
-import { confirmStaffDiscount } from './staff-discount-confirm';
+import {
+  billFinality,
+  countedSelect,
+  countersWithTill,
+  lockBill,
+  recountFrozen,
+  shiftStates,
+  shiftsOn,
+  tally,
+  userNames,
+} from './shifts';
+import { confirmStaffDiscount, useStaffDiscountOf } from './staff-discount-confirm';
 
 type Client = Prisma.TransactionClient | PrismaService;
+
+/** One batch of an item at a counter, as the till sees it. */
+export interface CounterBatch {
+  batchNumber: string;
+  expired: boolean;
+  /** YYYY-MM-DD. */
+  expiryDate: string | null;
+  /** On hold for a return to the vendor: at the counter, not for sale. */
+  held: boolean;
+  qty: number;
+}
+
+/** What a bill takes of one item (and batch, for MRP) from the counter's stock. */
+interface StockTake {
+  batchNumber: string | null;
+  /** YYYY-MM-DD, as the till read it off the batch. */
+  expiryDate: string | null;
+  /** MRP items sell only from stock the counter holds; kitchen items with no stock kept sell freely. */
+  isMrp: boolean;
+  itemId: string;
+  name: string;
+  quantity: number;
+}
+
+/**
+ * How many of an item a counter can sell, from counterStock's sellable stock: null for a kitchen
+ * item it keeps no stock of (sold freely); an MRP item sells only from its shelf, so none is 0.
+ */
+const stockOf = (stock: Map<string, number>, itemId: string, itemType: ItemType | null) =>
+  stock.get(itemId) ?? (itemType === ItemType.MRP ? 0 : null);
+
+/**
+ * A bill's lines as stock to take: lines of one item and batch add up. At the till an MRP item
+ * sells only by the batch scanned off its pack (the user, 2026-12-04), so its line has to name one
+ * (`scannedAtTill`); a guest's QR or kiosk order takes the earliest batch on the counter's shelf.
+ */
+function stockTakes(
+  priced: ReadonlyArray<{
+    line: Pick<PosOrderLineDto, 'batchNumber' | 'expiryDate'>;
+    menu: { item: { itemName: string; itemType: ItemType | null }; itemId: string };
+    quantity: number;
+  }>,
+  scannedAtTill: boolean,
+): Map<string, StockTake> {
+  const toTake = new Map<string, StockTake>();
+
+  for (const { line, menu, quantity } of priced) {
+    const isMrp = menu.item.itemType === ItemType.MRP;
+    const batchNumber = isMrp ? (optionalText(line.batchNumber) ?? null) : null;
+
+    if (isMrp && !batchNumber && scannedAtTill) {
+      throw new BadRequestException(
+        `Scan the pack of ${menu.item.itemName} to sell it: MRP items sell by their batch.`,
+      );
+    }
+
+    const expiryDate = batchNumber ? (line.expiryDate ?? null) : null;
+    const key = `${menu.itemId}|${batchNumber?.toLowerCase() ?? ''}|${expiryDate ?? ''}`;
+    toTake.set(key, {
+      batchNumber,
+      expiryDate,
+      isMrp,
+      itemId: menu.itemId,
+      name: menu.item.itemName,
+      quantity: (toTake.get(key)?.quantity ?? 0) + quantity,
+    });
+  }
+
+  return toTake;
+}
+
+/** Why a guest's QR or kiosk order is owed a refund once its bill is cancelled at the till. */
+const billCancelled = 'The bill was cancelled.';
+
+/** dd/mm/yyyy, as the till's messages give a date. */
+const indiaDate = (date: Date) => {
+  const iso = date.toISOString().slice(0, 10);
+
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+};
 
 /** As long as AccessResolver keeps a user's access (ACCESS_CACHE_MS). */
 const TILL_CACHE_MS = 5_000;
@@ -131,7 +230,18 @@ const counterSelect = {
 
 const orderDetailInclude = {
   counter: { select: { counterCode: true, counterName: true, id: true } },
-  hospital: { select: { address: true, city: true, hospitalName: true, id: true, state: true } },
+  // billPrefix and hospitalCode give the KOT number its location code.
+  hospital: {
+    select: {
+      address: true,
+      billPrefix: true,
+      city: true,
+      hospitalCode: true,
+      hospitalName: true,
+      id: true,
+      state: true,
+    },
+  },
   lines: {
     include: { restaurantMenu: { select: { isDiscountable: true } } },
     orderBy: { itemName: 'asc' },
@@ -196,13 +306,6 @@ function channelPrice(
   const price = channel === OrderChannel.ROOM ? (menu.roomPrice ?? menu.price) : menu.price;
 
   return price === null ? null : toNumber(price);
-}
-
-/** The kitchen ticket's number: counter, business day and order, e.g. COUNTER-01/261021/0003. */
-function kotNumber(order: OrderDetail): string {
-  const day = order.businessDate?.toISOString().slice(2, 10).replaceAll('-', '') ?? '';
-
-  return `${order.counter?.counterCode ?? ''}/${day}/${order.orderNumber}`;
 }
 
 function toOrderResponse(
@@ -396,15 +499,29 @@ export class PosService {
   ): Promise<{
     allowed: boolean;
     hospitalIds: string[];
+    /** The device's print switches: the till prints the bill and its KOT once it is paid. */
+    printInvoice: boolean;
+    printKot: boolean;
     restaurants: string[];
     till: string | null;
   }> {
     const device = tillKey ? await this.tillByKey(tillKey, actorId) : null;
-    if (!device) return { allowed: false, hospitalIds: [], restaurants: [], till: null };
+    if (!device) {
+      return {
+        allowed: false,
+        hospitalIds: [],
+        printInvoice: false,
+        printKot: false,
+        restaurants: [],
+        till: null,
+      };
+    }
 
     return {
       allowed: mayWorkTill(device),
       hospitalIds: [...new Set(device.restaurants.map((entry) => entry.restaurant.hospitalId))],
+      printInvoice: device.isInvoicePrintEnabled,
+      printKot: device.isKotPrintEnabled,
       restaurants: device.restaurants.map((entry) => entry.restaurant.restaurantName),
       till: device.name,
     };
@@ -423,6 +540,7 @@ export class PosService {
       ? await this.prisma.posDevice.findMany({
           select: {
             id: true,
+            tillKeyVersion: true,
             users: {
               select: { hostName: true, id: true, tillKeyHash: true },
               where: { userId: context.actorId },
@@ -443,20 +561,27 @@ export class PosService {
     const device = matching[0]!;
     const row = device.users[0]!;
 
-    // ponytail: one key per device and computer (not per browser), so users sharing a computer
-    // share it and none is pushed out. Revoking stops them all; a new computer name or
-    // JWT_ACCESS_SECRET re-keys them. Per-browser keys need a keys table.
+    // ponytail: one key per device, computer and revoke (not per browser), so users sharing a
+    // computer share it and none is pushed out. Revoking stops them all for good: the device's
+    // key version goes up, so setting it up again makes a new key. A new computer name or
+    // JWT_ACCESS_SECRET re-keys them too. Per-browser keys need a keys table. Version 0 keeps the
+    // key tills were given before versions, so none has to be set up again.
+    const version = device.tillKeyVersion ? `:v${device.tillKeyVersion}` : '';
     const tillKey = `till_${createHmac('sha256', process.env.JWT_ACCESS_SECRET ?? '')
-      .update(`pos-till:${device.id}:${wanted}`)
+      .update(`pos-till:${device.id}:${wanted}${version}`)
       .digest('base64url')}`;
     const tillKeyHash = hashOrderKey(tillKey);
 
     await this.prisma.$transaction(async (tx) => {
       if (row.tillKeyHash !== tillKeyHash) {
-        await tx.posDeviceUser.update({
+        // Only at the version the key was made with: a revoke in between wins.
+        const { count } = await tx.posDeviceUser.updateMany({
           data: { tillKeyHash, updatedBy: context.actorId },
-          where: { id: row.id },
+          where: { id: row.id, posDevice: { tillKeyVersion: device.tillKeyVersion } },
         });
+        if (!count) {
+          throw new ConflictException('This till was just revoked. Set it up again.');
+        }
       }
       await this.auditLog.record(
         {
@@ -485,6 +610,11 @@ export class PosService {
     if (!device) throw new NotFoundException('POS device not found');
 
     const revoked = await this.prisma.$transaction(async (tx) => {
+      // Every key made so far is retired, not only the ones now on record (see enrollTill).
+      await tx.posDevice.update({
+        data: { tillKeyVersion: { increment: 1 }, updatedBy: context.actorId },
+        where: { id: device.id },
+      });
       const { count } = await tx.posDeviceUser.updateMany({
         data: { tillKeyHash: null, updatedBy: context.actorId },
         where: { posDeviceId: device.id, tillKeyHash: { not: null } },
@@ -583,6 +713,8 @@ export class PosService {
         await this.prisma.posDevice.findFirst({
           select: {
             id: true,
+            isInvoicePrintEnabled: true,
+            isKotPrintEnabled: true,
             name: true,
             // The users listed with this key's computer who typed its name there.
             users: { select: { userId: true }, where: { tillKeyHash: hash } },
@@ -729,7 +861,7 @@ export class PosService {
     const menus = await this.prisma.restaurantMenu.findMany({
       include: {
         category: { select: { categoryName: true, id: true, sortOrder: true } },
-        item: { select: { itemCode: true, itemName: true, type: true } },
+        item: { select: { itemCode: true, itemName: true, itemType: true, type: true } },
       },
       // Categories in their set order (Item Categories), then each item's place in the menu.
       orderBy: [
@@ -746,11 +878,12 @@ export class PosService {
       },
     });
     const itemIds = menus.map((menu) => menu.itemId);
-    const { held, stock } = await this.counterStock(
+    const { batches, held, stock } = await this.counterStock(
       counter.id,
       itemIds,
       this.prisma,
       await heldForReturn(this.prisma, counter.hospitalId, itemIds),
+      await heldStock(this.prisma, counter.id, now),
     );
 
     return {
@@ -758,8 +891,10 @@ export class PosService {
       items: menus.map((menu) => ({
         // Stock on hold for a return to the vendor: at the counter, not for sale.
         ...(held.get(menu.itemId) ? { held: held.get(menu.itemId) } : {}),
-        availableFrom: menu.availableFrom,
-        availableTo: menu.availableTo,
+        // MRP items sell by the batch scanned off the pack (2026-12-04): the counter's batches.
+        ...(menu.item.itemType === ItemType.MRP ? { batches: batches.get(menu.itemId) ?? [] } : {}),
+        itemType: menu.item.itemType,
+        availableTimes: menu.availableTimes,
         category: menu.category,
         daysOfWeek: menu.daysOfWeek,
         foodType: menu.item.type,
@@ -775,23 +910,52 @@ export class PosService {
         menuItemCode: menu.menuItemCode,
         preparationTimeMinutes: menu.preparationTimeMinutes,
         price: channelPrice(menu, query.channel),
-        stock: stock.get(menu.itemId) ?? null,
+        stock: stockOf(stock, menu.itemId, menu.item.itemType),
       })),
     };
   }
 
   /**
+   * Items a counter has none of to sell now (0 on the till's menu): the kiosk leaves them off, so
+   * no guest pays for what the bill would refuse.
+   */
+  async soldOut(
+    counter: { hospitalId: string; id: string },
+    items: ReadonlyArray<{ itemId: string; itemType: ItemType | null }>,
+  ) {
+    const itemIds = [...new Set(items.map((item) => item.itemId))];
+    const { stock } = await this.counterStock(
+      counter.id,
+      itemIds,
+      this.prisma,
+      await heldForReturn(this.prisma, counter.hospitalId, itemIds),
+      await heldStock(this.prisma, counter.id, new Date()),
+    );
+
+    return new Set(
+      items
+        .filter((item) => stockOf(stock, item.itemId, item.itemType) === 0)
+        .map((item) => item.itemId),
+    );
+  }
+
+  /**
    * Sellable (unexpired) stock per item at a counter; items it keeps no stock of are absent.
-   * Batches `onHold` are left out of it and counted in `held` instead.
+   * Batches `onHold` are left out of it and counted in `held` instead, and what open payments
+   * hold (`forPayments`, by item) comes off it. `batches` lists every
+   * batch the counter holds, earliest expiry first: the till matches a scanned pack against them
+   * and shows the expired ones to send back to the store.
    */
   private async counterStock(
     counterId: string,
     itemIds: string[],
     client: Client,
     onHold = new Set<string>(),
+    forPayments = new Map<string, number>(),
   ) {
-    const today = toDateOnly(siteBusinessDate(new Date()));
+    const today = siteToday();
     const rows = await client.stockBalance.findMany({
+      orderBy: [{ expiryDate: { nulls: 'last', sort: 'asc' } }, { batchNumber: 'asc' }],
       select: { availableQty: true, batchNumber: true, expiryDate: true, itemId: true },
       where: {
         deletedAt: null,
@@ -802,15 +966,42 @@ export class PosService {
     });
     const stock = new Map<string, number>();
     const held = new Map<string, number>();
+    const batches = new Map<string, Map<string, CounterBatch>>();
 
     for (const row of rows) {
-      const qty = !row.expiryDate || row.expiryDate >= today ? toNumber(row.availableQty) : 0;
+      const expired = Boolean(row.expiryDate && row.expiryDate < today);
+      const qty = expired ? 0 : toNumber(row.availableQty);
       const onHoldHere = onHold.has(batchKey(row.itemId, row.batchNumber));
       stock.set(row.itemId, (stock.get(row.itemId) ?? 0) + (onHoldHere ? 0 : qty));
       if (onHoldHere && qty > 0) held.set(row.itemId, (held.get(row.itemId) ?? 0) + qty);
+
+      if (row.batchNumber && toNumber(row.availableQty) > 0) {
+        const expiryDate = row.expiryDate ? row.expiryDate.toISOString().slice(0, 10) : null;
+        const ofItem = batches.get(row.itemId) ?? new Map<string, CounterBatch>();
+        const key = `${row.batchNumber}|${expiryDate ?? ''}`;
+        const batch = ofItem.get(key) ?? {
+          batchNumber: row.batchNumber,
+          expired,
+          expiryDate,
+          held: onHoldHere,
+          qty: 0,
+        };
+        batch.qty += toNumber(row.availableQty);
+        ofItem.set(key, batch);
+        batches.set(row.itemId, ofItem);
+      }
     }
 
-    return { held, stock };
+    for (const [itemId, qty] of forPayments) {
+      const onShelf = stock.get(itemId);
+      if (onShelf !== undefined) stock.set(itemId, Math.max(0, onShelf - qty));
+    }
+
+    return {
+      batches: new Map([...batches].map(([itemId, ofItem]) => [itemId, [...ofItem.values()]])),
+      held,
+      stock,
+    };
   }
 
   async setAvailability(menuId: string, isAvailable: boolean, context: ActorContext) {
@@ -938,7 +1129,7 @@ export class PosService {
 
     const menuIds = [...new Set(dto.lines.map((line) => line.menuId))];
     const menus = await client.restaurantMenu.findMany({
-      include: { item: { select: { hsnCode: true, itemName: true } } },
+      include: { item: { select: { hsnCode: true, itemName: true, itemType: true } } },
       where: {
         deletedAt: null,
         id: { in: menuIds },
@@ -991,12 +1182,63 @@ export class PosService {
     return { employeeCode, isComplimentary, priced, staffDiscount, totals };
   }
 
-  /** What a bill comes to now, for an online payment taken before it is made. */
+  /**
+   * What a bill comes to now, for an online payment taken before it is made. The counter's stock
+   * is checked by the rules the bill takes it by, so no one pays for what it cannot sell (a
+   * `guest` is told in their own words), less what open payments hold. `held` is what the
+   * payment then holds itself: the stock-kept items it sells.
+   */
   async quoteBill(
     counter: Awaited<ReturnType<PosService['findCounter']>>,
     dto: Pick<CreatePosOrderDto, 'channel' | 'employeeCode' | 'lines'>,
-  ) {
-    return (await this.quote(this.prisma, counter, dto, new Date())).totals;
+    { client = this.prisma, guest = false }: { client?: Client; guest?: boolean } = {},
+  ): Promise<{ held: StockHold[]; totals: ReturnType<typeof priceBill> }> {
+    const now = new Date();
+    const { priced, totals } = await this.quote(client, counter, dto, now);
+    const today = toDateOnly(siteBusinessDate(now));
+    const dayClosed = await client.counterDayClose.findFirst({
+      select: { id: true },
+      where: { businessDate: today, counterId: counter.id },
+    });
+    // As the bill dates it: after the counter's day close, the next business day.
+    const businessDate = dayClosed ? new Date(today.getTime() + 86_400_000) : today;
+    const toTake = stockTakes(priced, false);
+    const onHold = await heldForReturn(client, counter.hospitalId, [
+      ...new Set([...toTake.values()].map((entry) => entry.itemId)),
+    ]);
+    // Open payments' holds, and this bill's own lines as they are checked: two lines of one item
+    // (two batches at the till) need both their quantities.
+    const forPayments = await heldStock(client, counter.id, now);
+    const held = new Map<string, number>();
+
+    for (const entry of toTake.values()) {
+      const kept = await this.sellableStock(
+        client,
+        counter,
+        entry,
+        businessDate,
+        onHold,
+        forPayments,
+        guest,
+      );
+      if (!kept) continue;
+      forPayments.set(entry.itemId, (forPayments.get(entry.itemId) ?? 0) + entry.quantity);
+      held.set(entry.itemId, (held.get(entry.itemId) ?? 0) + entry.quantity);
+    }
+
+    return { held: [...held].map(([itemId, quantity]) => ({ itemId, quantity })), totals };
+  }
+
+  /**
+   * Bills at a counter queue on its open shift's lock (createOrder). A payment setting stock aside
+   * takes it too, so a bill and a payment never both count on the same last pack.
+   */
+  async lockCounterStock(tx: Prisma.TransactionClient, counterId: string) {
+    const shift = await tx.counterShift.findFirst({
+      select: { id: true },
+      where: { counterId, status: CounterShiftStatus.OPEN },
+    });
+    if (shift) await lockRow(tx, 'counter_shifts', shift.id);
   }
 
   /**
@@ -1031,6 +1273,12 @@ export class PosService {
 
     if (payment.orderId) {
       throw new ConflictException('This payment is already on another bill.');
+    }
+
+    if (payment.refundedAt) {
+      throw new ConflictException(
+        'This payment was refunded to the guest, so no bill can take it. Take the payment again.',
+      );
     }
 
     if (Math.abs(toNumber(payment.amount) - grandTotal) > 0.005) {
@@ -1120,19 +1368,30 @@ export class PosService {
       dto,
       now,
     );
-    // A person at a till proves the staff discount with the employee's code; QR and kiosk orders
-    // are billed with no actor, their guest's mobile having proved it.
-    if (staffDiscount > 0 && totals.discountTotal > 0 && context.actorId && employeeCode) {
-      await confirmStaffDiscount(
-        tx,
-        { employeeCode, restaurantId: counter.restaurantId, token: dto.employeeToken },
-        true,
-      );
-    }
-
     const online = dto.onlinePaymentId
       ? await this.paidOnline(tx, counter.id, dto.onlinePaymentId, totals.grandTotal, clientOrderId)
       : null;
+
+    // A person at a till proves the staff discount with the employee's code; QR and kiosk orders
+    // are billed with no actor, their guest's mobile having proved it. A payment started with the
+    // discount was proved then: its bill uses that code up, however long the guest took to pay
+    // (or the till to send the bill), so a paid guest is never refused for an expired code.
+    if (staffDiscount > 0 && totals.discountTotal > 0 && context.actorId && employeeCode) {
+      const proved =
+        online?.staffDiscountOtpId &&
+        (await useStaffDiscountOf(tx, online.staffDiscountOtpId, {
+          employeeCode,
+          restaurantId: counter.restaurantId,
+        }));
+
+      if (!proved) {
+        await confirmStaffDiscount(
+          tx,
+          { employeeCode, restaurantId: counter.restaurantId, token: dto.employeeToken },
+          true,
+        );
+      }
+    }
 
     if (!online && !isComplimentary && totals.grandTotal > 0) {
       await this.requireOnlineProof(tx, counter, dto.paymentMode);
@@ -1232,41 +1491,33 @@ export class PosService {
       select: { billNumber: true, id: true },
     });
 
-    const quantityByItem = new Map<string, { name: string; quantity: number }>();
+    // A guest's own QR or kiosk order (no one signed in) cannot scan its packs.
+    const toTake = stockTakes(priced, context.actorId !== undefined);
+    const onHold = await heldForReturn(tx, counter.hospitalId, [
+      ...new Set([...toTake.values()].map((entry) => entry.itemId)),
+    ]);
+    // What open payments hold is not for this bill; the stock its own payment held is.
+    const forPayments = await heldStock(tx, counter.id, now, dto.onlinePaymentId);
 
-    for (const { menu, quantity } of priced) {
-      const entry = quantityByItem.get(menu.itemId);
-      quantityByItem.set(menu.itemId, {
-        name: menu.item.itemName,
-        quantity: (entry?.quantity ?? 0) + quantity,
+    for (const entry of toTake.values()) {
+      await this.takeCounterStock(tx, counter, entry, order.id, businessDate, now, context, {
+        forPayments,
+        onHold,
       });
     }
 
-    const onHold = await heldForReturn(tx, counter.hospitalId, [...quantityByItem.keys()]);
-
-    for (const [itemId, entry] of quantityByItem) {
-      await this.takeCounterStock(
-        tx,
-        counter,
-        itemId,
-        entry,
-        order.id,
-        businessDate,
-        now,
-        context,
-        onHold,
-      );
-    }
-
-    // The payment goes on this bill only, and only once: a second bill with it rolls back here.
+    // The payment goes on this bill only, and only once: a second bill with it, or an admin
+    // marking it refunded meanwhile, rolls this one back here.
     if (online) {
       const { count } = await tx.onlinePayment.updateMany({
         data: { orderId: order.id },
-        where: { id: online.id, orderId: null },
+        where: { id: online.id, orderId: null, refundedAt: null },
       });
 
       if (count === 0) {
-        throw new ConflictException('This payment is already on another bill.');
+        throw new ConflictException(
+          'This payment was just taken by another bill or refunded. Check the bill list.',
+        );
       }
     }
 
@@ -1287,22 +1538,26 @@ export class PosService {
   }
 
   /**
-   * Takes `quantity` of an item from the counter's stock, earliest expiry first, skipping expired
-   * batches and batches on hold for a return to the vendor. A counter that keeps no stock of the
-   * item (no balance rows at all) sells it freely.
+   * What the counter can sell of an entry now, by the rules every bill and every online payment
+   * follow: earliest expiry first, skipping expired batches and batches on hold for a return to
+   * the vendor. A line naming a batch (every MRP line billed at the till) is that batch only. An
+   * MRP item sells only from stock the counter holds; a kitchen item the counter keeps no stock
+   * of (no balance rows at all) sells freely: null. What open payments hold (`forPayments`, by
+   * item, whichever batch they take) is not for sale. Short of the quantity, refused; a `guest`
+   * is told in their own words.
    */
-  private async takeCounterStock(
-    tx: Prisma.TransactionClient,
-    counter: { hospitalId: string; id: string },
-    itemId: string,
-    entry: { name: string; quantity: number },
-    orderId: string,
+  private async sellableStock(
+    client: Client,
+    counter: { id: string },
+    entry: StockTake,
     businessDate: Date,
-    now: Date,
-    context: ActorContext,
     onHold: Set<string>,
+    forPayments: Map<string, number>,
+    guest: boolean,
   ) {
-    const balances = await tx.stockBalance.findMany({
+    const { batchNumber, itemId } = entry;
+    // Every batch of the item: a payment's hold is of the item, not of one batch.
+    const all = await client.stockBalance.findMany({
       orderBy: [
         { expiryDate: { nulls: 'last', sort: 'asc' } },
         { businessDate: { nulls: 'last', sort: 'asc' } },
@@ -1315,22 +1570,83 @@ export class PosService {
         locationType: InventoryLocationType.COUNTER,
       },
     });
+    const balances = batchNumber
+      ? all.filter(
+          (balance) =>
+            balance.batchNumber?.toLowerCase() === batchNumber.toLowerCase() &&
+            (!entry.expiryDate ||
+              balance.expiryDate?.getTime() === new Date(entry.expiryDate).getTime()),
+        )
+      : all;
 
-    if (balances.length === 0) {
-      return;
+    if (balances.length === 0 && batchNumber) {
+      throw new BadRequestException(
+        `Batch ${batchNumber} of ${entry.name} is not at this counter: sell only what is on its shelf.`,
+      );
     }
 
-    const unexpired = balances.filter(
-      (balance) =>
-        (!balance.expiryDate || balance.expiryDate >= businessDate) &&
-        toNumber(balance.availableQty) > 0,
-    );
+    if (balances.length === 0 && !entry.isMrp) {
+      return null;
+    }
+
+    const fresh = (balance: (typeof all)[number]) =>
+      (!balance.expiryDate || balance.expiryDate >= businessDate) &&
+      toNumber(balance.availableQty) > 0;
+    const unexpired = balances.filter(fresh);
     const isHeld = (balance: { batchNumber: string | null }) =>
       onHold.has(batchKey(itemId, balance.batchNumber));
     const qtyOf = (list: typeof balances) =>
       list.reduce((sum, balance) => sum + toNumber(balance.availableQty), 0);
     const sellable = unexpired.filter((balance) => !isHeld(balance));
-    const onHand = qtyOf(sellable);
+    // The item's own sellable stock, less what open payments hold of it.
+    const ofItem = batchNumber
+      ? qtyOf(all.filter((balance) => fresh(balance) && !isHeld(balance)))
+      : qtyOf(sellable);
+    const setAside = Math.min(forPayments.get(itemId) ?? 0, ofItem);
+    const onHand = Math.min(qtyOf(sellable), ofItem - setAside);
+
+    // A guest's QR or kiosk order, before it is paid: the counter's reasons are not theirs.
+    if (guest && onHand < entry.quantity) {
+      throw new BadRequestException(
+        onHand === 0
+          ? `${entry.name} is sold out right now. Please take it off your order.`
+          : `Only ${onHand} ${entry.name} left right now. Please change your order.`,
+      );
+    }
+
+    if (setAside > 0 && ofItem - setAside < entry.quantity) {
+      const label = batchNumber ? `${entry.name} batch ${batchNumber}` : entry.name;
+
+      throw new BadRequestException(
+        `Only ${onHand} of ${label} can be sold at this counter: ${setAside} more ${setAside === 1 ? 'is' : 'are'} set aside for an online payment in progress. Take the rest off the bill.`,
+      );
+    }
+
+    if (batchNumber && onHand < entry.quantity) {
+      const label = `${entry.name} batch ${batchNumber}`;
+      const expired = balances.find(
+        (balance) =>
+          balance.expiryDate &&
+          balance.expiryDate < businessDate &&
+          toNumber(balance.availableQty) > 0,
+      );
+
+      if (onHand === 0 && expired?.expiryDate) {
+        throw new BadRequestException(
+          `${label} expired on ${indiaDate(expired.expiryDate)}: do not sell it; return it to the store.`,
+        );
+      }
+
+      if (onHand === 0 && unexpired.some(isHeld)) {
+        throw new BadRequestException(
+          `${label} is on hold for a return to the vendor: do not sell it.`,
+        );
+      }
+
+      throw new BadRequestException(
+        `Only ${onHand} of ${label} left at this counter; take the rest off the bill.`,
+      );
+    }
 
     if (onHand < entry.quantity) {
       const held = qtyOf(unexpired.filter(isHeld));
@@ -1340,6 +1656,38 @@ export class PosService {
           ? `Only ${onHand} of ${entry.name} can be sold at this counter: ${held} more ${held === 1 ? 'is' : 'are'} on hold for a return to the vendor. Take the rest off the bill.`
           : `Only ${onHand} of ${entry.name} left at this counter; receive more stock or take it off the bill.`,
       );
+    }
+
+    return sellable;
+  }
+
+  /**
+   * Takes `quantity` of an item from the counter's stock, earliest expiry first, by the rules of
+   * sellableStock.
+   */
+  private async takeCounterStock(
+    tx: Prisma.TransactionClient,
+    counter: { hospitalId: string; id: string },
+    entry: StockTake,
+    orderId: string,
+    businessDate: Date,
+    now: Date,
+    context: ActorContext,
+    { forPayments, onHold }: { forPayments: Map<string, number>; onHold: Set<string> },
+  ) {
+    const { itemId } = entry;
+    const sellable = await this.sellableStock(
+      tx,
+      counter,
+      entry,
+      businessDate,
+      onHold,
+      forPayments,
+      false,
+    );
+
+    if (!sellable) {
+      return;
     }
 
     let remaining = entry.quantity;
@@ -1626,7 +1974,7 @@ export class PosService {
         // meanwhile got there first, and nothing is collected.
         const linked = await tx.onlinePayment.updateMany({
           data: { orderId: id },
-          where: { id: online.id, orderId: null },
+          where: { id: online.id, orderId: null, refundedAt: null },
         });
 
         if (linked.count === 0) {
@@ -1929,55 +2277,35 @@ export class PosService {
    */
   async cancel(id: string, dto: CancelPosOrderDto, context: ActorContext) {
     await this.prisma.$transaction(async (tx) => {
-      const order = await tx.restaurantOrder.findFirst({
-        select: {
-          businessDate: true,
-          collectedShiftId: true,
-          counterId: true,
-          hospitalId: true,
-          id: true,
-          shiftId: true,
-          status: true,
-        },
+      const found = await tx.restaurantOrder.findFirst({
+        select: countedSelect,
         where: { id, source: OrderSource.COUNTER },
       });
 
-      if (!order) {
+      if (!found) {
         throw new NotFoundException('Bill not found.');
       }
 
-      // Taken before the checks below: closing the day holds the counter's lock and ending a
-      // shift its shift's, so a cancel racing either lands first or then sees it done.
-      if (order.counterId) await lockRow(tx, 'counters', order.counterId);
-      if (order.shiftId) await lockRow(tx, 'counter_shifts', order.shiftId);
-      await lockRow(tx, 'restaurant_orders', id);
+      // Taken before the checks below, so a day close, a shift's end or its approval racing this
+      // cancel lands first, and is seen, or after it.
+      const order = await lockBill(tx, found);
+      const final = await billFinality(tx, order);
 
-      // A closed day's takings are final.
-      if (
-        order.counterId &&
-        order.businessDate &&
-        (await tx.counterDayClose.findFirst({
-          select: { id: true },
-          where: { businessDate: order.businessDate, counterId: order.counterId },
-        }))
-      ) {
+      // A closed day's takings are final, as are a day sent to the ERP and an approved shift's
+      // money (the shift it was billed in, and the one a Pay later payment was collected in).
+      if (final.dayClosed) {
         throw new ConflictException(
           'This bill’s day is closed at its counter, so it can no longer be cancelled.',
         );
       }
 
-      // An approved shift's money is final, like a closed day's: the shift it was billed in, and
-      // the one a Pay later bill's payment was collected in.
-      const shiftIds = [order.shiftId, order.collectedShiftId].filter(
-        (shiftId): shiftId is string => Boolean(shiftId),
-      );
-      if (
-        shiftIds.length &&
-        (await tx.shiftReconciliation.findFirst({
-          select: { id: true },
-          where: { shiftId: { in: shiftIds }, status: ShiftReconciliationStatus.APPROVED },
-        }))
-      ) {
+      if (final.erpSent) {
+        throw new ConflictException(
+          'This bill’s day has been sent to the ERP, so it can no longer be cancelled.',
+        );
+      }
+
+      if (final.shiftApproved) {
         throw new ConflictException(
           'This bill’s shift is approved, so it can no longer be cancelled.',
         );
@@ -2000,13 +2328,11 @@ export class PosService {
         );
       }
 
-      const current = await tx.restaurantOrder.findUniqueOrThrow({
-        select: { status: true },
-        where: { id },
-      });
+      const current = order;
+      const refused = tillCancelRefusal(current.status);
 
-      if (current.status === OrderStatus.CANCELLED) {
-        throw new ConflictException('This bill is already cancelled.');
+      if (refused) {
+        throw new ConflictException(refused);
       }
 
       const now = new Date();
@@ -2094,10 +2420,25 @@ export class PosService {
           cancelReason: dto.reason.trim(),
           cancelledAt: now,
           status: OrderStatus.CANCELLED,
+          // Nothing left to take to the guest: off its steward, and off "couldn't deliver".
+          stewardAssignedAt: null,
+          stewardId: null,
+          stewardMachineId: null,
+          undeliveredAt: null,
+          undeliveredBy: null,
+          undeliveredReason: null,
           updatedBy: context.actorId,
         },
         where: { id },
       });
+      // Paid online, its payment is owed back to the guest now (worked out from the payment and
+      // this bill: Orders & reports, Refunds). A guest's QR or kiosk order says so on their page.
+      await tx.qrOrder.updateMany({
+        data: { failureReason: billCancelled, status: QrOrderStatus.PAID_NOT_BILLED },
+        where: { billedOrderId: id, status: QrOrderStatus.BILLED },
+      });
+      // Its ended shift's figures, and its closed day's, count it as cancelled now.
+      await recountFrozen(tx, order);
       await this.auditLog.record(
         {
           action: 'CANCEL',

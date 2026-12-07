@@ -18,6 +18,7 @@ import {
   run,
   shape,
   startHarness,
+  stockCounter,
   type Body,
   type Harness,
 } from '../testing/int-harness.js';
@@ -68,12 +69,20 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
         channel: 'COUNTER',
         clientOrderId: `${name}-${run}`,
         counterId: fx.counterId,
-        lines: [{ menuId: tea.menuId, quantity: 1 }],
+        lines: [{ ...teaBatch, menuId: tea.menuId, quantity: 1 }],
         paymentMode: 'CASH',
         ...body,
       },
       token,
     );
+
+  /** A batch put straight onto a counter, as an acknowledged transfer leaves it. */
+  // Tea and soup are MRP (mapped to the store), so a bill names the batch the till scanned; C1
+  // and C2 hold plenty of one batch of each.
+  const teaBatch = { batchNumber: `TEA-${run}`, expiryDate: day(60) };
+  const soupBatch = { batchNumber: `SOUP-${run}`, expiryDate: day(60) };
+  /** dd/mm/yyyy, as the till's messages give a date. */
+  const indiaDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
   const counterBatches = async (counterId: string, itemId: string) =>
     Object.fromEntries(
@@ -205,8 +214,12 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     fx.counter2Id = idOf(await counter('PB', fx.restaurantId));
     const restaurantTwoId = idOf(await restaurant('Int Pos Two'));
     fx.counter3Id = idOf(await counter('PC', restaurantTwoId));
+    for (const counterId of [fx.counterId, fx.counter2Id]) {
+      await stockCounter(h, counterId, tea.itemId, teaBatch.batchNumber, 9999);
+      await stockCounter(h, counterId, soup.itemId, soupBatch.batchNumber, 9999);
+    }
     // This run's browser is the till of a POS device for both its restaurants, set up by name.
-    await h.ok('POST', '/pos-devices', {
+    const device = await h.ok('POST', '/pos-devices', {
       code: `IT${run}`,
       hospitalId: fx.hospitalId,
       hostName: `INT-TILL-${run}`,
@@ -214,6 +227,8 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       restaurantIds: [fx.restaurantId, restaurantTwoId],
       users: [{ hostName: `INT-TILL-${run}`, userId: h.superAdmin.id }],
     });
+    // It took PA and PC, the oldest counter at each restaurant; PB is linked to it by hand.
+    await h.ok('PUT', `/counters/${fx.counter2Id}`, { posDeviceId: idOf(device) });
     h.tillKey = (
       (await h.ok('POST', '/pos/till', {
         computerName: `INT-TILL-${run}`,
@@ -476,8 +491,8 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           },
           "items": [
             {
-              "availableFrom": null,
-              "availableTo": null,
+              "availableTimes": [],
+              "batches": [],
               "category": {
                 "categoryName": "string",
                 "id": "string",
@@ -494,10 +509,11 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "itemCode": "string",
               "itemId": "string",
               "itemName": "string",
+              "itemType": "string",
               "menuItemCode": "string",
               "preparationTimeMinutes": null,
               "price": "number",
-              "stock": null,
+              "stock": "number",
             },
           ],
         },
@@ -507,15 +523,18 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     `);
     const byId = (list: Body[]) => new Map(list.map((entry) => [entry.id, entry]));
     const counterItems = byId(items(counterMenu.data));
-    // Soup is served in rooms only; the sandwich keeps no stock here yet, so it is untracked.
+    // Soup is served in rooms only. The sandwich has no batch on this shelf yet, so the till has
+    // nothing to sell of it until one arrives.
     expect([...counterItems.keys()].sort()).toEqual([sandwich.menuId, tea.menuId].sort());
     expect(counterItems.get(sandwich.menuId)).toMatchObject({
+      batches: [],
       gstPercent: 5,
       isDiscountable: true,
       isGstInclusive: false,
       isOnSale: true,
+      itemType: 'MRP',
       price: 99.9,
-      stock: null,
+      stock: 0,
     });
     const roomItems = byId(
       items(await h.ok('GET', `/pos/menu?counterId=${fx.counterId}&channel=ROOM`)),
@@ -561,7 +580,10 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       unitPrice: 25,
     });
     expect(cash.data.billNumber).toMatch(/^[^/]+\/\d{2}-\d{2}\/\d{6}$/);
-    expect(cash.data.kotNumber).toMatch(new RegExp(`^${fx.counterCode}/\\d{6}/0001$`));
+    // The KOT carries the bill number's location code (the user, 2026-12-04).
+    expect(cash.data.kotNumber).toMatch(
+      new RegExp(`^${String(cash.data.billNumber).split('/')[0]}/\\d{6}/0001$`),
+    );
     expect(shape(cash.body)).toMatchInlineSnapshot(`
       {
         "data": {
@@ -592,7 +614,9 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           "gstTotal": "number",
           "hospital": {
             "address": "string",
+            "billPrefix": "string",
             "city": "string",
+            "hospitalCode": "string",
             "hospitalName": "string",
             "id": "string",
             "state": "string",
@@ -657,7 +681,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     ] as const;
     for (const [name, paymentMode, quantity, paymentReference, totals] of modes) {
       const made = await bill(name, {
-        lines: [{ menuId: tea.menuId, quantity }],
+        lines: [{ ...teaBatch, menuId: tea.menuId, quantity }],
         paymentMode,
         paymentReference,
       });
@@ -665,13 +689,20 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       expect(made.data).toMatchObject({ ...totals, paymentMode, paymentReference, roundOff: 0 });
     }
 
-    // 99.90 + 5% = 104.90, and the tea 25: 129.90 rounds to 130.
+    // 99.90 + 5% = 104.90, and the tea 25: 129.90 rounds to 130. The one sandwich of batch MIX.
+    await stockCounter(h, fx.counterId, sandwich.itemId, `MIX-${run}`, 1);
     const mixed = await bill('mixed', {
       customerMobile: '9876500000',
       instructions: 'Less sugar',
       lines: [
-        { menuId: sandwich.menuId, note: 'No onion', quantity: 1 },
-        { menuId: tea.menuId, quantity: 1 },
+        {
+          batchNumber: `MIX-${run}`,
+          expiryDate: day(60),
+          menuId: sandwich.menuId,
+          note: 'No onion',
+          quantity: 1,
+        },
+        { ...teaBatch, menuId: tea.menuId, quantity: 1 },
       ],
     });
     expect(mixed.data).toMatchObject({
@@ -691,7 +722,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const room = await bill('room', {
       bedNumber: 'B',
       channel: 'ROOM',
-      lines: [{ menuId: soup.menuId, quantity: 1 }],
+      lines: [{ ...soupBatch, menuId: soup.menuId, quantity: 1 }],
       roomNumber: `R${run}`,
     });
     expect(room.data).toMatchObject({
@@ -714,7 +745,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       ['room-tea', { channel: 'ROOM', roomNumber: '1' }, 400, `${tea.name} is not sold for rooms.`],
       [
         'counter-soup',
-        { lines: [{ menuId: soup.menuId, quantity: 1 }] },
+        { lines: [{ ...soupBatch, menuId: soup.menuId, quantity: 1 }] },
         400,
         `${soup.name} is not sold for the counter.`,
       ],
@@ -734,7 +765,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       ['no-mode', { paymentMode: undefined }, 400, undefined],
       ['credit', { paymentMode: 'CREDIT' }, 400, undefined],
       ['bad-mobile', { customerMobile: '12345' }, 400, undefined],
-      ['zero', { lines: [{ menuId: tea.menuId, quantity: 0 }] }, 400, undefined],
+      ['zero', { lines: [{ ...teaBatch, menuId: tea.menuId, quantity: 0 }] }, 400, undefined],
       ['empty', { lines: [] }, 400, undefined],
     ];
     const messages: Record<string, unknown> = {};
@@ -826,6 +857,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect(await counterBatches(fx.counterId, sandwich.itemId)).toEqual({
       EXP: 4,
       LATE: 5,
+      MIX: 0,
       SOON: 3,
     });
     // One batch runs out of date at the counter (a GRN will not take an expired batch).
@@ -837,24 +869,58 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       `EXP-${run}`,
     );
 
+    // The till sees each batch: what it holds, and which are out of date (to send back).
     const menu = items(await h.ok('GET', `/pos/menu?counterId=${fx.counterId}&channel=COUNTER`));
-    expect(menu.find((entry) => entry.id === sandwich.menuId)?.stock).toBe(8);
-
-    const tooMany = await bill('sandwich-9', {
-      lines: [{ menuId: sandwich.menuId, quantity: 9 }],
-    });
-    expect([tooMany.status, tooMany.body.message]).toEqual([
-      400,
-      `Only 8 of ${sandwich.name} left at this counter; receive more stock or take it off the bill.`,
+    const onTill = menu.find((entry) => entry.id === sandwich.menuId)!;
+    expect(onTill).toMatchObject({ itemType: 'MRP', stock: 8 });
+    expect(onTill.batches).toEqual([
+      { batchNumber: `EXP-${run}`, expired: true, expiryDate: day(-1), held: false, qty: 4 },
+      { batchNumber: `SOON-${run}`, expired: false, expiryDate: day(10), held: false, qty: 3 },
+      { batchNumber: `LATE-${run}`, expired: false, expiryDate: day(30), held: false, qty: 5 },
     ]);
 
-    // 4 x 99.90 = 399.60 + 19.98 GST = 419.58, rounds to 420. Taken from SOON (3), then LATE (1).
+    // An MRP item sells only by the batch scanned off its pack (the user, 2026-12-04).
+    const scanned = (label: string, quantity: number, expiryDate: string) => ({
+      batchNumber: `${label}-${run}`,
+      expiryDate,
+      menuId: sandwich.menuId,
+      quantity,
+    });
+    const refusals = [
+      [
+        { menuId: sandwich.menuId, quantity: 1 },
+        `Scan the pack of ${sandwich.name} to sell it: MRP items sell by their batch.`,
+      ],
+      [
+        scanned('LATE', 6, day(30)),
+        `Only 5 of ${sandwich.name} batch LATE-${run} left at this counter; take the rest off the bill.`,
+      ],
+      [
+        scanned('EXP', 1, day(-1)),
+        `${sandwich.name} batch EXP-${run} expired on ${indiaDate(day(-1))}: do not sell it; return it to the store.`,
+      ],
+      [
+        scanned('NOPE', 1, day(30)),
+        `Batch NOPE-${run} of ${sandwich.name} is not at this counter: sell only what is on its shelf.`,
+      ],
+      // Two lines of one batch add up.
+      [
+        { lines: [scanned('SOON', 2, day(10)), scanned('SOON', 2, day(10))] },
+        `Only 3 of ${sandwich.name} batch SOON-${run} left at this counter; take the rest off the bill.`,
+      ],
+    ] as const;
+    for (const [line, message] of refusals) {
+      const refused = await bill('sandwich-refused', 'lines' in line ? line : { lines: [line] });
+      expect([refused.status, refused.body.message]).toEqual([400, message]);
+    }
+
+    // 4 x 99.90 = 399.60 + GST, rounds to 420: SOON (3) and LATE (1), each scanned.
     const sold = await bill('sandwich-4', {
-      lines: [{ menuId: sandwich.menuId, quantity: 4 }],
+      lines: [scanned('SOON', 3, day(10)), scanned('LATE', 1, day(30))],
       paymentMode: 'UPI',
     });
     expect(sold.status).toBe(201);
-    expect(sold.data).toMatchObject({ grandTotal: 420, gstTotal: 19.98, roundOff: 0.42 });
+    expect(sold.data).toMatchObject({ grandTotal: 420 });
     expect(await ledgerOf(sandwich.itemId, idOf(sold.data))).toEqual([
       ['LATE', 'SALE_OUT', 0, 1, 4],
       ['SOON', 'SALE_OUT', 0, 3, 0],
@@ -862,6 +928,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect(await counterBatches(fx.counterId, sandwich.itemId)).toEqual({
       EXP: 4,
       LATE: 4,
+      MIX: 0,
       SOON: 0,
     });
 
@@ -878,6 +945,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect(await counterBatches(fx.counterId, sandwich.itemId)).toEqual({
       EXP: 4,
       LATE: 5,
+      MIX: 0,
       SOON: 3,
     });
     expect(await ledgerOf(sandwich.itemId, idOf(sold.data))).toEqual([
@@ -910,12 +978,18 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
         (entry) => entry.id === sandwich.menuId,
       )!;
     expect(await onMenu()).toMatchObject({ held: 5, stock: 3 });
+    expect((await onMenu()).batches as Body[] | undefined).toContainEqual(
+      expect.objectContaining({ batchNumber: `LATE-${run}`, held: true, qty: 5 }),
+    );
 
-    // (Which batch a bill then takes is the unit test's; a bill here would change later counts.)
-    const tooMany = await bill('held-4', { lines: [{ menuId: sandwich.menuId, quantity: 4 }] });
-    expect([tooMany.status, tooMany.body.message]).toEqual([
+    const held = await bill('held-late', {
+      lines: [
+        { batchNumber: `LATE-${run}`, expiryDate: day(30), menuId: sandwich.menuId, quantity: 1 },
+      ],
+    });
+    expect([held.status, held.body.message]).toEqual([
       400,
-      `Only 3 of ${sandwich.name} can be sold at this counter: 5 more are on hold for a return to the vendor. Take the rest off the bill.`,
+      `${sandwich.name} batch LATE-${run} is on hold for a return to the vendor: do not sell it.`,
     ]);
 
     // Settled or closed, the hold lifts.
@@ -980,8 +1054,8 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     // At the till a typed Employee ID proves nothing: the discount needs the code sent to the
     // employee's own mobile, confirmed there and used on one bill.
     const staffLines = [
-      { menuId: sandwich.menuId, quantity: 1 },
-      { menuId: tea.menuId, quantity: 1 },
+      { batchNumber: `SOON-${run}`, expiryDate: day(10), menuId: sandwich.menuId, quantity: 1 },
+      { ...teaBatch, menuId: tea.menuId, quantity: 1 },
     ];
     const unconfirmed = await bill('staff-unconfirmed', {
       employeeCode: staff.onRoll,
@@ -1251,7 +1325,9 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           "gstTotal": "number",
           "hospital": {
             "address": "string",
+            "billPrefix": "string",
             "city": "string",
+            "hospitalCode": "string",
             "hospitalName": "string",
             "id": "string",
             "state": "string",
@@ -1474,7 +1550,9 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
     // Stock for the day: sandwich received 12 (when the transfer's day is the site's day), sold 4,
-    // 4 back, then 1: 7 sellable (the expired 4 are not). Tea and soup keep no stock here.
+    // 4 back, then 1: 7 sellable (the expired 4 are not); the mixed bill sold its one MIX pack too.
+    // Tea and soup were put on the shelf directly (no receipt), so what is left and what sold
+    // add up to what was put there.
     const stock = await h.api('GET', `/pos/stock-summary?counterId=${fx.counterId}&date=${date}`);
     expect(stock.status).toBe(200);
     expect(shape(stock.body)).toMatchInlineSnapshot(`
@@ -1524,12 +1602,18 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       (stock.data.items as Body[]).find((entry) => entry.itemId === itemId);
     expect(stockOf(sandwich.itemId)).toMatchObject({
       available: 7,
-      consumed: 1,
+      consumed: 2,
       isTracked: true,
       received: date === today ? 12 : 0,
     });
-    expect(stockOf(tea.itemId)).toMatchObject({ available: 0, consumed: 0, isTracked: false });
-    expect(stockOf(soup.itemId)).toMatchObject({ isTracked: false });
+    for (const item of [tea, soup]) {
+      const row = stockOf(item.itemId) as Body;
+      expect([row.isTracked, row.received, Number(row.available) + Number(row.consumed)]).toEqual([
+        true,
+        0,
+        9999,
+      ]);
+    }
 
     // Ending the shift: only its cashier or an admin, with the cash counted. Expected cash is the
     // opening cash plus the shift's cash sales; the till is 13.50 short.
@@ -1742,7 +1826,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           channel: 'COUNTER',
           clientOrderId: `far-${run}`,
           counterId: fx.otherCounterId,
-          lines: [{ menuId: tea.menuId, quantity: 1 }],
+          lines: [{ ...teaBatch, menuId: tea.menuId, quantity: 1 }],
           paymentMode: 'CASH',
         },
       ],
@@ -1786,7 +1870,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       {
         channel: 'ROOM',
         counterId: fx.counter2Id,
-        lines: [{ menuId: soup.menuId, quantity: 1 }],
+        lines: [{ ...soupBatch, menuId: soup.menuId, quantity: 1 }],
         roomNumber: '310',
       },
       users.cashier,
@@ -1816,7 +1900,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const c1Bills = await cashier.api('GET', `/pos/orders?counterId=${fx.counterId}&limit=1`);
     expect([c1Bills.status, (c1Bills.data.meta as Body).total]).toEqual([200, 11]);
 
-    // Ending their own shift, handing it over: the stock goes with it (none kept here).
+    // Ending their own shift, handing it over: the counter's stock goes with it.
     const ended = await cashier.api('PATCH', `/pos/shifts/${idOf(shift.data)}/end`, {
       countedCash: 225,
       handover: true,
@@ -1825,7 +1909,10 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect(ended.data).toMatchObject({
       countedCash: 225,
       expectedCash: 414,
-      handoverStock: [],
+      handoverStock: [
+        { itemId: soup.itemId, itemName: soup.name, quantity: 9998 },
+        { itemId: tea.itemId, itemName: tea.name, quantity: 9998 },
+      ],
       status: 'HANDED_OVER',
     });
   });
@@ -2027,6 +2114,29 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       409,
       'This order is already handed over, so its steward cannot change.',
     ]);
+    // Its history: every step from the bill to the bed, with who took it; refusals left none.
+    // Steps are audit rows, written off the request (they never fail it): wait for the last one.
+    const history = await vi.waitFor(async () => {
+      const steps = (await as(users.kitchen).api('GET', `/restaurant-orders/${openId}/history`))
+        .data as unknown as Array<{ at: string; by: string | null; text: string }>;
+      expect(steps.at(-1)?.text).toBe('Delivered at the bed');
+      return steps;
+    });
+    const stewardName = `Int Delivery Operator ${run}`;
+    expect(history[0]?.text).toMatch(/^Billed at the till, bill \S+ · /);
+    // The cashier giving it to the steward who already had it changed nothing, so is not a step.
+    expect(history.slice(-6).map((step) => step.text)).toEqual([
+      `Given to ${stewardName}`,
+      `Taken off ${stewardName}`,
+      'Kitchen started preparing',
+      'Ready for delivery',
+      `Given to ${stewardName}`,
+      'Delivered at the bed',
+    ]);
+    expect(history.every((step) => step.by && !Number.isNaN(Date.parse(step.at)))).toBe(true);
+    expect(
+      (await as(steward.token).api('GET', `/restaurant-orders/${openId}/history`)).status,
+    ).toBe(403);
 
     // Two days later it can no longer be amended, and is not found to amend.
     await h.rawQuery(

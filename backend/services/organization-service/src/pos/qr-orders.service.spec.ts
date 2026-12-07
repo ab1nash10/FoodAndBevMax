@@ -634,7 +634,7 @@ test("a phone order on Razorpay is paid in Razorpay's checkout on the page, the 
     prefill: { contact: '+919876543210', name: 'Asha Rao' },
   });
 
-  // A payment link (the kiosk's, or PayU's) has no checkout on the page: its page opens.
+  // A payment link (PayU's) has no checkout on the page: its page opens.
   const linked = await setUp().service.createOrder('restaurant-1', 'token', {
     ...order,
     channel: 'COUNTER',
@@ -667,6 +667,9 @@ test("a kiosk order needs the guest signed in for it; an employee's mobile gets 
   assert.equal(payments[0]?.customerName, 'Asha Rao');
   assert.equal(payments[0]?.customerMobile, '9876543210');
   assert.equal(payments[0]?.employeeCode, 'E100');
+  // Razorpay: paid in its checkout on the guest's phone, their name and number filled in (its
+  // link page asked for the mobile again).
+  assert.equal(payments[0]?.embedded, true);
 });
 
 test('guessing the guest code in parallel gets no more than five tries', async () => {
@@ -831,16 +834,22 @@ test("the sweeper settles what the guest's page left: oldest first, a batch at a
   const query = queries[0]?.waiting as {
     orderBy: unknown;
     take: number;
-    where: { createdAt: { gte: Date; lt: Date }; status: string };
+    where: {
+      createdAt: { lt: Date };
+      OR: [{ createdAt: { gte: Date } }, { updatedAt: { lt: Date } }];
+      status: string;
+    };
   };
   const between = (at: Date, ago: number) =>
     at.valueOf() >= before - ago && at.valueOf() <= after - ago;
   assert.deepEqual(query.orderBy, { createdAt: 'asc' });
   assert.equal(query.take, 20);
   assert.equal(query.where.status, 'AWAITING_PAYMENT');
-  // Left to the guest's own page for 90 seconds; not looked at again after a day.
+  // Left to the guest's own page for 90 seconds; every run for a day, then once an hour: one the
+  // gateway would not settle is never left waiting for good.
   assert.ok(between(query.where.createdAt.lt, 90_000));
-  assert.ok(between(query.where.createdAt.gte, 24 * 60 * 60_000));
+  assert.ok(between(query.where.OR[0].createdAt.gte, 24 * 60 * 60_000));
+  assert.ok(between(query.where.OR[1].updatedAt.lt, 60 * 60_000));
 
   // Asked as status() asks; still unpaid after 3 minutes, let go as the kiosk's Cancel does.
   assert.deepEqual(asked, [
@@ -859,6 +868,22 @@ test("the sweeper settles what the guest's page left: oldest first, a batch at a
       ['paid', 'BILLED'],
       ['lapsed', 'CLOSED'],
       ['stale', 'CLOSED'],
+    ],
+  );
+});
+
+test('an order still waiting a day on is asked again, and stamped to be asked in an hour', async () => {
+  const { asked, writes, service } = settling([waiting('old', 25 * 60)], { old: 'CANCELLED' });
+
+  await service.sweep();
+
+  assert.deepEqual(asked, ['cancel payment-old']);
+  // Stamped first (so a gateway still failing leaves it for an hour), then let go as unpaid.
+  assert.deepEqual(
+    writes.map(({ data, where }) => [where.id, data.status ?? 'stamped']),
+    [
+      ['old', 'stamped'],
+      ['old', 'CLOSED'],
     ],
   );
 });

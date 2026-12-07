@@ -87,6 +87,23 @@ export class PosOrderLineDto {
   @IsString()
   @MaxLength(200)
   note?: string;
+
+  @ApiPropertyOptional({
+    description: 'MRP items: the batch scanned off the pack. The bill sells from that batch only.',
+    maxLength: 100,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  batchNumber?: string;
+
+  @ApiPropertyOptional({
+    description: 'The scanned batch’s expiry, YYYY-MM-DD.',
+    example: '2027-10-26',
+  })
+  @IsOptional()
+  @IsDateString({ strict: true })
+  expiryDate?: string;
 }
 
 export class CreatePosOrderDto {

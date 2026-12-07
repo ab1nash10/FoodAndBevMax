@@ -6,10 +6,23 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { OrderChannel, OrderSource, OrderStatus, Prisma, UserStatus } from '@prisma/client';
+import { ConfigService } from '@nestjs/config';
+import {
+  OrderChannel,
+  OrderSource,
+  OrderStatus,
+  PaymentMode,
+  Prisma,
+  UserStatus,
+} from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import { AuditLogService } from '../common/audit/audit-log.service';
+import { toNumber } from '../common/values';
+// The helpers only: pos.service imports this file, so no POS service is imported here.
+import { cardMachinesAt, plutusBaseUrl } from '../pos/online-payment-providers';
 import { istDay } from '../dashboard/service-day';
+import { modeLabels } from '../order-reports/order-report';
+import { erpUnit } from '../reports/erp-journal';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { ActorContext } from '../common/request-context';
 import { boardSchedule } from './board-schedule';
@@ -27,6 +40,16 @@ export const NEXT_STATUSES: Record<OrderStatus, OrderStatus[]> = {
   PREPARING: [OrderStatus.READY, OrderStatus.CANCELLED],
   READY: [OrderStatus.COLLECTED, OrderStatus.PREPARING],
 };
+
+/**
+ * Who may cancel an order, in one place. The kitchen, or the channel that sent it, only before it
+ * is ready: NEXT_STATUSES above (setStatus, pushOrder). A counter bill only at the till
+ * (PosService.cancel), with a reason that restocks the counter, at any status but cancelled: one
+ * already handed over is a refund.
+ */
+export function tillCancelRefusal(status: OrderStatus): string | null {
+  return status === OrderStatus.CANCELLED ? 'This bill is already cancelled.' : null;
+}
 
 const orderSelect = {
   bedNumber: true,
@@ -47,9 +70,17 @@ const orderSelect = {
 /** The kitchen screen's: also who is taking it to the guest. Not for senders or the board. */
 const kitchenSelect = {
   ...orderSelect,
+  // A Pay later bill still due goes to its steward with a Pine Labs machine to collect it on.
+  collectedAt: true,
+  paymentMode: true,
   stewardId: true,
+  stewardMachineId: true,
   undeliveredReason: true,
 } satisfies Prisma.RestaurantOrderSelect;
+
+/** A Pay later bill whose payment is still to be taken. */
+const isDue = (bill: { collectedAt: Date | null; paymentMode: PaymentMode | null }) =>
+  bill.paymentMode === PaymentMode.PAY_LATER && !bill.collectedAt;
 
 // ponytail: stewards are found by this role's name; give them a permission of their own if roles
 // start being renamed.
@@ -87,12 +118,48 @@ function activeSince(): Date {
   return new Date(Date.now() - ACTIVE_WINDOW_MS);
 }
 
+/** How far back the kitchen printer looks: an older order is no longer news to the kitchen. */
+const KITCHEN_TICKET_WINDOW_MS = 60 * 60_000;
+
+/**
+ * The kitchen ticket's number: the location's short code (as its bill numbers have it), the
+ * business day and the order, e.g. PPG/261203/0001 (the user, 2026-12-04). Order numbers count
+ * per counter, so two counters' KOTs may share one; the KOT's POS line tells them apart.
+ */
+export function kotNumber(order: {
+  businessDate: Date | null;
+  hospital: Parameters<typeof erpUnit>[0];
+  orderNumber: string;
+}): string {
+  const day = order.businessDate?.toISOString().slice(2, 10).replaceAll('-', '') ?? '';
+
+  return `${erpUnit(order.hospital)}/${day}/${order.orderNumber}`;
+}
+
+/** An order's stored kitchen list ([{ name, quantity, note? }]) as KOT lines. */
+function kitchenLines(items: Prisma.JsonValue) {
+  return (Array.isArray(items) ? items : []).flatMap((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const { name, note, quantity } = item;
+
+    return typeof name === 'string' && typeof quantity === 'number'
+      ? [{ itemName: name, note: typeof note === 'string' ? note : null, quantity }]
+      : [];
+  });
+}
+
 @Injectable()
 export class RestaurantOrdersService {
+  /** Pine Labs' Plutus Cloud API; unset, stewards get no machine (the till collects Pay later). */
+  private readonly plutusUrl: string;
+
   constructor(
     private readonly auditLog: AuditLogService,
     private readonly prisma: PrismaService,
-  ) {}
+    config?: ConfigService,
+  ) {
+    this.plutusUrl = config ? plutusBaseUrl(config) : '';
+  }
 
   /**
    * Any channel sends an order. A POS device's key sends for the restaurants mapped to that
@@ -142,32 +209,57 @@ export class RestaurantOrdersService {
       dto.status === OrderStatus.CANCELLED && existing?.status !== OrderStatus.CANCELLED
         ? new Date()
         : undefined;
+    const update = {
+      ...details,
+      cancelledAt,
+      orderNumber: dto.orderNumber.trim(),
+      ...(dto.items ? { items } : {}),
+      ...(dto.status ? { status: dto.status } : {}),
+    };
 
-    // A resend never moves the kitchen's progress back; only a cancel changes the status.
-    const saved = await this.prisma.restaurantOrder.upsert({
-      create: {
-        ...details,
-        cancelledAt,
-        externalOrderId,
-        hospitalId: sender.restaurant.hospitalId,
-        items,
-        orderNumber: dto.orderNumber.trim(),
-        posDeviceId: sender.posDeviceId,
-        restaurantId: sender.restaurant.id,
-        senderId: sender.id,
-        source: sender.posDeviceId ? OrderSource.POS : (dto.source ?? OrderSource.OTHER),
-        status: dto.status ?? OrderStatus.PLACED,
-      },
-      select: orderSelect,
-      update: {
-        ...details,
-        cancelledAt,
-        orderNumber: dto.orderNumber.trim(),
-        ...(dto.items ? { items } : {}),
-        ...(dto.status ? { status: dto.status } : {}),
-      },
-      where,
-    });
+    // A status from the channel moves the order only from the status just checked: the kitchen
+    // marking it ready (or handed over) meanwhile is not overwritten by a cancel.
+    if (existing && dto.status) {
+      const { count } = await this.prisma.restaurantOrder.updateMany({
+        data: update,
+        where: {
+          externalOrderId,
+          senderId: sender.id,
+          status: existing.status,
+        },
+      });
+
+      if (count === 0) {
+        throw new ConflictException(
+          'The kitchen just updated this order. Read it again and send the change again.',
+        );
+      }
+    }
+
+    // A resend never moves the kitchen's progress back; only a status sent with it changes it.
+    const saved =
+      existing && dto.status
+        ? await this.prisma.restaurantOrder.findUniqueOrThrow({ select: orderSelect, where })
+        : await this.prisma.restaurantOrder.upsert({
+            create: {
+              ...details,
+              cancelledAt,
+              externalOrderId,
+              hospitalId: sender.restaurant.hospitalId,
+              items,
+              orderNumber: dto.orderNumber.trim(),
+              posDeviceId: sender.posDeviceId,
+              restaurantId: sender.restaurant.id,
+              senderId: sender.id,
+              source: sender.posDeviceId ? OrderSource.POS : (dto.source ?? OrderSource.OTHER),
+              status: dto.status ?? OrderStatus.PLACED,
+            },
+            select: orderSelect,
+            // Sent without a status, a resend changes the details only. With one, the order did
+            // not exist a moment ago: one sent at the same moment keeps its status.
+            update: dto.status ? { ...update, cancelledAt: undefined, status: undefined } : update,
+            where,
+          });
 
     // Sent by a POS or channel with its order key: no signed-in actor.
     await this.auditLog.record({
@@ -281,10 +373,43 @@ export class RestaurantOrdersService {
     });
   }
 
-  /** Gives an order to a steward (or, with null, takes it off them) until it is handed over. */
-  async setSteward(id: string, stewardId: string | null, context: ActorContext) {
+  /** The Pine Labs machines a restaurant's stewards may carry: its location's, set up, by name. */
+  async stewardMachines(restaurantId: string) {
+    const restaurant = await this.prisma.restaurant.findFirst({
+      select: { hospitalId: true },
+      where: { id: restaurantId },
+    });
+
+    if (!restaurant) throw new NotFoundException('Restaurant not found');
+
+    return cardMachinesAt(this.prisma, this.plutusUrl, restaurant.hospitalId);
+  }
+
+  /**
+   * Gives an order to a steward (or, with null, takes it off them) until it is handed over. A
+   * Pay later bill still due goes with the Pine Labs machine they collect it on at the bed, where
+   * the location has one set up; where it has none, the till collects it as before.
+   */
+  async setSteward(
+    id: string,
+    stewardId: string | null,
+    context: ActorContext,
+    paymentMachineId?: string | null,
+    /** Ends a machine payment under way on the machine the order leaves (the controller's). */
+    endMachinePayment?: (paymentId: string, counterId: string) => Promise<void>,
+  ) {
     const order = await this.prisma.restaurantOrder.findFirst({
-      select: { channel: true, hospitalId: true, status: true, stewardId: true },
+      select: {
+        channel: true,
+        collectedAt: true,
+        counterId: true,
+        hospitalId: true,
+        machinePaymentId: true,
+        paymentMode: true,
+        status: true,
+        stewardId: true,
+        stewardMachineId: true,
+      },
       where: { id },
     });
 
@@ -315,12 +440,39 @@ export class RestaurantOrdersService {
       );
     }
 
+    const machines =
+      stewardId && isDue(order)
+        ? await cardMachinesAt(this.prisma, this.plutusUrl, order.hospitalId)
+        : [];
+    const stewardMachineId = machines.length ? (paymentMachineId ?? null) : null;
+
+    if (machines.length && !machines.some((machine) => machine.id === stewardMachineId)) {
+      throw new ConflictException(
+        stewardMachineId
+          ? 'Pick a Pine Labs machine of this order’s location that is switched on and set up.'
+          : 'This bill is Pay later: pick the Pine Labs machine the steward takes, to collect it at the bed.',
+      );
+    }
+
+    // A machine payment started on the steward's machine stays there: taken off them, or given
+    // another machine, it is ended on the old one first (the guest cannot pay it twice), and if
+    // the guest paid it meanwhile it is collected onto the bill.
+    if (
+      order.machinePaymentId &&
+      order.counterId &&
+      isDue(order) &&
+      (stewardId !== order.stewardId || stewardMachineId !== order.stewardMachineId)
+    ) {
+      await endMachinePayment?.(order.machinePaymentId, order.counterId);
+    }
+
     // Only onto the steward just read, and never once handed over or cancelled: a change made in
     // between is not undone. The kitchen moving it along meanwhile is fine.
     const { count } = await this.prisma.restaurantOrder.updateMany({
       data: {
         stewardAssignedAt: stewardId ? new Date() : null,
         stewardId,
+        stewardMachineId,
         // A steward's "Couldn't deliver" is settled once someone decides who takes it now.
         undeliveredAt: null,
         undeliveredBy: null,
@@ -343,8 +495,8 @@ export class RestaurantOrdersService {
       entityId: id,
       entityName: 'restaurant_orders',
       ipAddress: context.ipAddress,
-      newValue: { stewardId },
-      oldValue: { stewardId: order.stewardId },
+      newValue: { stewardId, stewardMachineId },
+      oldValue: { stewardId: order.stewardId, stewardMachineId: order.stewardMachineId },
     });
     const [updated] = await this.withStewardNames([
       await this.prisma.restaurantOrder.findFirstOrThrow({ select: kitchenSelect, where: { id } }),
@@ -354,14 +506,14 @@ export class RestaurantOrdersService {
   }
 
   /**
-   * Room deliveries for those who run them (admins, the kitchen; stewards have My deliveries):
-   * every open room order at the location (left out, every location the user may see), whose
-   * steward has it, the Delivery Operators an order could go to, and today's delivered count.
+   * A restaurant's room deliveries, beside its orders on the POS Orders screen: its open room
+   * orders and whose steward has each (stewards are picked on the order cards), and what was
+   * delivered at the bed today.
    */
-  async roomDeliveries(hospitalId?: string) {
+  async roomDeliveries(restaurantId: string) {
     // Today in India time, for what was delivered.
     const today = new Date(`${istDay(new Date())}T00:00:00+05:30`);
-    const where = { channel: OrderChannel.ROOM, ...(hospitalId ? { hospitalId } : {}) };
+    const where = { channel: OrderChannel.ROOM, restaurantId };
     const deliveredWhere = {
       ...where,
       deliveredAt: { gte: today },
@@ -370,63 +522,25 @@ export class RestaurantOrdersService {
     const [orders, delivered, deliveredToday] = await Promise.all([
       this.prisma.restaurantOrder.findMany({
         orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
-        select: {
-          ...kitchenSelect,
-          hospitalId: true,
-          restaurant: { select: { restaurantName: true } },
-        },
+        select: kitchenSelect,
         take: 300,
         where: { ...where, placedAt: { gte: activeSince() }, status: { in: ACTIVE_STATUSES } },
       }),
-      // ponytail: the latest 300 only (the count below stays exact); page it if a location ever
+      // ponytail: the latest 300 only (the count below stays exact); page it if a restaurant ever
       // delivers more in a day.
       this.prisma.restaurantOrder.findMany({
         orderBy: [{ deliveredAt: 'desc' }, { id: 'asc' }],
-        select: {
-          ...kitchenSelect,
-          deliveredAt: true,
-          hospitalId: true,
-          restaurant: { select: { restaurantName: true } },
-        },
+        select: { ...kitchenSelect, deliveredAt: true },
         take: 300,
         where: deliveredWhere,
       }),
       this.prisma.restaurantOrder.count({ where: deliveredWhere }),
     ]);
-    const named = <T extends { restaurant: { restaurantName: string }; stewardId: string | null }>(
-      rows: T[],
-    ) =>
-      this.withStewardNames(rows).then((withNames) =>
-        withNames.map(({ restaurant, ...order }) => ({
-          ...order,
-          restaurantName: restaurant.restaurantName,
-        })),
-      );
-    const hospitalIds = [...new Set(orders.map((order) => order.hospitalId))];
-    const stewards = hospitalIds.length
-      ? await this.prisma.user.findMany({
-          orderBy: { name: 'asc' },
-          select: {
-            assignedHospitals: { select: { hospitalId: true }, where: { deletedAt: null } },
-            employeeCode: true,
-            hospitalId: true,
-            id: true,
-            name: true,
-          },
-          where: { OR: hospitalIds.map(stewardsAt) },
-        })
-      : [];
 
     return {
-      delivered: await named(delivered),
+      delivered: await this.withStewardNames(delivered),
       deliveredToday,
-      orders: await named(orders),
-      stewards: stewards.map(({ assignedHospitals, hospitalId: home, ...steward }) => ({
-        ...steward,
-        hospitalIds: [
-          ...new Set([home, ...assignedHospitals.map((assigned) => assigned.hospitalId)]),
-        ].filter(Boolean),
-      })),
+      orders: await this.withStewardNames(orders),
     };
   }
 
@@ -438,10 +552,14 @@ export class RestaurantOrdersService {
       orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
       select: {
         ...orderSelect,
+        collectedAt: true,
         deliveredAt: true,
         deliveryCode: true,
+        grandTotal: true,
+        paymentMode: true,
         restaurant: { select: { restaurantName: true } },
         stewardAssignedAt: true,
+        stewardMachineId: true,
         undeliveredAt: true,
         undeliveredReason: true,
       },
@@ -456,12 +574,42 @@ export class RestaurantOrdersService {
       },
     });
 
-    // Whether the guest's code is needed, never the code: it is theirs to show at the bed.
-    return orders.map(({ deliveryCode, restaurant, ...order }) => ({
-      ...order,
-      needsCode: Boolean(deliveryCode),
-      restaurantName: restaurant.restaurantName,
-    }));
+    const machineIds = [
+      ...new Set(orders.map((order) => order.stewardMachineId).filter(Boolean)),
+    ] as string[];
+    const machines = machineIds.length
+      ? await this.prisma.paymentMachine.findMany({
+          select: { id: true, name: true },
+          where: { id: { in: machineIds } },
+        })
+      : [];
+
+    return orders.map(
+      ({
+        collectedAt,
+        deliveryCode,
+        grandTotal,
+        paymentMode,
+        restaurant,
+        stewardMachineId,
+        ...order
+      }) => ({
+        ...order,
+        // A Pay later bill to take on their Pine Labs machine at the bed before Delivered.
+        collect:
+          stewardMachineId && isDue({ collectedAt, paymentMode })
+            ? {
+                amount: toNumber(grandTotal ?? 0),
+                machineName:
+                  machines.find((machine) => machine.id === stewardMachineId)?.name ??
+                  'Pine Labs machine',
+              }
+            : null,
+        // Whether the guest's code is needed, never the code: it is theirs to show at the bed.
+        needsCode: Boolean(deliveryCode),
+        restaurantName: restaurant.restaurantName,
+      }),
+    );
   }
 
   /**
@@ -491,7 +639,8 @@ export class RestaurantOrdersService {
       );
     }
 
-    return this.setStatus(id, OrderStatus.COLLECTED, context);
+    // Still theirs when it is marked: taken off them a moment ago, it is not theirs to deliver.
+    return this.setStatus(id, OrderStatus.COLLECTED, context, context.actorId);
   }
 
   /**
@@ -543,13 +692,131 @@ export class RestaurantOrdersService {
     return { id, undeliveredReason: reason };
   }
 
-  async setStatus(id: string, status: OrderStatus, context: ActorContext) {
+  /**
+   * Every step of an order, oldest first, with who took it: ordered and paid (on the phone) or
+   * billed (at the till), then each kitchen and steward step from the audit log, to the handover.
+   */
+  async history(id: string) {
     const order = await this.prisma.restaurantOrder.findFirst({
-      select: { acceptedAt: true, channel: true, source: true, status: true, stewardId: true },
+      select: {
+        billNumber: true,
+        channel: true,
+        createdBy: true,
+        customerName: true,
+        onlinePayment: { select: { paidAt: true } },
+        paymentMode: true,
+        placedAt: true,
+        qrOrder: { select: { createdAt: true, source: true } },
+      },
       where: { id },
     });
 
-    if (!order) {
+    if (!order) throw new NotFoundException('Order not found');
+
+    const logs = await this.prisma.auditLog.findMany({
+      orderBy: { createdAt: 'asc' },
+      select: { action: true, createdAt: true, newValue: true, oldValue: true, userId: true },
+      where: { entityId: id, entityName: 'restaurant_orders' },
+    });
+    const field = (value: Prisma.JsonValue, key: string) =>
+      value && typeof value === 'object' && !Array.isArray(value) ? value[key] : undefined;
+    const ids = [
+      order.createdBy,
+      ...logs.flatMap((log) => [
+        log.userId,
+        field(log.newValue, 'stewardId'),
+        field(log.oldValue, 'stewardId'),
+      ]),
+    ].filter((value): value is string => typeof value === 'string');
+    const users = ids.length
+      ? await this.prisma.user.findMany({
+          select: { id: true, name: true },
+          where: { id: { in: [...new Set(ids)] } },
+        })
+      : [];
+    const nameOf = (userId: unknown) => users.find((user) => user.id === userId)?.name ?? null;
+    const bill = order.billNumber ? `, bill ${order.billNumber}` : '';
+    const paid = order.paymentMode ? ` · ${modeLabels[order.paymentMode]}` : '';
+    const guest = order.customerName ?? 'Guest';
+    const steps: Array<{ at: Date; by: string | null; text: string }> = order.qrOrder
+      ? [
+          {
+            at: order.qrOrder.createdAt,
+            by: guest,
+            text:
+              order.qrOrder.source === 'KIOSK' ? 'Ordered at the kiosk' : 'Ordered on the phone',
+          },
+          ...(order.onlinePayment?.paidAt
+            ? [{ at: order.onlinePayment.paidAt, by: guest, text: 'Paid online' }]
+            : []),
+          { at: order.placedAt, by: null, text: `Billed${bill}` },
+        ]
+      : [
+          {
+            at: order.placedAt,
+            by: nameOf(order.createdBy),
+            text: order.billNumber ? `Billed at the till${bill}${paid}` : 'Order received',
+          },
+        ];
+
+    for (const log of logs) {
+      const after = (key: string) => field(log.newValue, key);
+      const said = (key: string) => {
+        const value = after(key);
+        return typeof value === 'string' ? value : '';
+      };
+      const steward = (value: unknown, fallback: string) => nameOf(value) ?? fallback;
+      const status = after('status');
+      const statusText: Record<string, string> = {
+        [OrderStatus.CANCELLED]: 'Cancelled',
+        [OrderStatus.COLLECTED]:
+          order.channel === OrderChannel.ROOM ? 'Delivered at the bed' : 'Handed over',
+        // A READY sent back is the kitchen undoing a mistaken "Ready".
+        [OrderStatus.PREPARING]:
+          field(log.oldValue, 'status') === OrderStatus.READY
+            ? 'Sent back to the kitchen'
+            : 'Kitchen started preparing',
+        [OrderStatus.READY]:
+          order.channel === OrderChannel.ROOM ? 'Ready for delivery' : 'Ready for pickup',
+      };
+      const text = {
+        CANCEL: `Cancelled: ${said('reason')}`,
+        ORDER_NOT_DELIVERED: `Couldn’t deliver: ${said('undeliveredReason')}`,
+        PAYMENT_COLLECT: `Payment collected · ${modeLabels[after('collectedMode') as PaymentMode]}`,
+        STATUS_CHANGE: typeof status === 'string' ? statusText[status] : undefined,
+        // The log keeps only what changed: given to whoever already had it leaves neither.
+        STEWARD_ASSIGN: after('stewardId')
+          ? `Given to ${steward(after('stewardId'), 'a steward')}`
+          : field(log.oldValue, 'stewardId')
+            ? `Taken off ${steward(field(log.oldValue, 'stewardId'), 'the steward')}`
+            : undefined,
+      }[log.action];
+
+      if (text) steps.push({ at: log.createdAt, by: nameOf(log.userId), text });
+    }
+
+    // Stable: a step logged in the same instant as the bill stays after it.
+    return steps.sort((left, right) => left.at.getTime() - right.at.getTime());
+  }
+
+  /** `steward`: only while the order is still theirs (a steward marking it delivered). */
+  async setStatus(id: string, status: OrderStatus, context: ActorContext, steward?: string) {
+    const order = await this.prisma.restaurantOrder.findFirst({
+      select: {
+        acceptedAt: true,
+        channel: true,
+        collectedAt: true,
+        grandTotal: true,
+        paymentMode: true,
+        source: true,
+        status: true,
+        stewardId: true,
+        stewardMachineId: true,
+      },
+      where: { id },
+    });
+
+    if (!order || (steward !== undefined && order.stewardId !== steward)) {
       throw new NotFoundException('Order not found');
     }
 
@@ -560,6 +827,13 @@ export class RestaurantOrdersService {
       !order.stewardId
     ) {
       throw new ConflictException('Give this room order to a steward before marking it delivered.');
+    }
+
+    // Given with a Pine Labs machine, a Pay later bill is paid before it is handed over.
+    if (status === OrderStatus.COLLECTED && order.stewardMachineId && isDue(order)) {
+      throw new ConflictException(
+        `Collect ₹${toNumber(order.grandTotal ?? 0).toFixed(2)} before marking it delivered: the steward takes it on their Pine Labs machine at the bed (Collect, in their app), or the till collects it.`,
+      );
     }
 
     // A counter bill is cancelled from its bill, which needs a reason and puts its stock back.
@@ -573,12 +847,14 @@ export class RestaurantOrdersService {
       throw new ConflictException(`An order that is ${order.status} cannot be marked ${status}.`);
     }
 
-    // Only from the status just read: two screens tapping at once cannot skip a step.
+    const cancelled = status === OrderStatus.CANCELLED;
+    // Only from the status and steward just read: two screens tapping at once cannot skip a
+    // step, and a steward taken off (or given) it meanwhile is not passed over.
     const { count } = await this.prisma.restaurantOrder.updateMany({
       data: {
         // The first time the kitchen takes it (a READY sent back keeps it), and the handover.
         acceptedAt: status === OrderStatus.PREPARING && !order.acceptedAt ? new Date() : undefined,
-        cancelledAt: status === OrderStatus.CANCELLED ? new Date() : undefined,
+        cancelledAt: cancelled ? new Date() : undefined,
         deliveredAt: status === OrderStatus.COLLECTED ? new Date() : undefined,
         // A READY sent back to PREPARING is not ready any more.
         readyAt:
@@ -588,9 +864,20 @@ export class RestaurantOrdersService {
               ? null
               : undefined,
         status,
+        // Cancelled, nothing is left to take to the guest: off its steward.
+        ...(cancelled
+          ? {
+              stewardAssignedAt: null,
+              stewardId: null,
+              stewardMachineId: null,
+              undeliveredAt: null,
+              undeliveredBy: null,
+              undeliveredReason: null,
+            }
+          : {}),
         updatedBy: context.actorId,
       },
-      where: { id, status: order.status },
+      where: { id, status: order.status, stewardId: order.stewardId },
     });
 
     if (count === 0) {
@@ -716,7 +1003,154 @@ export class RestaurantOrdersService {
     };
   }
 
-  /** The restaurant's board secret, made on first use; regenerate turns the old link off. */
+  /**
+   * The kitchen printer's feed (the user, 2026-12-04): every order the restaurant took in the
+   * last hour, cancelled ones aside, as its kitchen ticket: what to cook, its notes and where it
+   * goes, never a guest's name, phone or payment. A browser beside the kitchen's printer prints
+   * each new one. The restaurant id and its kitchen printer secret must match.
+   */
+  async kitchenTickets(restaurantId: string, token: string | undefined) {
+    const restaurant = token
+      ? await this.prisma.restaurant.findFirst({
+          select: { id: true, restaurantName: true },
+          where: { deletedAt: null, id: restaurantId, kitchenPrinterToken: token },
+        })
+      : null;
+
+    if (!restaurant) {
+      throw new NotFoundException('This kitchen printer link is no longer valid.');
+    }
+
+    const orders = await this.prisma.restaurantOrder.findMany({
+      orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
+      select: {
+        bedNumber: true,
+        billNumber: true,
+        businessDate: true,
+        createdBy: true,
+        hospital: { select: { billPrefix: true, hospitalCode: true } },
+        id: true,
+        instructions: true,
+        items: true,
+        orderNumber: true,
+        placedAt: true,
+        roomNumber: true,
+        tableName: true,
+      },
+      take: 200,
+      where: {
+        placedAt: { gte: new Date(Date.now() - KITCHEN_TICKET_WINDOW_MS) },
+        restaurantId: restaurant.id,
+        status: { not: OrderStatus.CANCELLED },
+      },
+    });
+    const cashierIds = [...new Set(orders.flatMap((order) => order.createdBy ?? []))];
+    const cashiers = cashierIds.length
+      ? await this.prisma.user.findMany({
+          select: { employeeCode: true, id: true },
+          where: { id: { in: cashierIds } },
+        })
+      : [];
+    const codes = new Map(cashiers.map((cashier) => [cashier.id, cashier.employeeCode]));
+
+    return {
+      restaurantName: restaurant.restaurantName,
+      tickets: orders.map((order) => ({
+        bedNumber: order.bedNumber,
+        billNumber: order.billNumber,
+        cashierCode: order.createdBy ? (codes.get(order.createdBy) ?? null) : null,
+        // Counter names stay off screens and slips (the user, 2026-12-04): the restaurant's name.
+        counter: { counterName: restaurant.restaurantName },
+        id: order.id,
+        instructions: order.instructions,
+        // Only a bill has a business day to number its ticket by.
+        kotNumber: order.businessDate ? kotNumber(order) : null,
+        lines: kitchenLines(order.items),
+        orderNumber: order.orderNumber,
+        placedAt: order.placedAt.toISOString(),
+        roomNumber: order.roomNumber,
+        tableName: order.tableName,
+      })),
+    };
+  }
+
+  /** The restaurant's kitchen printer secret, made on first use; regenerate turns the old off. */
+  async kitchenPrinterLink(restaurantId: string, regenerate: boolean, context: ActorContext) {
+    return {
+      token: await this.linkSecret(restaurantId, 'kitchenPrinterToken', regenerate, context),
+    };
+  }
+
+  /**
+   * A restaurant link's secret (the TV board's or the kitchen printer's), made on first use;
+   * regenerate replaces it and turns the old link off. It is first written only while there is
+   * none, so screens asking at once on first use all get the one saved, never one overwritten.
+   */
+  private async linkSecret(
+    restaurantId: string,
+    field: 'boardToken' | 'kitchenPrinterToken',
+    regenerate: boolean,
+    context: ActorContext,
+  ): Promise<string> {
+    const restaurant = await this.prisma.restaurant.findFirst({
+      select: { boardToken: true, id: true, kitchenPrinterToken: true },
+      where: { deletedAt: null, id: restaurantId },
+    });
+
+    if (!restaurant) {
+      throw new NotFoundException('Restaurant not found');
+    }
+
+    const current = restaurant[field];
+
+    if (current && !regenerate) {
+      return current;
+    }
+
+    const secret = randomBytes(24).toString('base64url');
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.restaurant.updateMany({
+        data:
+          field === 'boardToken'
+            ? { boardToken: secret, updatedBy: context.actorId }
+            : { kitchenPrinterToken: secret, updatedBy: context.actorId },
+        where: {
+          id: restaurant.id,
+          ...(regenerate
+            ? {}
+            : field === 'boardToken'
+              ? { boardToken: null }
+              : { kitchenPrinterToken: null }),
+        },
+      });
+
+      if (!count) return false;
+
+      await this.auditLog.record(
+        {
+          action: `RESTAURANT_${field === 'boardToken' ? 'BOARD' : 'KITCHEN_PRINTER'}_LINK_${current ? 'RESET' : 'CREATE'}`,
+          actorId: context.actorId,
+          entityId: restaurant.id,
+          entityName: 'restaurants',
+          ipAddress: context.ipAddress,
+        },
+        tx,
+      );
+
+      return true;
+    });
+
+    if (saved) return secret;
+
+    // Another request made it a moment ago: theirs is the link.
+    const made = await this.prisma.restaurant.findFirstOrThrow({
+      select: { boardToken: true, kitchenPrinterToken: true },
+      where: { id: restaurant.id },
+    });
+
+    return made[field]!;
+  }
+
   /**
    * The counter kiosk orders are billed at, into its open shift; null stops them. (QR orders go
    * to the restaurant's first counter: nothing to set.)
@@ -758,42 +1192,9 @@ export class RestaurantOrdersService {
     return { kioskCounterId: counterId };
   }
 
+  /** The restaurant's TV board secret, made on first use; regenerate turns the old link off. */
   async boardLink(restaurantId: string, regenerate: boolean, context: ActorContext) {
-    const restaurant = await this.prisma.restaurant.findFirst({
-      select: { boardToken: true, id: true },
-      where: { deletedAt: null, id: restaurantId },
-    });
-
-    if (!restaurant) {
-      throw new NotFoundException('Restaurant not found');
-    }
-
-    if (restaurant.boardToken && !regenerate) {
-      return { boardToken: restaurant.boardToken };
-    }
-
-    const boardToken = randomBytes(24).toString('base64url');
-
-    await this.prisma.$transaction(async (tx) => {
-      await tx.restaurant.update({
-        data: { boardToken, updatedBy: context.actorId },
-        where: { id: restaurant.id },
-      });
-      await this.auditLog.record(
-        {
-          action: restaurant.boardToken
-            ? 'RESTAURANT_BOARD_LINK_RESET'
-            : 'RESTAURANT_BOARD_LINK_CREATE',
-          actorId: context.actorId,
-          entityId: restaurant.id,
-          entityName: 'restaurants',
-          ipAddress: context.ipAddress,
-        },
-        tx,
-      );
-    });
-
-    return { boardToken };
+    return { boardToken: await this.linkSecret(restaurantId, 'boardToken', regenerate, context) };
   }
 
   /**

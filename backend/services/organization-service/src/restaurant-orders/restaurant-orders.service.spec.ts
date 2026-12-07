@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { test } from 'vitest';
 import type { AuditLogService } from '../common/audit/audit-log.service';
 import type { PrismaService } from '../common/prisma/prisma.service';
@@ -7,17 +8,33 @@ import { RestaurantOrdersService } from './restaurant-orders.service';
 
 interface OrderRow {
   channel: 'COUNTER' | 'ROOM' | null;
+  /** A Pay later bill's: when its payment was collected (null while due). */
+  collectedAt?: Date | null;
+  counterId?: string | null;
+  /** The steward's latest payment on their Pine Labs machine. */
+  machinePaymentId?: string | null;
+  paymentMode?: 'CASH' | 'PAY_LATER' | null;
+  /** The Pine Labs machine a Pay later bill's steward collects it on. */
+  stewardMachineId?: string | null;
   /** Set on a room order the guest placed on their phone: their page shows it as a QR. */
   deliveryCode?: string | null;
   status: 'CANCELLED' | 'COLLECTED' | 'PLACED' | 'PREPARING' | 'READY';
   stewardId: string | null;
 }
 
+/** Pine Labs' Plutus is set up: stewards may be given a location's card machines. */
+const plutus = new ConfigService({ PINELABS_BASE_URL: 'https://plutus.example.test/V1' });
+
 /**
  * One order, and one steward (a Delivery Operator, steward-1) at its location. matches: rows a
  * conditional write finds (0: someone else changed the order since it was read).
  */
-function setUp(row: Partial<OrderRow> = {}, matches = 1) {
+function setUp(
+  row: Partial<OrderRow> = {},
+  matches = 1,
+  /** The location's card machines, as POS & payment machines keeps them. */
+  machines: Array<Record<string, unknown>> = [],
+) {
   const order: OrderRow = { channel: 'ROOM', status: 'PLACED', stewardId: null, ...row };
   const updates: Array<Record<string, unknown>> = [];
   const conditions: Array<Record<string, unknown>> = [];
@@ -27,6 +44,7 @@ function setUp(row: Partial<OrderRow> = {}, matches = 1) {
   /** Each count's where. */
   const counted: Array<Record<string, unknown>> = [];
   const prisma = {
+    paymentMachine: { findMany: () => Promise.resolve(machines) },
     // Orders pushed with a restaurant's own order key.
     posDevice: { findFirst: () => Promise.resolve(null) },
     restaurant: {
@@ -47,7 +65,13 @@ function setUp(row: Partial<OrderRow> = {}, matches = 1) {
     },
     restaurantOrder: {
       findFirst: () =>
-        Promise.resolve({ acceptedAt: null, hospitalId: 'hospital-1', source: 'QR', ...order }),
+        Promise.resolve({
+          acceptedAt: null,
+          grandTotal: 150,
+          hospitalId: 'hospital-1',
+          source: 'QR',
+          ...order,
+        }),
       // Read back after saving, as saved.
       findFirstOrThrow: () => Promise.resolve({ id: 'order-1', ...order, ...updates.at(-1) }),
       findMany: ({ where }: { where: Record<string, unknown> }) => {
@@ -59,6 +83,7 @@ function setUp(row: Partial<OrderRow> = {}, matches = 1) {
         return Promise.resolve(37);
       },
       findUnique: () => Promise.resolve({ status: order.status }),
+      findUniqueOrThrow: () => Promise.resolve({ id: 'order-1', ...order, ...updates.at(-1) }),
       update: ({ data }: { data: Record<string, unknown> }) => {
         updates.push(data);
         return Promise.resolve(data);
@@ -98,6 +123,7 @@ function setUp(row: Partial<OrderRow> = {}, matches = 1) {
   const service = new RestaurantOrdersService(
     { record: () => Promise.resolve() } as unknown as AuditLogService,
     prisma as unknown as PrismaService,
+    plutus,
   );
 
   return { conditions, counted, listed, queries, service, updates };
@@ -255,6 +281,65 @@ test('the pickup TV board leaves room and table orders off: nobody collects them
   assert.deepEqual(queries[0]?.OR, [{ channel: null }, { channel: { notIn: ['ROOM', 'TABLE'] } }]);
 });
 
+test('the kitchen printer gets each order of the last hour as its KOT: what to cook and where, never who paid', async () => {
+  const { listed, queries, service } = setUp();
+  listed.push({
+    bedNumber: 'B2',
+    billNumber: 'PPG/26-27/000008',
+    businessDate: new Date('2026-12-04T00:00:00Z'),
+    counter: { counterName: 'Till 1' },
+    createdBy: 'steward-1',
+    hospital: { billPrefix: 'MAXPPG', hospitalCode: 'MAX-04' },
+    id: 'order-1',
+    instructions: 'Less oil',
+    items: [
+      { name: 'Veg thali', note: 'No onion', quantity: 2 },
+      { name: 'Chai', quantity: 1 },
+    ],
+    orderNumber: '0007',
+    placedAt: new Date('2026-12-04T06:30:00Z'),
+    roomNumber: '204',
+    tableName: null,
+  });
+
+  const feed = await service.kitchenTickets('restaurant-1', 'printer-token');
+
+  assert.equal(feed.restaurantName, 'Ppg Main Restaurant');
+  assert.deepEqual(feed.tickets, [
+    {
+      bedNumber: 'B2',
+      billNumber: 'PPG/26-27/000008',
+      cashierCode: 'EMP221',
+      // The restaurant's name, never the counter's.
+      counter: { counterName: 'Ppg Main Restaurant' },
+      id: 'order-1',
+      instructions: 'Less oil',
+      kotNumber: 'PPG/261204/0007',
+      lines: [
+        { itemName: 'Veg thali', note: 'No onion', quantity: 2 },
+        { itemName: 'Chai', note: null, quantity: 1 },
+      ],
+      orderNumber: '0007',
+      placedAt: '2026-12-04T06:30:00.000Z',
+      roomNumber: '204',
+      tableName: null,
+    },
+  ]);
+  // Every channel is cooked (till, kiosk, QR, room, table), but not a cancelled order.
+  assert.equal(queries[0]?.restaurantId, 'restaurant-1');
+  assert.deepEqual(queries[0]?.status, { not: 'CANCELLED' });
+});
+
+test('the kitchen printer needs its secret: no link, no tickets', async () => {
+  const { service } = setUp();
+
+  await assert.rejects(
+    service.kitchenTickets('restaurant-1', undefined),
+    (error: unknown) =>
+      error instanceof NotFoundException && /kitchen printer link/.test(error.message),
+  );
+});
+
 test('every cancel says when it happened; an order sent back from ready is no longer ready', async () => {
   const kitchen = setUp({ channel: 'COUNTER', status: 'PREPARING' });
   await kitchen.service.setStatus('order-1', 'CANCELLED', admin);
@@ -275,6 +360,63 @@ test('every cancel says when it happened; an order sent back from ready is no lo
   assert.equal(sentBack.updates[0]?.readyAt, null);
 });
 
+test('a channel’s cancel moves the order only from the status it was checked at', async () => {
+  const cancel = { orderId: 'ext-1', orderNumber: 'A-1', status: 'CANCELLED' as const };
+  const pushed = setUp({ status: 'PLACED' });
+  await pushed.service.pushOrder('order-key', cancel);
+  assert.equal(pushed.conditions[0]?.status, 'PLACED');
+
+  // The kitchen marked it ready in between: the cancel is refused, not written over it.
+  const raced = setUp({ status: 'PLACED' }, 0);
+  await assert.rejects(
+    raced.service.pushOrder('order-key', cancel),
+    (error) => error instanceof ConflictException && /kitchen just updated/.test(error.message),
+  );
+});
+
+test('a steward marks an order delivered only while it is still theirs', async () => {
+  // Taken off them a moment ago: not theirs to deliver.
+  const moved = setUp({ channel: 'ROOM', status: 'READY', stewardId: 'steward-2' });
+  await assert.rejects(
+    moved.service.setStatus('order-1', 'COLLECTED', { actorId: 'steward-1' }, 'steward-1'),
+    NotFoundException,
+  );
+  // Theirs: the write holds on to the steward read, so a change landing in between is refused.
+  const theirs = setUp({ channel: 'ROOM', status: 'READY', stewardId: 'steward-1' });
+  await theirs.service.setStatus('order-1', 'COLLECTED', { actorId: 'steward-1' }, 'steward-1');
+  assert.deepEqual(theirs.conditions[0], {
+    id: 'order-1',
+    status: 'READY',
+    stewardId: 'steward-1',
+  });
+});
+
+test('a kitchen cancel takes the order off its steward', async () => {
+  const { updates, service } = setUp({ channel: 'ROOM', stewardId: 'steward-1' });
+  await service.setStatus('order-1', 'CANCELLED', admin);
+  assert.deepEqual([updates[0]?.stewardId, updates[0]?.stewardMachineId], [null, null]);
+});
+
+test('taken off its steward, a Pay later bill’s machine payment is ended on their machine', async () => {
+  const ended: unknown[] = [];
+  const { service } = setUp({
+    channel: 'ROOM',
+    collectedAt: null,
+    counterId: 'counter-1',
+    machinePaymentId: 'pay-1',
+    paymentMode: 'PAY_LATER',
+    status: 'READY',
+    stewardId: 'steward-1',
+  });
+
+  await service.setSteward('order-1', null, admin, undefined, (paymentId, counterId) => {
+    ended.push([paymentId, counterId]);
+    return Promise.resolve();
+  });
+
+  assert.deepEqual(ended, [['pay-1', 'counter-1']]);
+});
+
 test('a steward is given only on the order as it was read: a change in between is refused', async () => {
   const { conditions, service } = setUp({ channel: 'ROOM', status: 'READY' });
   await service.setSteward('order-1', 'steward-1', admin);
@@ -292,69 +434,244 @@ test('a steward is given only on the order as it was read: a change in between i
   );
 });
 
-test('room deliveries: every open room order at the location, who has it, and who could take it', async () => {
+test("room deliveries: a restaurant's open room orders and who has them, and today's delivered", async () => {
   const { counted, listed, queries, service } = setUp();
   listed.push(
-    {
-      hospitalId: 'hospital-1',
-      id: 'order-1',
-      orderNumber: '1042',
-      restaurant: { restaurantName: 'Cafe Max' },
-      stewardId: null,
-      undeliveredReason: 'Patient not in room',
-    },
-    {
-      hospitalId: 'hospital-1',
-      id: 'order-2',
-      orderNumber: '1043',
-      restaurant: { restaurantName: 'Cafe Max' },
-      stewardId: 'steward-1',
-      undeliveredReason: null,
-    },
+    { id: 'order-1', orderNumber: '1042', stewardId: null },
+    { id: 'order-2', orderNumber: '1043', stewardId: 'steward-1' },
   );
 
-  const result = await service.roomDeliveries('hospital-1');
+  const result = await service.roomDeliveries('restaurant-1');
 
-  // Open room orders at the picked location only.
+  // Open room orders of that restaurant only.
   assert.equal(queries[0]?.channel, 'ROOM');
-  assert.equal(queries[0]?.hospitalId, 'hospital-1');
+  assert.equal(queries[0]?.restaurantId, 'restaurant-1');
   assert.deepEqual(queries[0]?.status, { in: ['PLACED', 'PREPARING', 'READY'] });
   assert.deepEqual(
-    result.orders.map((order) => [order.orderNumber, order.restaurantName, order.stewardName]),
+    result.orders.map((order) => [order.orderNumber, order.stewardName]),
     [
-      ['1042', 'Cafe Max', null],
-      ['1043', 'Cafe Max', 'Kunal'],
+      ['1042', null],
+      ['1043', 'Kunal'],
     ],
   );
-  // Today's room orders handed over at the bed, at the same location.
+  // Today's room orders handed over at the bed, from the same restaurant.
   assert.equal(result.deliveredToday, 37);
   assert.equal(counted[0]?.channel, 'ROOM');
-  assert.equal(counted[0]?.hospitalId, 'hospital-1');
+  assert.equal(counted[0]?.restaurantId, 'restaurant-1');
   assert.equal(counted[0]?.status, 'COLLECTED');
   assert.ok(counted[0]?.deliveredAt);
   // And each of them, to see what went to which bed and who took it.
-  assert.equal(queries[1]?.channel, 'ROOM');
-  assert.equal(queries[1]?.hospitalId, 'hospital-1');
+  assert.equal(queries[1]?.restaurantId, 'restaurant-1');
   assert.equal(queries[1]?.status, 'COLLECTED');
-  assert.ok(queries[1]?.deliveredAt);
   assert.deepEqual(
-    result.delivered.map((order) => [order.orderNumber, order.restaurantName, order.stewardName]),
+    result.delivered.map((order) => [order.orderNumber, order.stewardName]),
     [
-      ['1042', 'Cafe Max', null],
-      ['1043', 'Cafe Max', 'Kunal'],
+      ['1042', null],
+      ['1043', 'Kunal'],
     ],
   );
-  // Who an order can be given to: Delivery Operators, with every location they work at.
-  assert.deepEqual(result.stewards, [
-    {
-      employeeCode: 'EMP221',
-      hospitalIds: ['hospital-1', 'hospital-2'],
-      id: 'steward-1',
-      name: 'Kunal',
-    },
-  ]);
+  // Stewards are picked on the order cards (their own list): not sent again here.
+  assert.equal('stewards' in result, false);
+});
 
-  // All locations in the header: every location the user may see (the scope narrows the rest).
-  await service.roomDeliveries(undefined);
-  assert.equal('hospitalId' in queries.at(-1)!, false);
+test("an order's history: every step from ordering to the bed, oldest first, with who", async () => {
+  const at = (time: string) => new Date(`2026-12-04T${time}:00+05:30`);
+  const log = (
+    time: string,
+    userId: string | null,
+    action: string,
+    newValue: Record<string, unknown>,
+    oldValue: Record<string, unknown> = {},
+  ) => ({ action, createdAt: at(time), newValue, oldValue, userId });
+  const names: Record<string, string> = { admin: 'Asha', cook: 'Ravi', steward: 'Kunal' };
+  const historyOf = (order: Record<string, unknown>) =>
+    new RestaurantOrdersService(
+      { record: () => Promise.resolve() } as unknown as AuditLogService,
+      {
+        auditLog: {
+          findMany: () =>
+            Promise.resolve([
+              // The bill itself is the "Billed" step already.
+              log('18:34', null, 'CREATE', { billNumber: '0001' }),
+              log('18:36', 'cook', 'STATUS_CHANGE', { status: 'PREPARING' }, { status: 'PLACED' }),
+              log('18:40', 'cook', 'STATUS_CHANGE', { status: 'READY' }, { status: 'PREPARING' }),
+              log(
+                '18:41',
+                'admin',
+                'STEWARD_ASSIGN',
+                { stewardId: 'steward' },
+                { stewardId: null },
+              ),
+              // Given to the steward who already had it: the log keeps only changes, so nothing.
+              log('18:42', 'admin', 'STEWARD_ASSIGN', {}, {}),
+              log(
+                '18:43',
+                'steward',
+                'ORDER_NOT_DELIVERED',
+                { stewardId: null, undeliveredReason: 'Patient not in room' },
+                { stewardId: 'steward' },
+              ),
+              log(
+                '18:44',
+                'admin',
+                'STEWARD_ASSIGN',
+                { stewardId: 'steward' },
+                { stewardId: null },
+              ),
+              log(
+                '18:45',
+                'steward',
+                'STATUS_CHANGE',
+                { status: 'COLLECTED' },
+                { status: 'READY' },
+              ),
+            ]),
+        },
+        restaurantOrder: { findFirst: () => Promise.resolve(order) },
+        user: {
+          findMany: ({ where }: { where: { id: { in: string[] } } }) =>
+            Promise.resolve(where.id.in.map((id) => ({ id, name: names[id] }))),
+        },
+      } as unknown as PrismaService,
+    ).history('order-1');
+  const steps = (list: Awaited<ReturnType<typeof historyOf>>) =>
+    list.map((step) => [step.at.toISOString().slice(11, 16), step.text, step.by]);
+
+  // A bed QR order: the guest orders and pays on their phone, then it is billed.
+  assert.deepEqual(
+    steps(
+      await historyOf({
+        billNumber: '0001',
+        channel: 'ROOM',
+        createdBy: null,
+        customerName: 'Meera',
+        onlinePayment: { paidAt: at('18:34') },
+        paymentMode: 'UPI',
+        placedAt: at('18:34'),
+        qrOrder: { createdAt: at('18:33'), source: 'QR' },
+      }),
+    ),
+    [
+      ['13:03', 'Ordered on the phone', 'Meera'],
+      ['13:04', 'Paid online', 'Meera'],
+      ['13:04', 'Billed, bill 0001', null],
+      ['13:06', 'Kitchen started preparing', 'Ravi'],
+      ['13:10', 'Ready for delivery', 'Ravi'],
+      ['13:11', 'Given to Kunal', 'Asha'],
+      ['13:13', 'Couldn’t deliver: Patient not in room', 'Kunal'],
+      ['13:14', 'Given to Kunal', 'Asha'],
+      ['13:15', 'Delivered at the bed', 'Kunal'],
+    ],
+  );
+
+  // Billed at the till: the cashier's bill and how it was paid start it.
+  const [till] = await historyOf({
+    billNumber: '0002',
+    channel: 'ROOM',
+    createdBy: 'admin',
+    customerName: null,
+    onlinePayment: null,
+    paymentMode: 'PAY_LATER',
+    placedAt: at('18:30'),
+    qrOrder: null,
+  });
+  assert.deepEqual([till?.text, till?.by], ['Billed at the till, bill 0002 · Pay later', 'Asha']);
+
+  await assert.rejects(
+    historyOf(null as unknown as Record<string, unknown>),
+    (error) => error instanceof NotFoundException,
+  );
+});
+
+/** A ward's card machine with its four Pine Labs details: one a steward may carry. */
+const wardMachine = {
+  id: 'machine-1',
+  name: 'Ward EDC 1',
+  pinelabImei: 'IMEI-W',
+  pinelabMerchantId: '29610',
+  pinelabMerchantStorePosCode: '1221258437',
+  pinelabSecurityToken: 'token-w',
+};
+
+test('a Pay later room bill goes to its steward with the Pine Labs machine they collect it on', async () => {
+  const due = setUp({ paymentMode: 'PAY_LATER', status: 'READY' }, 1, [wardMachine]);
+  await assert.rejects(
+    due.service.setSteward('order-1', 'steward-1', admin),
+    (error) => error instanceof ConflictException && /Pine Labs machine/.test(error.message),
+  );
+  await assert.rejects(
+    due.service.setSteward('order-1', 'steward-1', admin, 'machine-elsewhere'),
+    (error) => error instanceof ConflictException && /Pine Labs machine/.test(error.message),
+  );
+  assert.equal(due.updates.length, 0);
+  await due.service.setSteward('order-1', 'steward-1', admin, 'machine-1');
+  assert.equal(due.updates[0]?.stewardMachineId, 'machine-1');
+
+  // Paid when billed, or collected at the till already: nothing to collect, so no machine.
+  const paid = setUp({ paymentMode: 'CASH' }, 1, [wardMachine]);
+  await paid.service.setSteward('order-1', 'steward-1', admin, 'machine-1');
+  assert.equal(paid.updates[0]?.stewardMachineId, null);
+  const collected = setUp({ collectedAt: new Date(), paymentMode: 'PAY_LATER' }, 1, [wardMachine]);
+  await collected.service.setSteward('order-1', 'steward-1', admin);
+  assert.equal(collected.updates[0]?.stewardMachineId, null);
+
+  // A location with no Pine Labs machine set up keeps collecting at the till, as before.
+  const none = setUp({ paymentMode: 'PAY_LATER' }, 1, []);
+  await none.service.setSteward('order-1', 'steward-1', admin);
+  assert.equal(none.updates[0]?.stewardMachineId, null);
+
+  // Taken off the steward, the machine goes with them.
+  const off = setUp({ paymentMode: 'PAY_LATER', stewardId: 'steward-1' }, 1, [wardMachine]);
+  await off.service.setSteward('order-1', null, admin);
+  assert.equal(off.updates[0]?.stewardMachineId, null);
+});
+
+test('a bill due on the steward’s machine is delivered only once its payment is collected', async () => {
+  const steward = { actorId: 'steward-1' };
+  const owing = {
+    paymentMode: 'PAY_LATER' as const,
+    status: 'READY' as const,
+    stewardId: 'steward-1',
+    stewardMachineId: 'machine-1',
+  };
+  const due = setUp(owing);
+  await assert.rejects(
+    due.service.markDelivered('order-1', undefined, steward),
+    (error) => error instanceof ConflictException && /Collect ₹150/.test(error.message),
+  );
+  // Not from the order board either: the till collects it there, if not on the machine.
+  await assert.rejects(
+    due.service.setStatus('order-1', 'COLLECTED', admin),
+    (error) => error instanceof ConflictException && /Collect ₹150/.test(error.message),
+  );
+  assert.equal(due.updates.length, 0);
+
+  const collected = setUp({ ...owing, collectedAt: new Date() });
+  await collected.service.markDelivered('order-1', undefined, steward);
+  assert.equal(collected.updates[0]?.status, 'COLLECTED');
+});
+
+test('the steward’s list says what to collect on which machine, until it is collected', async () => {
+  const { listed, service } = setUp({}, 1, [wardMachine]);
+  const room = { deliveryCode: null, grandTotal: 150, restaurant: { restaurantName: 'Cafe' } };
+  listed.push(
+    { ...room, id: 'due', paymentMode: 'PAY_LATER', stewardMachineId: 'machine-1' },
+    { ...room, collectedAt: new Date(), id: 'collected', paymentMode: 'PAY_LATER' },
+    { ...room, id: 'paid', paymentMode: 'CASH' },
+    // Pay later where no machine is set up: collected at the till, as before.
+    { ...room, id: 'till', paymentMode: 'PAY_LATER', stewardMachineId: null },
+  );
+
+  const orders = await service.myDeliveries('steward-1');
+
+  assert.deepEqual(
+    orders.map((order) => [order.id, order.collect]),
+    [
+      ['due', { amount: 150, machineName: 'Ward EDC 1' }],
+      ['collected', null],
+      ['paid', null],
+      ['till', null],
+    ],
+  );
+  assert.equal(JSON.stringify(orders).includes('machine-1'), false);
 });

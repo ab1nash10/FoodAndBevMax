@@ -13,6 +13,7 @@ import {
   OrderStatus,
   PaymentMode,
   type OnlinePayment,
+  type Prisma,
 } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { PrismaService } from '../common/prisma/prisma.service';
@@ -21,6 +22,7 @@ import { optionalText, toNumber } from '../common/values';
 import type { StartOnlinePaymentDto } from './dto/pos.dto';
 import {
   billModeOf,
+  cardMachinesAt,
   findCardMachine,
   providersAt,
   pinelabs,
@@ -30,12 +32,9 @@ import {
 } from './online-payment-providers';
 import { PosService } from './pos.service';
 import { confirmStaffDiscount } from './staff-discount-confirm';
+import { PAYMENT_WINDOW_MS } from './stock-holds';
 
-/**
- * A waiting payment is given up (cancelled) this long after it started, on every screen and
- * gateway (the user, 2026-11-26); the screens check it every 5 s, then every 10 s, until then.
- */
-export const PAYMENT_WINDOW_MS = 3 * 60_000;
+export { PAYMENT_WINDOW_MS };
 /** The server's backup leaves a till payment to its till this much longer (its own cancel). */
 const TILL_GRACE_MS = 30_000;
 /** One the backup cannot settle (its gateway refusing it, say) stops being tried after this. */
@@ -97,19 +96,26 @@ export class OnlinePaymentsService {
     return machine ? { name: machine.name } : null;
   }
 
+  /** The location's Pine Labs machines a steward may carry to collect a Pay later bill at the bed. */
+  machinesAt(hospitalId: string) {
+    return cardMachinesAt(this.prisma, this.plutusUrl, hospitalId);
+  }
+
   /**
    * returnUrl: where a guest paying on their own phone comes back to (QR orders). embedded: paid
-   * in the provider's checkout on the guest's page instead of a link page (Razorpay).
+   * in the provider's checkout on the guest's page instead of a link page (Razorpay). machineId:
+   * a steward's Pine Labs machine, in place of the counter's own.
    */
   async start(
     dto: StartOnlinePaymentDto,
     context: ActorContext,
     returnUrl?: string,
     embedded = false,
+    machineId?: string,
   ) {
     const machine =
       dto.provider === 'PINELABS' && this.plutusUrl
-        ? await this.findCardMachine({ counterId: dto.counterId })
+        ? await this.findCardMachine(machineId ? { id: machineId } : { counterId: dto.counterId })
         : null;
     const counter = await this.pos.findCounter(dto.counterId);
     // On the machine: a card, unless the till asked for its UPI QR.
@@ -120,7 +126,9 @@ export class OnlinePaymentsService {
 
     if (dto.provider === 'PINELABS' && this.plutusUrl && !machine) {
       throw new BadRequestException(
-        'This counter has no Pine Labs card machine. Add its Pine Labs details under POS & Payment Machines.',
+        machineId
+          ? 'The steward’s Pine Labs machine is switched off or missing its Pine Labs details. Collect at the till instead.'
+          : 'This counter has no Pine Labs card machine. Add its Pine Labs details under POS & Payment Machines.',
       );
     }
 
@@ -132,23 +140,29 @@ export class OnlinePaymentsService {
       );
     }
 
-    // A Pay later bill's payment is for its own total; any other, the bill priced here now.
-    const { discountTotal, grandTotal } = dto.orderId
-      ? await this.dueTotal(dto.orderId, counter.hospitalId)
-      : await this.pos.quoteBill(counter, { ...dto, channel: dto.channel!, lines: dto.lines! });
+    // A Pay later bill's payment is for its own total; any other, the bill priced here now, its
+    // stock checked less what open payments hold.
+    const sale = { ...dto, channel: dto.channel!, lines: dto.lines! };
+    // No one signed in: a guest's QR or kiosk order.
+    const guest = context.actorId === undefined;
+    const quoted = dto.orderId ? null : await this.pos.quoteBill(counter, sale, { guest });
+    const { discountTotal, grandTotal } =
+      quoted?.totals ?? (await this.dueTotal(dto.orderId!, counter.hospitalId));
 
-    // Checked, not used up: the bill made once it is paid uses it (PosService.billOrder).
-    if (discountTotal > 0 && context.actorId && dto.employeeCode) {
-      await confirmStaffDiscount(
-        this.prisma,
-        {
-          employeeCode: dto.employeeCode.trim(),
-          restaurantId: counter.restaurantId,
-          token: dto.employeeToken,
-        },
-        false,
-      );
-    }
+    // Checked, not used up: the bill made once it is paid uses this one up (PosService.billOrder),
+    // however long the guest takes to pay.
+    const staffDiscountOtpId =
+      discountTotal > 0 && context.actorId && dto.employeeCode
+        ? await confirmStaffDiscount(
+            this.prisma,
+            {
+              employeeCode: dto.employeeCode.trim(),
+              restaurantId: counter.restaurantId,
+              token: dto.employeeToken,
+            },
+            false,
+          )
+        : null;
 
     if (grandTotal <= 0) {
       throw new BadRequestException('There is nothing to pay on this bill.');
@@ -162,30 +176,50 @@ export class OnlinePaymentsService {
     const link = await provider.create({
       amount: grandTotal,
       customer,
-      description: `${counter.restaurant.restaurantName} · ${counter.counterName}`,
+      description: counter.restaurant.restaurantName,
       embedded,
       reference: id,
       returnUrl,
     });
 
-    const created = toView(
-      await this.prisma.onlinePayment.create({
-        data: {
-          amount: grandTotal,
-          counterId: counter.id,
-          createdBy: context.actorId ?? null,
-          customerMobile: customer.mobile,
-          customerName: customer.name,
-          hospitalId: counter.hospitalId,
-          id,
-          paymentMachineId: machine?.id ?? null,
-          paymentMode: machine ? machineMode : null,
-          paymentUrl: link.paymentUrl,
-          provider: dto.provider,
-          providerRef: link.providerRef,
-        },
-      }),
-    );
+    // The payment holds its stock from now until it is billed or let go (the user, 2026-12-05).
+    // Checked again under the lock bills take: the last pack may have gone while the provider
+    // answered.
+    let stored: OnlinePayment;
+    try {
+      stored = await this.prisma.$transaction(async (tx) => {
+        let held = quoted?.held ?? [];
+
+        if (held.length > 0) {
+          await this.pos.lockCounterStock(tx, counter.id);
+          ({ held } = await this.pos.quoteBill(counter, sale, { client: tx, guest }));
+        }
+
+        return tx.onlinePayment.create({
+          data: {
+            amount: grandTotal,
+            counterId: counter.id,
+            createdBy: context.actorId ?? null,
+            customerMobile: customer.mobile,
+            customerName: customer.name,
+            heldItems: held.length > 0 ? (held as unknown as Prisma.InputJsonArray) : undefined,
+            hospitalId: counter.hospitalId,
+            id,
+            paymentMachineId: machine?.id ?? null,
+            paymentMode: machine ? machineMode : null,
+            paymentUrl: link.paymentUrl,
+            provider: dto.provider,
+            providerRef: link.providerRef,
+            staffDiscountOtpId,
+          },
+        });
+      });
+    } catch (error) {
+      // Not kept, so no one could bill it: the provider's payment must not stay open to be paid.
+      await provider.cancel(link.providerRef, grandTotal).catch(() => undefined);
+      throw error;
+    }
+    const created = toView(stored);
 
     void this.auditLog?.record({
       action: 'CREATE',
@@ -322,6 +356,21 @@ export class OnlinePaymentsService {
 
         if (settled.status === OnlinePaymentStatus.PAID) {
           const payment = await this.find(id);
+          // A steward's, paid at the bed with their phone gone: it is the bill's, collected as
+          // their phone would have (a closed shift throws, logged below; their phone retries).
+          const bill = await this.prisma.restaurantOrder.findFirst({
+            select: { counterId: true, id: true },
+            where: { collectedAt: null, machinePaymentId: id },
+          });
+
+          if (bill?.counterId) {
+            await this.pos.collect(
+              bill.id,
+              { counterId: bill.counterId, onlinePaymentId: id },
+              { actorId: payment.createdBy ?? undefined },
+            );
+            continue;
+          }
           void this.auditLog?.record({
             action: 'STATUS_CHANGE',
             entityId: id,
