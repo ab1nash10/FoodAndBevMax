@@ -6,7 +6,7 @@ import { sendHeld } from './held-delivery';
 import { timedFetch } from './timed-fetch';
 import { serviceUrls } from './server';
 import { refreshEndsSession, userOf } from './token';
-import type { Delivery, Tokens, UndeliveredReason } from './types';
+import type { Delivery, MachinePaymentState, Tokens, UndeliveredReason } from './types';
 
 const urls = serviceUrls(
   process.env.EXPO_PUBLIC_FANDB_URL,
@@ -175,4 +175,18 @@ export const deliveriesApi = {
       body: JSON.stringify({ reason }),
       method: 'POST',
     }),
+  /** A Pay later bill's payment on the steward's Pine Labs machine; paid, it is collected. */
+  machinePayment: (id: string) =>
+    authed<MachinePaymentState>(`${ORGANIZATION_URL}/restaurant-orders/${id}/machine-payment`),
+  /** Sends the bill's total to their machine: the guest's card, or the machine's UPI QR. */
+  startMachinePayment: (id: string, paymentMode: 'CARD' | 'UPI') =>
+    authed<MachinePaymentState>(`${ORGANIZATION_URL}/restaurant-orders/${id}/machine-payment`, {
+      body: JSON.stringify({ paymentMode }),
+      method: 'POST',
+    }),
+  cancelMachinePayment: (id: string) =>
+    authed<MachinePaymentState>(
+      `${ORGANIZATION_URL}/restaurant-orders/${id}/machine-payment/cancel`,
+      { method: 'POST' },
+    ),
 };

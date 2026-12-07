@@ -28,7 +28,8 @@ export type StockTransactionType =
   | 'SALE_CANCEL_IN'
   | 'SALE_OUT'
   | 'STORE_TO_RESTAURANT_OUT'
-  | 'TRANSFER_REJECTED_RETURN_IN';
+  | 'TRANSFER_REJECTED_RETURN_IN'
+  | 'TRANSFER_RECALL_IN';
 
 export type StockBalanceStatus =
   'AVAILABLE' | 'EXPIRED' | 'LOW_STOCK' | 'NEAR_EXPIRY' | 'OUT_OF_STOCK';
@@ -56,6 +57,8 @@ export interface StockDiscardInput {
 
 export interface StockBalance {
   availableQty: number;
+  /** A store batch the storeman has not scanned in yet: it cannot be sent anywhere. */
+  awaitingScan: boolean;
   batchNumber: string | null;
   businessDate: string | null;
   createdAt: string;
@@ -71,7 +74,6 @@ export interface StockBalance {
   location: StockLocationSummary;
   locationId: string;
   locationType: InventoryLocationType;
-  reservedQty: number;
   status: StockBalanceStatus;
   updatedAt: string;
 }
@@ -80,7 +82,6 @@ export interface StoreStockBatchSummary {
   availableQty: number;
   batchNumber: string | null;
   expiryDate: string | null;
-  reservedQty: number;
   status: StockBalanceStatus;
   stockBalanceId: string;
 }
@@ -170,7 +171,6 @@ export interface StoreStockSummary {
   storeId: string;
   storeName: string;
   totalAvailableQty: number;
-  totalReservedQty: number;
 }
 
 export interface StockLedger {

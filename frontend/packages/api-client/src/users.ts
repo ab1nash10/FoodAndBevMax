@@ -14,6 +14,8 @@ export type LocationScope = 'ALL' | 'MULTI' | 'SINGLE';
 export interface AccessRole {
   description: string | null;
   id: string;
+  /** Restaurant/POS, Delivery or Kitchen Operator: may be held beside one other role. */
+  isAddOn: boolean;
   /** One of the fixed operator roles: its users are on Operators, everyone else on Admins. */
   isOperator: boolean;
   /** ALL = every location, MULTI = the assigned locations, SINGLE = exactly one. */
@@ -56,6 +58,8 @@ export interface AccessUserInput {
   mobile: string;
   name: string;
   roleId: string;
+  /** An isAddOn role held beside roleId; null removes it, left out keeps it. */
+  operatorRoleId?: string | null;
   status?: UserStatus;
 }
 
@@ -89,7 +93,7 @@ export interface MyAccess {
 }
 
 export interface AccessUserListQuery extends ListQuery {
-  /** OPERATORS: holding an operator role (AccessRole.isOperator); ADMINS: everyone else. */
+  /** OPERATORS: whose main role (roles[0]) is an operator role (isOperator); ADMINS: everyone else. */
   group?: 'ADMINS' | 'OPERATORS';
   /** Only users working at this location (default or assigned). */
   hospitalId?: string;

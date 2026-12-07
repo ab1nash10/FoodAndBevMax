@@ -11,8 +11,23 @@ export interface PosDeviceRestaurantSummary {
   restaurantName: string;
 }
 
+/** A counter a POS device's till bills at: one in each restaurant it serves, made as it is saved. */
+export interface PosDeviceCounter {
+  counterCode: string;
+  counterName: string;
+  /** Whether a set-up till reaches it. */
+  hasTill: boolean;
+  id: string;
+  isActive: boolean;
+  /** Its open shift; one on a counter no till reaches only an admin can end. */
+  openShift: { id: string; openedAt: string; openedByName: string | null } | null;
+  restaurant: { restaurantName: string };
+  restaurantId: string;
+}
+
 export interface PosDevice {
   code: string;
+  counters: PosDeviceCounter[];
   createdAt: string;
   deletedAt: string | null;
   hostName: string | null;

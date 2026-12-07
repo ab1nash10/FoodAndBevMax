@@ -26,6 +26,13 @@ export interface RestaurantOrder {
   /** The steward (Delivery Operator) taking it to the guest; kitchen screen only. */
   stewardId?: string | null;
   stewardName?: string | null;
+  /**
+   * Kitchen screen only: a bill's payment mode, and (Pay later) when it was collected. A Pay
+   * later room bill still due goes to its steward with a Pine Labs machine, stewardMachineId.
+   */
+  collectedAt?: string | null;
+  paymentMode?: PaymentMode | null;
+  stewardMachineId?: string | null;
   /** Why the last steward could not deliver it (kitchen screen); cleared once given again. */
   undeliveredReason?: string | null;
 }
@@ -39,22 +46,27 @@ export const UNDELIVERED_REASONS = [
 
 export type UndeliveredReason = (typeof UNDELIVERED_REASONS)[number];
 
-/** An open room order on Room deliveries: where it is from, and who has it. */
-export type RoomDelivery = RestaurantOrder & { hospitalId: string; restaurantName: string };
+/** One step of an order's history: when, what happened, and who did it (null: the system). */
+export interface OrderStep {
+  at: string;
+  by: string | null;
+  text: string;
+}
 
-/** Room deliveries, for those who run them (stewards have My deliveries). */
+/** A restaurant's room deliveries, beside its orders (stewards have My deliveries). */
 export interface RoomDeliveries {
   /** Room orders handed over at the bed today, newest first (the latest 300). */
-  delivered: Array<RoomDelivery & { deliveredAt: string }>;
+  delivered: Array<RestaurantOrder & { deliveredAt: string }>;
   /** How many were handed over at the bed today. */
   deliveredToday: number;
-  orders: RoomDelivery[];
-  /** Delivery Operators and the locations they work at: an order goes to one of its own. */
-  stewards: Array<{ employeeCode: string; hospitalIds: string[]; id: string; name: string }>;
+  /** Its open room orders, oldest first, with whose steward has each. */
+  orders: RestaurantOrder[];
 }
 
 /** One of a steward's room orders today: to take, delivered, or given back. */
 export type Delivery = RestaurantOrder & {
+  /** A Pay later bill to take on their Pine Labs machine at the bed before Delivered. */
+  collect: { amount: number; machineName: string } | null;
   deliveredAt: string | null;
   /** Placed on the guest's phone: Delivered needs their code (scanned from their QR, or typed). */
   needsCode: boolean;
@@ -186,8 +198,8 @@ export interface PosCounterShiftState {
 }
 
 export interface PosMenuItem {
-  availableFrom: string | null;
-  availableTo: string | null;
+  /** "HH:mm-HH:mm" windows it is on sale in; none means all day. */
+  availableTimes: string[];
   category: { categoryName: string; id: string; sortOrder: number } | null;
   daysOfWeek: string[];
   foodType: FoodType;
@@ -207,13 +219,32 @@ export interface PosMenuItem {
   preparationTimeMinutes: number | null;
   /** The channel's price; null when none is set (it cannot be billed). */
   price: number | null;
-  /** Unexpired stock at the counter; null when the counter keeps no stock of it. */
+  /**
+   * Unexpired stock at the counter; null when the counter keeps no stock of it (kitchen items
+   * only: an MRP item with none there is 0).
+   */
   stock: number | null;
+  /** MRP items sell only by the batch scanned off the pack; kitchen items are tapped. */
+  itemType: 'MRP' | 'READYMADE' | 'LIVE';
+  /** MRP items: the counter's batches with stock, earliest expiry first. */
+  batches?: PosCounterBatch[];
   /**
    * More at the counter, of a batch the location still owes the vendor (an ERP return waiting):
    * on hold, not for sale and not in `stock`. Absent when none.
    */
   held?: number;
+}
+
+/** One batch of an MRP item at a counter. */
+export interface PosCounterBatch {
+  batchNumber: string;
+  /** Past its expiry: not for sale; it goes back to the store. */
+  expired: boolean;
+  /** YYYY-MM-DD. */
+  expiryDate: string | null;
+  /** On hold for a return to the vendor: not for sale. */
+  held: boolean;
+  qty: number;
 }
 
 export interface PosMenu {
@@ -222,6 +253,9 @@ export interface PosMenu {
 }
 
 export interface PosBillLineInput {
+  /** MRP items: the batch scanned off the pack, and its expiry (YYYY-MM-DD). */
+  batchNumber?: string;
+  expiryDate?: string;
   menuId: string;
   note?: string;
   quantity: number;
@@ -271,6 +305,20 @@ export interface OnlinePayment {
   paymentUrl: string;
   provider: OnlinePaymentProvider;
   status: 'CANCELLED' | 'EXPIRED' | 'PAID' | 'PENDING';
+}
+
+/** A steward's Pine Labs payment for a Pay later bill at the bed. */
+export interface MachinePaymentState {
+  /** Collected onto the bill: Delivered is open. */
+  collected: boolean;
+  /** The latest one sent to their machine; null when none is waiting. */
+  payment: OnlinePayment | null;
+}
+
+/** A Pine Labs machine a steward may carry (set up at the restaurant's location). */
+export interface StewardMachine {
+  id: string;
+  name: string;
 }
 
 /**
@@ -682,6 +730,8 @@ export interface OrderReportRow {
   posOrder: boolean;
   ready: boolean;
   readyAt: string | null;
+  /** Cancelled, paid online, and not yet refunded through the provider: on the refund list. */
+  refundDue: boolean;
   refunded: boolean;
   restaurant: { id: string; restaurantName: string };
   restaurantId: string;
@@ -836,13 +886,20 @@ export interface QrOrderView {
   roomNumber: string | null;
   /** The dine-in table of a TABLE order. */
   tableName: string | null;
+  /** Nothing more will happen to it (the server's word): the page stops asking. */
+  settled: boolean;
   status: QrOrderStatus;
 }
 
-/** A QR order the guest paid for that could not be billed: refund it at the counter. */
-export interface PaidNotBilled {
+/**
+ * An online payment owed back to the guest: no bill took it (a QR or kiosk order that could not be
+ * placed, a till payment given up) or its bill was cancelled since. id is the payment's.
+ */
+export interface RefundOwed {
   amount: number;
-  channel: OrderChannel;
+  /** The cancelled bill that had taken it; null when no bill did. */
+  billNumber: string | null;
+  channel: OrderChannel | null;
   createdAt: string;
   id: string;
   paidAt: string | null;

@@ -467,6 +467,8 @@ export interface Counter {
   paymentDeviceId: string | null;
   pineLabsDeviceId: string | null;
   posDeviceId: string | null;
+  /** Its till's name (in the list only): how a counter is told apart, never by its own name. */
+  posDeviceName?: string | null;
   restaurant: Pick<Restaurant, 'id' | 'isActive' | 'restaurantCode' | 'restaurantName'>;
   restaurantId: string;
   updatedAt: string;

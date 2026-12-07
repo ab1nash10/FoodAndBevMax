@@ -31,6 +31,7 @@ import type {
   DashboardSetup,
   LocationNames,
 } from './dashboard';
+import type { KitchenTicketFeed } from './kitchen-printer';
 import type {
   BoardFeed,
   OrderStatus,
@@ -61,9 +62,12 @@ import type {
   StaffDiscountSettings,
   RestaurantOrder,
   Delivery,
+  MachinePaymentState,
   RoomDeliveries,
+  StewardMachine,
+  OrderStep,
   UndeliveredReason,
-  PaidNotBilled,
+  RefundOwed,
   QrChannel,
   QrGuest,
   QrMenu,
@@ -368,6 +372,12 @@ export function createOrganizationApi(options: ApiClientOptions) {
         query: { token },
       });
     },
+    /** Public: the kitchen printer's tickets, with the restaurant's kitchen printer secret. */
+    getKitchenTickets(restaurantId: string, token: string) {
+      return client.request<ApiResponse<KitchenTicketFeed>>(`/kitchen-printer/${restaurantId}`, {
+        query: { token },
+      });
+    },
     /** Public: the self-service kiosk's menu, with the restaurant's board secret. */
     getKioskMenu(restaurantId: string, token: string) {
       return client.request<ApiResponse<KioskMenu>>(`/kiosk/${restaurantId}/menu`, {
@@ -415,6 +425,10 @@ export function createOrganizationApi(options: ApiClientOptions) {
     getQrOrder(id: string, key: string) {
       return client.request<ApiResponse<QrOrderView>>(`/qr/orders/${id}`, { query: { key } });
     },
+    /** Public: a billed QR order's tax invoice, for the guest who holds its key. */
+    getQrOrderInvoice(id: string, key: string) {
+      return client.request<ApiResponse<PosBill>>(`/qr/orders/${id}/invoice`, { query: { key } });
+    },
     /** Public: a kiosk order paid at the kiosk, by UPI (a QR for the amount) or card. */
     createKioskPaidOrder(restaurantId: string, token: string, body: KioskPaidOrderInput) {
       return client.request<ApiResponse<QrOrderView>>(`/kiosk/${restaurantId}/paid-orders`, {
@@ -437,21 +451,27 @@ export function createOrganizationApi(options: ApiClientOptions) {
         { body: { counterId }, method: 'PUT' },
       );
     },
-    /** QR orders paid by the guest that could not be billed: to refund. */
-    listPaidNotBilled(hospitalId?: string) {
-      return client.request<ApiResponse<{ items: PaidNotBilled[] }>>(
-        '/order-reports/paid-not-billed',
-        { query: { hospitalId } },
-      );
+    /** Online payments owed back to the guest: not billed, or their bill cancelled. */
+    listRefunds(hospitalId?: string) {
+      return client.request<ApiResponse<{ items: RefundOwed[] }>>('/order-reports/refunds', {
+        query: { hospitalId },
+      });
     },
-    /** Refunded through the gateway by hand: the QR order leaves the refund list. */
-    markQrOrderRefunded(id: string) {
+    /** Refunded through the provider by hand (id: the payment's): it leaves the refund list. */
+    markPaymentRefunded(id: string) {
       return client.request<ApiResponse<{ refunded: boolean }>>(
-        `/order-reports/paid-not-billed/${id}/refunded`,
+        `/order-reports/refunds/${id}/refunded`,
         { method: 'POST' },
       );
     },
     /** The restaurant's TV board secret, made on first use; regenerate turns the old link off. */
+    /** The restaurant's kitchen printer link secret, made on first use; regenerate replaces it. */
+    getRestaurantKitchenPrinterLink(restaurantId: string, regenerate = false) {
+      return client.request<ApiResponse<{ token: string }>>(
+        `/restaurants/${restaurantId}/kitchen-printer-link`,
+        { body: { regenerate }, method: 'POST' },
+      );
+    },
     getRestaurantBoardLink(restaurantId: string, regenerate = false) {
       return client.request<ApiResponse<{ boardToken: string }>>(
         `/restaurants/${restaurantId}/board-link`,
@@ -493,6 +513,10 @@ export function createOrganizationApi(options: ApiClientOptions) {
           allowed: boolean;
           /** The locations of the till's restaurants: the POS opens while one is picked. */
           hospitalIds: string[];
+          /** The POS device's Invoice print switch: the till prints each paid bill by itself. */
+          printInvoice: boolean;
+          /** The POS device's KOT print switch: the till prints each paid bill's KOT by itself. */
+          printKot: boolean;
           restaurants: string[];
           /** The POS device's name; null when this browser is no till. */
           till: string | null;
@@ -754,18 +778,51 @@ export function createOrganizationApi(options: ApiClientOptions) {
         { query: { restaurantId } },
       );
     },
-    /** Open room orders at a location (left out: all of the user's) and who has them. */
-    listRoomDeliveries(hospitalId?: string) {
+    /** A restaurant's open room orders and who has them, and what was delivered today. */
+    listRoomDeliveries(restaurantId: string) {
       return client.request<ApiResponse<RoomDeliveries>>('/restaurant-orders/room-deliveries', {
-        query: { hospitalId },
+        query: { restaurantId },
       });
     },
-    /** Gives an order to a steward, or (null) takes it off them. */
-    setOrderSteward(id: string, stewardId: string | null) {
+    /** Every step of an order, from ordering to delivery, oldest first. */
+    getOrderHistory(id: string) {
+      return client.request<ApiResponse<OrderStep[]>>(`/restaurant-orders/${id}/history`);
+    },
+    /** The Pine Labs machines stewards of a restaurant's location may carry. */
+    listStewardMachines(restaurantId: string) {
+      return client.request<ApiResponse<StewardMachine[]>>('/restaurant-orders/steward-machines', {
+        query: { restaurantId },
+      });
+    },
+    /**
+     * Gives an order to a steward, or (null) takes it off them. A Pay later bill still due goes
+     * with the Pine Labs machine they collect it on, where the location has one set up.
+     */
+    setOrderSteward(id: string, stewardId: string | null, paymentMachineId?: string | null) {
       return client.request<ApiResponse<RestaurantOrder>>(`/restaurant-orders/${id}/steward`, {
-        body: { stewardId },
+        body: paymentMachineId ? { paymentMachineId, stewardId } : { stewardId },
         method: 'PATCH',
       });
+    },
+    /** The steward's machine payment for a Pay later bill; paid, it is collected onto the bill. */
+    getMachinePayment(id: string) {
+      return client.request<ApiResponse<MachinePaymentState>>(
+        `/restaurant-orders/${id}/machine-payment`,
+      );
+    },
+    /** Sends the bill's total to the steward's Pine Labs machine (a card, or its UPI QR). */
+    startMachinePayment(id: string, paymentMode: 'CARD' | 'UPI') {
+      return client.request<ApiResponse<MachinePaymentState>>(
+        `/restaurant-orders/${id}/machine-payment`,
+        { body: { paymentMode }, method: 'POST' },
+      );
+    },
+    /** Lets the steward's machine payment go; one paid meanwhile is collected. */
+    cancelMachinePayment(id: string) {
+      return client.request<ApiResponse<MachinePaymentState>>(
+        `/restaurant-orders/${id}/machine-payment/cancel`,
+        { method: 'POST' },
+      );
     },
     /** A steward's own room orders today: to take, coming, delivered and given back. */
     listMyDeliveries() {

@@ -1,4 +1,4 @@
-import { Link, Redirect } from 'expo-router';
+import { Link, Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,6 +14,7 @@ import { Instructions, Items, useNow } from '../components/order-parts';
 import { isActive } from '../lib/alerts';
 import { signOut } from '../lib/api';
 import { useDeliveries } from '../lib/deliveries';
+import { rupees } from '../lib/collect';
 import { agoText, itemCount, minutesSince, roomOf } from '../lib/format';
 import { useSession } from '../lib/session';
 import type { Delivery } from '../lib/types';
@@ -53,7 +54,14 @@ function ReadyCard({ now, order }: { now: number; order: Delivery }) {
       <Items order={order} />
       {order.instructions ? <Instructions text={order.instructions} /> : null}
       {/* A phone order is handed over with the guest's QR; one from the till with a tap. */}
-      {order.needsCode ? (
+      {/* A Pay later bill is taken on their Pine Labs machine first, on the order's screen. */}
+      {order.collect ? (
+        <Button
+          icon="card-outline"
+          label={`Collect ${rupees(order.collect.amount)}`}
+          onPress={() => router.push({ params: { id: order.id }, pathname: '/order/[id]' })}
+        />
+      ) : order.needsCode ? (
         <CodeDelivery order={order} />
       ) : (
         <Button icon="checkmark" label="Delivered" onPress={() => markDelivered(order)} />

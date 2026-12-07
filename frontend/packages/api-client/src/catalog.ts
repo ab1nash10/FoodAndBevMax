@@ -232,9 +232,8 @@ export interface RestaurantMenu {
   categoryId: string | null;
   accompaniments: string | null;
   addOn: string | null;
-  /** On sale from / until, HH:mm; both null means all day. */
-  availableFrom: string | null;
-  availableTo: string | null;
+  /** When it is on sale each day, "HH:mm-HH:mm" windows, earliest first; none means all day. */
+  availableTimes: string[];
   createdAt: string;
   daysOfWeek: RestaurantMenuDayOfWeek[];
   deletedAt: string | null;
@@ -274,8 +273,7 @@ export interface RestaurantMenuInput {
   categoryId: string;
   accompaniments?: string | null;
   addOn?: string | null;
-  availableFrom?: string | null;
-  availableTo?: string | null;
+  availableTimes?: string[];
   daysOfWeek?: RestaurantMenuDayOfWeek[];
   gstPercent?: number;
   isActive?: boolean;

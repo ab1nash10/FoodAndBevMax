@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CodeDelivery } from '../../components/code-delivery';
+import { MachineCollect } from '../../components/machine-collect';
 import { Instructions, Items, useNow } from '../../components/order-parts';
 import { isActive } from '../../lib/alerts';
 import { useDeliveries } from '../../lib/deliveries';
@@ -90,7 +91,9 @@ export default function OrderScreen() {
         ) : (
           <>
             {/* Delivered, this screen goes: the order is no longer theirs to take. */}
-            {order.status === 'READY' && order.needsCode ? (
+            {order.status === 'READY' && order.collect ? (
+              <MachineCollect collect={order.collect} order={order} />
+            ) : order.status === 'READY' && order.needsCode ? (
               <CodeDelivery order={order} />
             ) : order.status === 'READY' ? (
               <Button

@@ -32,6 +32,8 @@ interface Deliveries {
   loading: boolean;
   markDelivered: (order: Delivery) => void;
   orders: Delivery[];
+  /** Checks the orders now (a Pay later bill just paid comes back with nothing to collect). */
+  refresh: () => Promise<void>;
   undo: () => void;
 }
 
@@ -180,6 +182,7 @@ export function DeliveriesProvider({ children }: { children: ReactNode }) {
         loading,
         markDelivered,
         orders,
+        refresh: load,
         undo,
       }}
     >

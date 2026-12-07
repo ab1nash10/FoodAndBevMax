@@ -6,6 +6,8 @@ export type OrderStatus = 'CANCELLED' | 'COLLECTED' | 'PLACED' | 'PREPARING' | '
 
 export interface Delivery {
   bedNumber: string | null;
+  /** A Pay later bill to take on their Pine Labs machine at the bed before Delivered. */
+  collect: { amount: number; machineName: string } | null;
   deliveredAt: string | null;
   id: string;
   instructions: string | null;
@@ -21,6 +23,18 @@ export interface Delivery {
   stewardAssignedAt: string | null;
   undeliveredAt: string | null;
   undeliveredReason: string | null;
+}
+
+/** The steward's Pine Labs payment for a Pay later bill (api-client MachinePaymentState). */
+export interface MachinePaymentState {
+  /** Collected onto the bill: Delivered is open. */
+  collected: boolean;
+  /** The latest one sent to their machine; null when none is waiting. */
+  payment: {
+    amount: number;
+    paymentMode: 'CARD' | 'UPI';
+    status: 'CANCELLED' | 'EXPIRED' | 'PAID' | 'PENDING';
+  } | null;
 }
 
 /** Why a steward could not hand a room order over; the server accepts only these. */

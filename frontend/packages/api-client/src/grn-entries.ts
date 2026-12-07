@@ -43,6 +43,11 @@ export interface GrnEntryRow {
   requisition: string | null;
   /** The row's own id. */
   row_id: string;
+  /**
+   * Goods in only: when the storeman scanned the batch in with the barcode gun. A batch leaves
+   * the store once scanned; null on returns and on batches still to scan.
+   */
+  scanned_at: string | null;
   /** The vendor code. */
   supplier: string | null;
   /** AAHAR's number for the request that sent the row (the same on every row of it). */
@@ -63,6 +68,8 @@ export interface GrnEntry {
   store_code: string;
   store_id: string;
   store_name: string;
+  /** Batches coming in that the storeman has still to scan (0 when every one is scanned). */
+  to_scan: number;
   totals: {
     accepted_qty: number;
     pending_qty: number;
@@ -125,6 +132,16 @@ export const GRN_CLOSE_REASONS = {
 
 export type GrnCloseReason = keyof typeof GRN_CLOSE_REASONS;
 
+/**
+ * What a barcode scan on a GRN did: the batch it ticked off (`already` when it was scanned
+ * before), or the items to choose from when the batch number is on more than one.
+ */
+export interface GrnScanResult {
+  choices?: Array<{ itemId: string; itemName: string }>;
+  grn: GrnEntry;
+  scanned?: { already: boolean; batch: string; item_name: string };
+}
+
 export function createGrnEntriesApi(options: ApiClientOptions) {
   const client = createApiClient(options);
   const path = (grnNumber: string, action: string) =>
@@ -137,6 +154,16 @@ export function createGrnEntriesApi(options: ApiClientOptions) {
     /** GRNs AAHAR refused (Logs → ERP GRN errors), with every reason. */
     listGrnRefusals(query: GrnRefusalQuery = {}) {
       return client.request<ApiResponse<ApiList<GrnRefusal>>>('/grn-entries/refusals', { query });
+    },
+    /**
+     * Ticks off the batch of a goods-in GRN the storeman scanned: `code` is what the barcode
+     * gun typed (GS1) or a batch number typed by hand; `itemId` picks one of the `choices`.
+     */
+    scanGrnBatch(grnNumber: string, code: string, itemId?: string) {
+      return client.request<ApiResponse<GrnScanResult>>(path(grnNumber, 'scan'), {
+        body: { code, ...(itemId ? { itemId } : {}) },
+        method: 'POST',
+      });
     },
     /** Runs a waiting reverse now: it takes what the store holds of its batch. */
     runGrnEntry(grnNumber: string) {
