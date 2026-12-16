@@ -39,7 +39,7 @@ test('Operators lists only operators, with the type filter and New Operator', as
   await expect(form.getByRole('textbox', { name: 'Pick from Employees' })).toBeVisible();
   await expect(form.getByRole('combobox', { name: /^Role/ })).not.toContainText('Super Admin');
 
-  // Admins is the other half: nobody there holds an operator role.
+  // Admins is the other half; an admin who is also an operator is on both (2026-12-12).
   await page.goto('users');
   await expect(page.getByRole('heading', { name: /^Admins/, level: 1 })).toBeVisible();
   await expect(page.getByRole('navigation').getByRole('link', { name: 'Operators' })).toBeVisible();

@@ -29,7 +29,9 @@ export type StockTransactionType =
   | 'SALE_OUT'
   | 'STORE_TO_RESTAURANT_OUT'
   | 'TRANSFER_REJECTED_RETURN_IN'
-  | 'TRANSFER_RECALL_IN';
+  | 'TRANSFER_RECALL_IN'
+  | 'GRN_BATCH_FIX_OUT'
+  | 'GRN_BATCH_FIX_IN';
 
 export type StockBalanceStatus =
   'AVAILABLE' | 'EXPIRED' | 'LOW_STOCK' | 'NEAR_EXPIRY' | 'OUT_OF_STOCK';
@@ -315,13 +317,16 @@ export interface TransferListQuery extends ListQuery {
   /** Adds meta.statusCounts: every status tab's count in the same request. */
   statusCounts?: boolean;
   destinationId?: string;
-  destinationType?: InventoryLocationType;
+  /** One type, or several (sent as RESTAURANT,COUNTER). */
+  destinationType?: InventoryLocationType | InventoryLocationType[];
   fromDate?: string;
   hospitalId?: string;
   sourceId?: string;
   sourceType?: InventoryLocationType;
   status?: TransferStatus;
   toDate?: string;
+  /** Sent to this restaurant, or to one of its counters. */
+  toRestaurantId?: string;
 }
 
 export interface TransferAcknowledgementLine {

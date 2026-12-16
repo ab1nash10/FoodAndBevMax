@@ -55,7 +55,7 @@ const firstViews: Record<string, FirstView> = {
       queryFn: async () =>
         (
           await organizationApi.listTransfers({
-            destinationType: 'RESTAURANT',
+            destinationType: ['RESTAURANT', 'COUNTER'],
             hospitalId: hospitalId || undefined,
             limit: listLimit,
             page: 1,

@@ -33,10 +33,9 @@ function fakeWindow(storage = new Map<string, string>()) {
   };
 }
 
-function watch(fake: ReturnType<typeof fakeWindow>, onPos = () => false) {
+function watch(fake: ReturnType<typeof fakeWindow>) {
   let signedOut = 0;
   const stop = watchIdle(() => (signedOut += 1), {
-    isExempt: onPos,
     now: () => fake.win.now,
     win: fake.win,
   });
@@ -91,22 +90,6 @@ test('a computer that slept past 8 hours signs out as soon as the tab is back', 
   fake.win.now = 10 * HOUR;
   fake.fire('visibilitychange');
   assert.equal(signedOut(), 1);
-});
-
-test('the POS till never signs out, and keeps the browser active for its other tabs', () => {
-  const shared = new Map<string, string>();
-  const till = fakeWindow(shared);
-  const tillWatch = watch(till, () => true);
-
-  till.win.now = 20 * HOUR;
-  till.tick();
-  assert.equal(tillWatch.signedOut(), 0, 'nobody touched the till for 20 hours');
-
-  const dashboard = fakeWindow(shared);
-  dashboard.win.now = 20 * HOUR;
-  const dashboardWatch = watch(dashboard);
-  dashboard.tick();
-  assert.equal(dashboardWatch.signedOut(), 0, 'an open till keeps its browser signed in');
 });
 
 test('a browser opened again after 8 idle hours is idle too long; a new session is not', () => {

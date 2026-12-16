@@ -268,6 +268,24 @@ export interface RestaurantMenu {
   updatedAt: string;
 }
 
+/** A restaurant's menu by category, in the order its guests see it (Menu order screen). */
+export interface MenuArrangement {
+  categories: Array<{
+    /** Null only for old entries with no category: always last. */
+    categoryId: string | null;
+    categoryName: string;
+    items: Array<{ id: string; isActive: boolean; isAvailable: boolean; itemName: string }>;
+  }>;
+  restaurantId: string;
+}
+
+/** The whole order, saved on every move: the categories, then every entry in its place. */
+export interface MenuArrangementInput {
+  categoryIds: string[];
+  menuIds: string[];
+  restaurantId: string;
+}
+
 export interface RestaurantMenuInput {
   /** This menu item's category: required when creating; on an edit it changes only this one. */
   categoryId: string;

@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { AuthProvider } from '@/components/auth-provider';
 import { ConfirmProvider } from '@/components/confirm-provider';
 import { LocationProvider } from '@/components/location-context';
+import { SelectSearch } from '@/components/select-search';
 import { ThemeProvider } from '@/components/theme-provider';
 import { ToastProvider } from '@/components/toast-provider';
 import { LiveChanges } from '@/lib/live-changes';
@@ -40,6 +41,8 @@ export function Providers({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <QueryClientProvider client={queryClient}>
       <LiveChanges />
+      {/* Every dropdown in the app opens with a search box (the user, 2026-12-14). */}
+      <SelectSearch />
       <ThemeProvider>
         <ToastProvider>
           <ConfirmProvider>

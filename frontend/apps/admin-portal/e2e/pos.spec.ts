@@ -112,7 +112,7 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
     await name.fill('NOT-THIS-PC');
     await open.click();
     await expect(
-      page.getByText('You are not listed with this computer’s name on any POS device', {
+      page.getByText('No POS device at your locations opens on this computer’s name', {
         exact: false,
       }),
     ).toBeVisible();

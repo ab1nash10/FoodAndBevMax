@@ -1,5 +1,5 @@
 /**
- * Signing out after 8 hours without activity (the user, 2026-11-23); the POS till is exempt.
+ * Signing out after 8 hours without activity (the user, 2026-11-23), the POS till too (2026-12-16).
  * Activity is the person at the screen (mouse, keyboard, touch, wheel), never the portal's own
  * background requests. The time of the last input sits in localStorage, so every tab of the
  * browser shares it (and a browser opened again after 8 hours reads it before anything shows).
@@ -36,16 +36,12 @@ export function idleTooLong(storage: ActivityStore, now: number): boolean {
 
 /**
  * Calls `onIdle` once 8 hours pass with no input in any tab, checking every minute and whenever
- * the tab comes back (a computer that slept). While `isExempt()` (the POS till), the tab counts as
- * active instead. Returns the unsubscribe; it unsubscribes itself before calling `onIdle`.
+ * the tab comes back (a computer that slept). Returns the unsubscribe; it unsubscribes itself before
+ * calling `onIdle`.
  */
 export function watchIdle(
   onIdle: () => void,
-  {
-    isExempt,
-    now = Date.now,
-    win = window,
-  }: { isExempt: () => boolean; now?: () => number; win?: WatchedWindow },
+  { now = Date.now, win = window }: { now?: () => number; win?: WatchedWindow } = {},
 ): () => void {
   const storage = win.localStorage;
   let lastWrite = Number.NEGATIVE_INFINITY;
@@ -57,9 +53,7 @@ export function watchIdle(
     if (now() - lastWrite >= WRITE_EVERY_MS) record();
   };
   const check = () => {
-    if (isExempt()) {
-      record();
-    } else if (idleTooLong(storage, now())) {
+    if (idleTooLong(storage, now())) {
       stop();
       onIdle();
     }

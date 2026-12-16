@@ -24,8 +24,8 @@ export interface GrnEntryRow {
   batch: string;
   /** When the goods moved (ISO). */
   date: string;
-  /** YYYY-MM-DD. */
-  expiry_date: string;
+  /** YYYY-MM-DD; null when the ERP gave none (the store may fill it in before the scan). */
+  expiry_date: string | null;
   /** 0 = goods in, 1 = return to vendor. */
   flag: 0 | 1;
   grn_No: string;
@@ -99,6 +99,9 @@ export interface GrnEntryQuery {
 export interface GrnRefusal {
   /** Every reason, in plain words. */
   errors: string[];
+  /** Fixed and received from ERP GRN errors: when and by whom (null until then). */
+  fixed_at: string | null;
+  fixed_by: string | null;
   grn_No: string;
   /** Null when AAHAR does not know the location the ERP sent. */
   hospital_id: string | null;
@@ -108,15 +111,43 @@ export interface GrnRefusal {
   location_name: string | null;
   received_at: string;
   /** The request's rows, in the ERP's own field names. */
-  rows: Array<
-    Record<string, unknown> & {
-      batch: string;
-      flag: 0 | 1;
-      part_item_code: string;
-      transaction_qty: number;
-    }
-  >;
+  rows: ErpGrnRowInput[];
+  /** The request it became once fixed and received. */
+  transaction_number: string | null;
 }
+
+/** Every field of a row the ERP sends, as sent: any may be missing (2026-12-09). */
+export type ErpGrnRowInput = Partial<Record<ErpGrnField, string | number | null>>;
+
+/** Without these no stock can move: always required. */
+export const KEY_GRN_FIELDS = ['location', 'part_item_code', 'transaction_qty', 'grn_No'] as const;
+
+/** What a Super Admin may make required, in the ERP sample's order. */
+export const OPTIONAL_GRN_FIELDS = [
+  'item_name',
+  'UOM',
+  'HSN No',
+  'date',
+  'Unit Rate',
+  'MRP',
+  'Tax Rate',
+  'Discount/Extra Charges',
+  'Total Value',
+  'issued_by',
+  'purchase_order',
+  'requisition',
+  'supplier',
+  'batch',
+  'expiry_date',
+  'flag',
+] as const;
+
+export type OptionalGrnField = (typeof OPTIONAL_GRN_FIELDS)[number];
+export type ErpGrnField = (typeof KEY_GRN_FIELDS)[number] | OptionalGrnField;
+
+/** What the store may fill in on a received row, when the ERP left it blank. */
+export type FillableGrnField = Exclude<OptionalGrnField, 'item_name' | 'date' | 'flag'>;
+export type GrnRowFill = Partial<Record<FillableGrnField, string | number>>;
 
 /** Newest first; `search` matches the GRN number. */
 export type GrnRefusalQuery = Omit<GrnEntryQuery, 'status'>;
@@ -148,6 +179,33 @@ export function createGrnEntriesApi(options: ApiClientOptions) {
     `/grn-entries/${encodeURIComponent(grnNumber)}/${action}`;
 
   return {
+    /** Which of the optional fields the ERP must send after all. */
+    getGrnSettings() {
+      return client.request<ApiResponse<{ requiredFields: OptionalGrnField[] }>>(
+        '/grn-entries/settings',
+      );
+    },
+    /** Super Admin only. */
+    saveGrnSettings(requiredFields: OptionalGrnField[]) {
+      return client.request<ApiResponse<{ requiredFields: OptionalGrnField[] }>>(
+        '/grn-entries/settings',
+        { body: { requiredFields }, method: 'PUT' },
+      );
+    },
+    /** Fills in what the ERP left blank on a received row. */
+    fillGrnRow(grnNumber: string, rowId: string, fill: GrnRowFill) {
+      return client.request<ApiResponse<GrnEntry>>(path(grnNumber, `rows/${rowId}`), {
+        body: fill,
+        method: 'PATCH',
+      });
+    },
+    /** Receives a refused GRN with its rows fixed: the same checks as the ERP's own call. */
+    receiveGrnRefusal(id: string, rows: ErpGrnRowInput[]) {
+      return client.request<ApiResponse<{ transactionNumber: string }>>(
+        `/grn-entries/refusals/${id}/receive`,
+        { body: rows, method: 'POST' },
+      );
+    },
     listGrnEntries(query: GrnEntryQuery = {}) {
       return client.request<ApiResponse<ApiList<GrnEntry>>>('/grn-entries', { query });
     },

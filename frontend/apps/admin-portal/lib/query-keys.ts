@@ -67,6 +67,8 @@ export const queryKeys = {
   counterStock: key('counter-stock'),
   posBill: key('pos-bill'),
   posBills: key('pos-bills'),
+  // Complimentary meals waiting for an approver (2026-12-07).
+  complimentaryRequests: key('complimentary-requests'),
   orderReports: key('order-reports'),
   orderAmendments: key('order-amendments'),
   posCounters: key('pos-counters'),

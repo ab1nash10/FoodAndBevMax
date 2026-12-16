@@ -21,10 +21,14 @@ export interface AccessRole {
   /** ALL = every location, MULTI = the assigned locations, SINGLE = exactly one. */
   locationScope: LocationScope;
   name: string;
+  /** On the roles list (not on a user's roles): what the role grants. */
+  permissions?: Array<{ code: string }>;
   status: 'ACTIVE' | 'INACTIVE';
 }
 
 export interface AccessUser {
+  /** The operator access ticks they hold (permission codes), roles and overrides together. */
+  access: string[];
   avatarUrl: string | null;
   createdAt: string;
   /** While set (ISO time), an admin cannot change this user's email or mobile. */
@@ -47,6 +51,8 @@ export interface AccessUser {
 }
 
 export interface AccessUserInput {
+  /** Every operator access tick they should hold; left out keeps them. */
+  access?: string[];
   avatarUrl?: string;
   /** Null on an update clears it. */
   designation?: string | null;

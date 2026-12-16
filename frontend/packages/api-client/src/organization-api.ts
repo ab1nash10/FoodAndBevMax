@@ -11,6 +11,8 @@ import type {
   KitchenItem,
   KitchenItemInput,
   KitchenItemListQuery,
+  MenuArrangement,
+  MenuArrangementInput,
   ResolveItemPriceQuery,
   ResolvedItemPrice,
   RestaurantMenu,
@@ -35,6 +37,7 @@ import type { KitchenTicketFeed } from './kitchen-printer';
 import type {
   BoardFeed,
   OrderStatus,
+  ComplimentaryRequest,
   PosBill,
   PosBillInput,
   KioskMenu,
@@ -464,6 +467,13 @@ export function createOrganizationApi(options: ApiClientOptions) {
         { method: 'POST' },
       );
     },
+    /** Sent back through the gateway that took it (PayU, Razorpay), then marked refunded. */
+    refundPayment(id: string) {
+      return client.request<ApiResponse<{ refunded: boolean }>>(
+        `/order-reports/refunds/${id}/refund`,
+        { method: 'POST' },
+      );
+    },
     /** The restaurant's TV board secret, made on first use; regenerate turns the old link off. */
     /** The restaurant's kitchen printer link secret, made on first use; regenerate replaces it. */
     getRestaurantKitchenPrinterLink(restaurantId: string, regenerate = false) {
@@ -599,6 +609,13 @@ export function createOrganizationApi(options: ApiClientOptions) {
         method: 'POST',
       });
     },
+    /** Cancels a bill from Order amendments, paid by hand or online, with why. */
+    cancelOrderReportBill(id: string, reason: string) {
+      return client.request<ApiResponse<PosBill>>(`/order-reports/${id}/cancel`, {
+        body: { reason },
+        method: 'POST',
+      });
+    },
     getPosBill(id: string) {
       return client.request<ApiResponse<PosBill>>(`/pos/orders/${id}`);
     },
@@ -637,6 +654,29 @@ export function createOrganizationApi(options: ApiClientOptions) {
         body,
         method: 'POST',
       });
+    },
+    /** By one who may add a complimentary meal but not approve it: billed once approved. */
+    requestComplimentary(body: PosBillInput) {
+      return client.request<ApiResponse<ComplimentaryRequest>>('/pos/complimentary-requests', {
+        body,
+        method: 'POST',
+      });
+    },
+    listComplimentaryRequests(hospitalId?: string) {
+      return client.request<ApiResponse<ComplimentaryRequest[]>>('/pos/complimentary-requests', {
+        query: { hospitalId },
+      });
+    },
+    approveComplimentary(id: string) {
+      return client.request<ApiResponse<PosBill>>(`/pos/complimentary-requests/${id}/approve`, {
+        method: 'POST',
+      });
+    },
+    rejectComplimentary(id: string, reason: string) {
+      return client.request<ApiResponse<ComplimentaryRequest>>(
+        `/pos/complimentary-requests/${id}/reject`,
+        { body: { reason }, method: 'POST' },
+      );
     },
     cancelPosBill(id: string, reason: string) {
       return client.request<ApiResponse<PosBill>>(`/pos/orders/${id}/cancel`, {
@@ -890,6 +930,17 @@ export function createOrganizationApi(options: ApiClientOptions) {
     getRestaurantMenu(id: string) {
       return client.request<ApiResponse<RestaurantMenu>>(`/restaurant-menus/${id}`);
     },
+    getMenuArrangement(restaurantId: string) {
+      return client.request<ApiResponse<MenuArrangement>>('/restaurant-menus/arrangement', {
+        query: { restaurantId },
+      });
+    },
+    arrangeMenu(body: MenuArrangementInput) {
+      return client.request<ApiResponse<MenuArrangement>>('/restaurant-menus/arrangement', {
+        body,
+        method: 'PUT',
+      });
+    },
     getStore(id: string) {
       return client.request<ApiResponse<Store>>(`/stores/${id}`);
     },
@@ -1097,13 +1148,6 @@ export function createOrganizationApi(options: ApiClientOptions) {
       return client.request<
         ApiResponse<{ availableQty: number; ledgerId: string; stockBalanceId: string }>
       >('/stock-discards', { body, method: 'POST' });
-    },
-    /** Every category id, first to last: their order on menus, the till and the kiosk. */
-    reorderItemCategories(ids: string[]) {
-      return client.request<ApiResponse<{ ids: string[] }>>('/item-categories/order', {
-        body: { ids },
-        method: 'PUT',
-      });
     },
     updateItemCategory(id: string, body: Partial<ItemCategoryInput>) {
       return client.request<ApiResponse<ItemCategory>>(`/item-categories/${id}`, {

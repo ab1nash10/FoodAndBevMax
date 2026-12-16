@@ -681,6 +681,8 @@ export interface KioskMenuItem {
   itemName: string;
   preparationTimeMinutes: number | null;
   price: number;
+  /** Left at the counter, so an order adds no more; null when it keeps no stock of it. */
+  stock?: number | null;
 }
 
 /** A bill's row in Orders & Reports: the bill, each step's time and the yes/no columns. */
@@ -762,6 +764,9 @@ export interface OrderReportQuery extends ListQuery {
 
 /** A bill found to amend, with why it cannot be, if it cannot. */
 export interface AmendableBill extends OrderReportRow {
+  /** Why it cannot be cancelled from Order amendments; null when it can. */
+  cancelRefusal: string | null;
+  /** Why its payment mode cannot be changed; null when it can. */
   refusal: string | null;
 }
 
@@ -777,7 +782,8 @@ export interface OrderAmendment {
   remarks: string;
   toPaymentMode: PaymentMode | null;
   toPaymentReference: string | null;
-  type: 'PAYMENT_MODE';
+  /** CANCEL: the bill was cancelled (no payment mode after). */
+  type: 'CANCEL' | 'PAYMENT_MODE';
 }
 
 export interface OrderAmendmentInput {
@@ -908,4 +914,25 @@ export interface RefundOwed {
   reason: string | null;
   restaurantName: string;
   roomNumber: string | null;
+}
+
+/**
+ * A complimentary meal sent for approval (2026-12-07) by someone who may add one but not approve
+ * it: nothing is billed or cooked until an approver approves it.
+ */
+export interface ComplimentaryRequest {
+  channel: PosChannel;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  id: string;
+  items: Array<{ name: string; quantity: number }>;
+  /** The IHC bill its approval made. */
+  orderId: string | null;
+  reason: string;
+  rejectReason: string | null;
+  requestedBy: string;
+  restaurantName: string;
+  roomNumber: string | null;
+  status: 'APPROVED' | 'PENDING' | 'REJECTED';
 }

@@ -11,6 +11,7 @@ import { queryKeys } from '@/lib/query-keys';
 
 const billKeys = [
   queryKeys.posBills(),
+  queryKeys.complimentaryRequests(),
   queryKeys.posBill(),
   queryKeys.posSummary(),
   queryKeys.posMenu(),

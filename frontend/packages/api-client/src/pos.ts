@@ -96,10 +96,12 @@ export interface PaymentMachine {
   isActive: boolean;
   isDefault: boolean;
   name: string;
+  pinelabClientId: string | null;
   pinelabImei: string | null;
   pinelabMerchantId: string | null;
   pinelabMerchantStorePosCode: string | null;
   pinelabSecurityToken: string | null;
+  pinelabStoreId: string | null;
   posDevice: Pick<PosDevice, 'code' | 'id' | 'isActive' | 'name'>;
   posDeviceId: string;
   primaryUpi: PrimaryUpiProvider | null;
@@ -112,10 +114,12 @@ export interface PaymentMachineInput {
   isActive?: boolean;
   isDefault?: boolean;
   name: string;
+  pinelabClientId?: string;
   pinelabImei?: string;
   pinelabMerchantId?: string;
   pinelabMerchantStorePosCode?: string;
   pinelabSecurityToken?: string;
+  pinelabStoreId?: string;
   posDeviceId: string;
   /** null clears it. */
   primaryUpi?: PrimaryUpiProvider | null;

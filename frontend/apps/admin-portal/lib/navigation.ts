@@ -1,5 +1,6 @@
 import {
   ArrowRightLeft,
+  ArrowUpDown,
   BadgeCheck,
   BadgePercent,
   BedDouble,
@@ -212,6 +213,13 @@ export const navigationGroups: NavGroup[] = [
         label: 'Restaurant menus',
         permissions: ['RESTAURANT_MENU_VIEW'],
       },
+      // The order guests see each restaurant's categories and items in (2026-12-09).
+      {
+        href: '/masters/menu-order',
+        icon: ArrowUpDown,
+        label: 'Menu order',
+        permissions: ['RESTAURANT_MENU_VIEW'],
+      },
     ],
     label: 'Item & menu',
     section: 'Setup',
@@ -235,14 +243,16 @@ export const navigationGroups: NavGroup[] = [
         href: '/pos/history',
         icon: History,
         label: 'Bill history',
-        permissions: ['POS_ORDER_VIEW'],
+        // Order history, ticked per operator (2026-12-07).
+        permissions: ['POS_ORDER_HISTORY'],
         record: 'id',
       },
       {
         href: '/pos/complimentary',
         icon: Gift,
         label: 'Complimentary',
-        permissions: ['POS_ORDER_VIEW'],
+        // Its past bills (order history), and the meals waiting for approval.
+        permissions: ['POS_ORDER_HISTORY', 'POS_COMPLIMENTARY_ADD', 'POS_COMPLIMENTARY_APPROVE'],
         record: 'id',
       },
       {

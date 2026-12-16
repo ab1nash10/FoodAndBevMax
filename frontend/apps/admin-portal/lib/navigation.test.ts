@@ -57,7 +57,7 @@ test('Reconciliation is for whoever gives shift reasons, Approvals for the Super
 });
 
 test('a saved start page wins only while the user may still open it', () => {
-  const cashier = holding('POS_ORDER_CREATE', 'POS_ORDER_VIEW');
+  const cashier = holding('POS_ORDER_CREATE', 'POS_ORDER_VIEW', 'POS_ORDER_HISTORY');
 
   expect(homeHref(cashier, '/pos/history')).toBe('/pos/history');
   expect(homeHref(cashier, '/dashboard')).toBe('/dashboard');

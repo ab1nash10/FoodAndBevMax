@@ -1,4 +1,5 @@
 import type {
+  ComplimentaryRequest,
   KitchenProductionStatus,
   ShiftCheckStatus,
   StockBalanceStatus,
@@ -10,6 +11,7 @@ import type {
 export type StatusTone = 'bad' | 'info' | 'neutral' | 'ok' | 'pending';
 
 export type KnownStatus =
+  | ComplimentaryRequest['status']
   | KitchenProductionStatus
   | ShiftCheckStatus
   | StockBalanceStatus
@@ -52,6 +54,9 @@ const presentations: Record<KnownStatus, StatusPresentation> = {
   NEEDS_REASON: { label: 'Needs a reason', tone: 'pending' },
   SENT_BACK: { label: 'Sent back', tone: 'bad' },
   WAITING: { label: 'Waiting for approval', tone: 'info' },
+  // A complimentary meal sent for approval (POS → Complimentary)
+  PENDING: { label: 'Waiting for approval', tone: 'info' },
+  REJECTED: { label: 'Rejected', tone: 'bad' },
 };
 
 function humanise(value: string): string {

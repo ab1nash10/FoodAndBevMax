@@ -18,6 +18,9 @@ exports[`every prefix stays as it is 1`] = `
     "command-palette",
     "search",
   ],
+  "complimentaryRequests": [
+    "complimentary-requests",
+  ],
   "counterStock": [
     "counter-stock",
   ],
