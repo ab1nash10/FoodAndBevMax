@@ -1,9 +1,11 @@
 'use client';
 
 import type { GrnRefusal, GrnRefusalQuery } from '@aahar/api-client';
+import { Button } from '@aahar/ui';
 import { useQuery } from '@tanstack/react-query';
-import { FileWarning } from 'lucide-react';
+import { FileWarning, Wrench } from 'lucide-react';
 import { useState } from 'react';
+import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { DataTable } from '@/components/data-table';
 import {
@@ -26,6 +28,7 @@ import {
   useUrlSearchParam,
 } from '@/lib/use-url-state';
 import { cn } from '@/lib/utils';
+import { FixRefusalPanel } from './erp-grn-edits';
 
 // A GRN refused while the list is open shows up within this.
 const REFRESH_MS = 15_000;
@@ -35,13 +38,16 @@ const numberFormat = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 }
 
 /** One row the ERP sent: item, batch, and goods in or a return, with its quantity. */
 const rowLine = (row: GrnRefusal['rows'][number]) =>
-  `${row.part_item_code} · ${row.batch} · ${row.flag === 1 ? 'return' : 'in'} ${numberFormat.format(row.transaction_qty)}`;
+  `${String(row.part_item_code ?? '—')} · ${String(row.batch ?? '*')} · ${Number(row.flag) === 1 ? 'return' : 'in'} ${row.transaction_qty == null ? '—' : numberFormat.format(Number(row.transaction_qty))}`;
 
 /**
  * GRNs the ERP sent that F&B refused, newest first: nothing was saved and no stock moved. Each
  * shows every reason and what it asked for, for the store team to take up with the ERP.
  */
 export function ErpGrnErrorsPage() {
+  const { hasPermission } = useAuth();
+  const canFix = hasPermission('GRN_POST');
+  const [fixing, setFixing] = useState<GrnRefusal | null>(null);
   const { isLoadingLocations, scopedHospitalId } = useLocationContext();
   const [searchInput, setSearch, search] = useUrlSearchParam('q');
   const [page, setPage] = useUrlNumberParam('page');
@@ -70,7 +76,7 @@ export function ErpGrnErrorsPage() {
   return (
     <section className="space-y-4">
       <AppPageHeader
-        description="GRNs the ERP sent that F&B refused, with why. Nothing of these was saved and no stock moved."
+        description="GRNs the ERP sent that F&B refused, with why. Nothing of these was saved and no stock moved until the store team fixed and received one."
         eyebrow="Logs"
         title="ERP GRN errors"
       />
@@ -175,6 +181,28 @@ export function ErpGrnErrorsPage() {
               header: 'Received',
               key: 'received',
             },
+            {
+              cell: (refusal) =>
+                refusal.transaction_number ? (
+                  <span className="block text-[12.5px] text-ds-status-ok-fg">
+                    Received{refusal.fixed_by ? ` by ${refusal.fixed_by}` : ''}
+                  </span>
+                ) : canFix ? (
+                  <Button
+                    aria-label={`Fix and receive GRN ${refusal.grn_No}`}
+                    onClick={() => setFixing(refusal)}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <Wrench aria-hidden="true" className="h-4 w-4" />
+                    Fix and receive
+                  </Button>
+                ) : null,
+              className: 'w-[170px]',
+              header: 'Fixed',
+              key: 'fix',
+            },
           ]}
           loading={query.isPending}
           placeholder={(colSpan) =>
@@ -218,6 +246,7 @@ export function ErpGrnErrorsPage() {
           />
         ) : null}
       </Panel>
+      {fixing ? <FixRefusalPanel onClose={() => setFixing(null)} refusal={fixing} /> : null}
     </section>
   );
 }

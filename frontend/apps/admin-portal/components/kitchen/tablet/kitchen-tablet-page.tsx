@@ -9,6 +9,7 @@ import { useAuth } from '@/components/auth-provider';
 import { EmptyState } from '@/components/design-system';
 import { useLocationContext } from '@/components/location-context';
 import { LoadError } from '@/components/location-empty-states';
+import { useMappedKitchenItems } from '@/components/kitchen/shared/utils';
 import { glass } from '@/components/order-board/board-header';
 import { useToast } from '@/components/toast-provider';
 import { Input, Select, Skeleton } from '@/components/ui';
@@ -137,30 +138,15 @@ export function KitchenTabletPageClient() {
     }
   }, []);
 
-  const itemsQuery = useQuery({
-    enabled: Boolean(kitchen),
-    queryFn: async () => {
-      const mappings = (
-        await organizationApi.listKitchenItems({
-          isActive: true,
-          kitchenId: kitchen!.id,
-          limit: 100,
-        })
-      ).data.items;
-
-      // An item mapped under several categories is still one thing the kitchen makes. Live items
-      // are made to order, not posted as production (the server refuses them).
-      return mappings
-        .filter(
-          (mapping, index) =>
-            mapping.item.itemType === 'READYMADE' &&
-            mappings.findIndex((m) => m.itemId === mapping.itemId) === index,
-        )
+  // Shared with New production (same cache entry), so only the derived list differs here.
+  const itemsQuery = useMappedKitchenItems(kitchen?.id);
+  const kitchenItems = useMemo(
+    () =>
+      (itemsQuery.data ?? [])
         .map((mapping) => mapping.item)
-        .sort((a, b) => a.itemName.localeCompare(b.itemName));
-    },
-    queryKey: queryKeys.kitchenProductionItems(kitchen?.id),
-  });
+        .sort((a, b) => a.itemName.localeCompare(b.itemName)),
+    [itemsQuery.data],
+  );
   const todayQuery = useQuery({
     enabled: Boolean(kitchen),
     queryFn: async () =>
@@ -209,7 +195,7 @@ export function KitchenTabletPageClient() {
   const totalMade = log.reduce((sum, { line }) => sum + line.acceptedQty, 0);
   const totalWasted = log.reduce((sum, { line }) => sum + line.wastageQty, 0);
   const term = search.trim().toLowerCase();
-  const items = (itemsQuery.data ?? []).filter(
+  const items = kitchenItems.filter(
     (item) =>
       !term ||
       item.itemName.toLowerCase().includes(term) ||
@@ -354,7 +340,7 @@ export function KitchenTabletPageClient() {
               <p className="text-[15px] text-ds-text-3">
                 Set the batch, then Post. It goes straight into kitchen stock.
               </p>
-              {(itemsQuery.data?.length ?? 0) > 8 ? (
+              {kitchenItems.length > 8 ? (
                 <label className="relative block w-full sm:max-w-xs">
                   <span className="sr-only">Find an item</span>
                   <Search className="pointer-events-none absolute top-1/2 left-4 h-5 w-5 -translate-y-1/2 text-ds-muted" />

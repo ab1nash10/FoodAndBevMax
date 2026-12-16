@@ -63,6 +63,7 @@ const kitchenOperator: AccessRole = {
 };
 
 const person = (patch: Partial<AccessUser>): AccessUser => ({
+  access: [],
   avatarUrl: null,
   createdAt: '2026-10-01T00:00:00Z',
   credentialsLockedUntil: null,

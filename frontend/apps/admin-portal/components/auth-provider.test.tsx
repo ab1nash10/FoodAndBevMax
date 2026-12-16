@@ -245,24 +245,15 @@ describe('signing out after 8 hours without activity (the user, 2026-11-23)', ()
     expect(router.replace).not.toHaveBeenCalled();
   });
 
-  it('never signs out the POS till, however long it sat idle', async () => {
-    at('/pos/billing');
-    storeSession(asha());
-    lastInput(20);
-    renderProvider();
+  it.each(['/pos/billing', '/pos/approvals'])(
+    'signs out the POS (%s) after 8 idle hours like any screen (the user, 2026-12-16)',
+    async (path) => {
+      at(path);
+      storeSession(asha());
+      lastInput(9);
+      renderProvider();
 
-    expect(await screen.findByText('signed in as Asha Rao')).toBeInTheDocument();
-    await act(() => Promise.resolve());
-    expect(router.replace).not.toHaveBeenCalled();
-    expect(authApi.logout).not.toHaveBeenCalled();
-  });
-
-  it('signs out the POS back-office pages (Approvals) like any desk screen', async () => {
-    at('/pos/approvals');
-    storeSession(asha());
-    lastInput(9);
-    renderProvider();
-
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/auth/login?reason=idle'));
-  });
+      await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/auth/login?reason=idle'));
+    },
+  );
 });

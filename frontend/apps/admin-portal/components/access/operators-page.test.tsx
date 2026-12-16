@@ -43,6 +43,7 @@ const inventory = role('r-inventory', 'Inventory Manager');
 const admin = role('r-admin', 'Admin', false);
 
 const operator = (patch: Partial<AccessUser>): AccessUser => ({
+  access: [],
   avatarUrl: null,
   createdAt: '2026-10-01T00:00:00Z',
   credentialsLockedUntil: null,
@@ -114,6 +115,24 @@ describe('Operators', () => {
     expect(monikaRow.getByRole('img', { name: 'Disabled' })).toBeInTheDocument();
     expect(monikaRow.getByText('Never')).toBeInTheDocument();
     expect(lastListQuery()).toMatchObject({ group: 'OPERATORS', hospitalId: 'h-ppg', page: 1 });
+  });
+
+  it('lists an admin who is also an operator by their operator type, their admin role beside it', async () => {
+    userApi.listUsers.mockImplementation(() =>
+      page([
+        operator({
+          id: 'u-ravi',
+          name: 'Ravi Mehta',
+          roles: [admin, { ...cashier, isAddOn: true }],
+        }),
+      ]),
+    );
+    renderScreen(<OperatorsPageClient />);
+
+    await screen.findByText('Ravi Mehta');
+    const ravi = within(row('Ravi Mehta'));
+    expect(ravi.getByText('Restaurant/POS Operator')).toBeInTheDocument();
+    expect(ravi.getByText('Also Admin')).toBeInTheDocument();
   });
 
   it('filters by type: only the operator types are offered', async () => {

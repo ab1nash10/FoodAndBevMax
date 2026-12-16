@@ -63,6 +63,8 @@ const stockReferenceTypes: StockReferenceType[] = [
 const stockTransactionTypes: StockTransactionType[] = [
   'GRN_IN',
   'GRN_RETURN_OUT',
+  'GRN_BATCH_FIX_OUT',
+  'GRN_BATCH_FIX_IN',
   'KITCHEN_PRODUCTION_IN',
   'KITCHEN_TRANSFER_OUT',
   'RESTAURANT_TRANSFER_IN',
@@ -82,6 +84,8 @@ const stockTransactionTypes: StockTransactionType[] = [
 const transactionLabels: Partial<Record<StockTransactionType, string>> = {
   COUNTER_RECEIVE_IN: 'Counter receipt',
   DISCARD_OUT: 'Discarded',
+  GRN_BATCH_FIX_IN: 'GRN batch fixed (in)',
+  GRN_BATCH_FIX_OUT: 'GRN batch fixed (out)',
   GRN_IN: 'GRN receipt',
   GRN_RETURN_OUT: 'GRN return to vendor',
   KITCHEN_PRODUCTION_IN: 'Kitchen production',
@@ -101,6 +105,8 @@ const transactionLabels: Partial<Record<StockTransactionType, string>> = {
 const shortTransactionLabels: Partial<Record<StockTransactionType, string>> = {
   COUNTER_RECEIVE_IN: 'Received',
   DISCARD_OUT: 'Discarded',
+  GRN_BATCH_FIX_IN: 'Batch fixed (in)',
+  GRN_BATCH_FIX_OUT: 'Batch fixed (out)',
   GRN_RETURN_OUT: 'Returned to vendor',
   KITCHEN_PRODUCTION_IN: 'Production',
   KITCHEN_TRANSFER_OUT: 'Transfer out',

@@ -2,14 +2,7 @@
 
 import { Button } from '@aahar/ui';
 import { useQuery } from '@tanstack/react-query';
-import {
-  ArrowRightLeft,
-  CalendarClock,
-  FileInput,
-  Store as StoreIcon,
-  TrendingDown,
-  type LucideIcon,
-} from 'lucide-react';
+import { CalendarClock, Store as StoreIcon, TrendingDown, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { useAuth } from '@/components/auth-provider';
@@ -200,26 +193,6 @@ export function TodayPageClient() {
   return (
     <section className="space-y-6">
       <AppPageHeader
-        action={
-          <>
-            <IfCanOpen href="/inventory/transfers/new">
-              <Button asChild variant="outline">
-                <Link href="/inventory/transfers/new">
-                  <ArrowRightLeft aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
-                  Send to restaurant
-                </Link>
-              </Button>
-            </IfCanOpen>
-            <IfCanOpen href="/inventory/erp-grns">
-              <Button asChild>
-                <Link href="/inventory/erp-grns">
-                  <FileInput aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
-                  ERP GRNs
-                </Link>
-              </Button>
-            </IfCanOpen>
-          </>
-        }
         description={
           levelsQuery.isLoading
             ? ' '

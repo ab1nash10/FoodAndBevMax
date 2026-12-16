@@ -10,7 +10,16 @@ import {
 } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileInput, Loader2, Pause, Play, RotateCw, ScanBarcode, XCircle } from 'lucide-react';
+import {
+  FileInput,
+  Loader2,
+  Pause,
+  PencilLine,
+  Play,
+  RotateCw,
+  ScanBarcode,
+  XCircle,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
@@ -37,6 +46,7 @@ import {
   useUrlSearchParam,
 } from '@/lib/use-url-state';
 import { cn } from '@/lib/utils';
+import { blanksOf, FillRowForm, RequiredFieldsButton } from './erp-grn-edits';
 
 const STATUSES: GrnEntryStatus[] = ['PENDING', 'VERIFIED', 'CLOSED'];
 // A GRN the ERP sends shows up on an open list within this.
@@ -122,6 +132,7 @@ export function ErpGrnsPageClient({ log = false }: Readonly<{ log?: boolean }> =
     <section className="space-y-4">
       <AppPageHeader
         description="GRNs the ERP sent. Goods in go into the location's Main Store as they arrive; a reverse takes what the store holds, and the rest stays owed (Pending) until the batch comes back. A GRN F&B cannot take is on ERP GRN errors."
+        action={!log && hasPermission('role:Super Admin') ? <RequiredFieldsButton /> : undefined}
         eyebrow={log ? 'Logs' : 'Inventory'}
         title={log ? 'ERP GRN log' : 'ERP GRNs'}
       />
@@ -512,7 +523,7 @@ function ErpGrnPanel({
             </h3>
             <ul aria-label={`Batches of ${itemCode}`} className="mt-2 space-y-3">
               {rows.map((row) => (
-                <BatchCard key={row.row_id} row={row} />
+                <BatchCard canFill={canManage} grnNumber={grn.grn_No} key={row.row_id} row={row} />
               ))}
             </ul>
           </li>
@@ -687,9 +698,16 @@ function ScanBatches({ canScan, grn }: Readonly<{ canScan: boolean; grn: GrnEntr
 }
 
 /** One batch: what the ERP sent, and how much went into or out of the store. */
-function BatchCard({ row }: Readonly<{ row: GrnEntryRow }>) {
+function BatchCard({
+  canFill,
+  grnNumber,
+  row,
+}: Readonly<{ canFill: boolean; grnNumber: string; row: GrnEntryRow }>) {
+  const [filling, setFilling] = useState(false);
+  // What the ERP left blank, for the store to fill in (2026-12-09).
+  const blanks = canFill ? blanksOf(row) : [];
   const fields: Array<[string, string]> = [
-    ['Expiry', dateOnly(row.expiry_date)],
+    ['Expiry', row.expiry_date ? dateOnly(row.expiry_date) : '—'],
     ['HSN', show(row['HSN No'])],
     ['Unit rate', show(row['Unit Rate'])],
     ['MRP', show(row.MRP)],
@@ -738,6 +756,18 @@ function BatchCard({ row }: Readonly<{ row: GrnEntryRow }>) {
           <span className={cn(tableStyles.num, 'font-semibold')}>
             {show(row.transaction_qty)} {row.UOM ?? ''}
           </span>
+          {blanks.length > 0 && !filling ? (
+            <Button
+              className="ml-2"
+              onClick={() => setFilling(true)}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <PencilLine aria-hidden="true" className="h-4 w-4" />
+              Fill in
+            </Button>
+          ) : null}
         </p>
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12.5px] sm:grid-cols-3">
@@ -767,6 +797,14 @@ function BatchCard({ row }: Readonly<{ row: GrnEntryRow }>) {
           </div>
         ))}
       </dl>
+      {filling ? (
+        <FillRowForm
+          blanks={blanks}
+          grnNumber={grnNumber}
+          onDone={() => setFilling(false)}
+          row={row}
+        />
+      ) : null}
     </li>
   );
 }

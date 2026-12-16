@@ -11,9 +11,10 @@ export interface TransferHeaderFormValues {
   destinationType: 'COUNTER' | 'RESTAURANT';
   hospitalId: string;
   remarks: string;
-  /** The operator who must acknowledge stock sent from a store to a restaurant. */
-  receiverId: string;
-  /** The receiving restaurant, or the counter when destinationType is COUNTER. */
+  /**
+   * The receiving counter: a restaurant's, which its till sells from. A restaurant's leftovers
+   * (destinationType RESTAURANT) go to another restaurant itself.
+   */
   restaurantId: string;
   sourceId: string;
   sourceType: SourceType;
@@ -28,33 +29,23 @@ export interface TransferLineDraft {
   stockBalanceId: string;
 }
 
-export const transferHeaderSchema = z
-  .object({
-    businessDate: z.string().trim(),
-    destinationType: z.enum(['RESTAURANT', 'COUNTER']),
-    hospitalId: z.string().uuid('Select a hospital.'),
-    receiverId: z.string(),
-    remarks: z.string().trim().max(500, 'Remarks can be at most 500 characters.'),
-    restaurantId: z.string().uuid('Select where the stock goes.'),
-    sourceId: z.string().uuid('Select where the stock comes from.'),
-    sourceType: z.enum(['STORE', 'KITCHEN', 'RESTAURANT']),
-    transferDate: z.string().trim().min(1, 'Transfer date is required.'),
-  })
-  .superRefine((header, context) => {
-    if (needsOperator(header) && !header.receiverId) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Choose the operator who acknowledges it.',
-        path: ['receiverId'],
-      });
-    }
-  });
+export const transferHeaderSchema = z.object({
+  businessDate: z.string().trim(),
+  destinationType: z.enum(['RESTAURANT', 'COUNTER']),
+  hospitalId: z.string().uuid('Select a hospital.'),
+  remarks: z.string().trim().max(500, 'Remarks can be at most 500 characters.'),
+  restaurantId: z.string().uuid('Select where the stock goes.'),
+  sourceId: z.string().uuid('Select where the stock comes from.'),
+  sourceType: z.enum(['STORE', 'KITCHEN', 'RESTAURANT']),
+  transferDate: z.string().trim().min(1, 'Transfer date is required.'),
+});
 
-/** Store stock sent to a restaurant names the operator who must acknowledge it. */
-export function needsOperator(
-  header: Pick<TransferHeaderFormValues, 'destinationType' | 'sourceType'>,
-): boolean {
-  return header.sourceType === 'STORE' && header.destinationType === 'RESTAURANT';
+/**
+ * Store and kitchen stock goes to a restaurant's counter, which its till sells from (the user,
+ * 2026-12-15); a restaurant passes its leftovers to another restaurant.
+ */
+export function destinationTypeFor(sourceType: SourceType): 'COUNTER' | 'RESTAURANT' {
+  return sourceType === 'RESTAURANT' ? 'RESTAURANT' : 'COUNTER';
 }
 
 export function defaultTransferDate(): string {

@@ -181,7 +181,23 @@ export function OperatorsPageClient() {
               key: 'code',
             },
             {
-              cell: (operator) => operator.roles.map((role) => role.name).join(', '),
+              // An admin who is also an operator (one sign-in, both screens): the admin role beside.
+              cell: (operator) => {
+                const admin = operator.roles.find((role) => !role.isOperator && !role.isAddOn);
+                const types = operator.roles
+                  .filter((role) => role !== admin)
+                  .map((role) => role.name)
+                  .join(', ');
+
+                return admin ? (
+                  <>
+                    <span className="block">{types}</span>
+                    <span className="block text-xs text-ds-muted">Also {admin.name}</span>
+                  </>
+                ) : (
+                  types
+                );
+              },
               header: 'Type',
               key: 'type',
             },
@@ -292,6 +308,7 @@ export function OperatorsPageClient() {
       </Panel>
       {editing !== undefined ? (
         <UserDialog
+          access
           noun="operator"
           onClose={() => setEditing(undefined)}
           operatorRoles={types.filter((role) => role.isAddOn)}

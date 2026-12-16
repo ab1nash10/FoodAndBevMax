@@ -18,11 +18,12 @@ import {
 import Image from 'next/image';
 import QRCode from 'qrcode';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useToast } from '@/components/toast-provider';
 import { getApiErrorMessage, publicOrganizationApi } from '@/lib/api';
 import { withBasePath } from '@/lib/base-path';
 import { newClientId as newClientOrderId } from '@/lib/client-id';
 import { PAYMENT_WINDOW_MS, paymentCheckEvery } from '@/lib/payment-checks';
-import { reconcile, setQuantity, type KioskCartLine } from '@/lib/kiosk';
+import { quantityOf, reconcile, setQuantity, stockLimit, type KioskCartLine } from '@/lib/kiosk';
 import { useBoardTheme, useWakeLock } from '@/lib/order-board/live';
 import { fetchQrOrigin } from '@/lib/qr-order';
 import { queryKeys } from '@/lib/query-keys';
@@ -724,6 +725,7 @@ export function KioskScreen({
 
   const [screen, setScreen] = useState<Screen>('welcome');
   const [pickedCart, setPickedCart] = useState<KioskCartLine[]>([]);
+  const { showToast } = useToast();
   // Signed in for this order only: never kept, and gone when the kiosk starts over.
   const [guest, setGuest] = useState<KioskGuest | null>(null);
   const [payment, setPayment] = useState<{ method: PayMethod; order: QrOrderView } | null>(null);
@@ -761,6 +763,11 @@ export function KioskScreen({
   }, []);
 
   const changeQuantity = (item: KioskMenuItem, quantity: number) => {
+    const limit = stockLimit(item, quantityOf(cart, item.id), quantity);
+    if (limit) {
+      showToast({ duration: 3000, title: limit, variant: 'error' });
+      return;
+    }
     setError('');
     setPickedCart(setQuantity(cart, item, quantity));
   };

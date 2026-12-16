@@ -15,7 +15,6 @@ import { isServiceUnavailable, serviceRetries, serviceRetryDelay } from '@/lib/q
 import { isAccessTokenExpired, sessionUserFromAccessToken, type SessionUser } from '@/lib/session';
 import { watchSession } from '@/lib/session-watch';
 import { idleTooLong, LAST_ACTIVITY_KEY, watchIdle } from '@/lib/idle-sign-out';
-import { isTillScreen } from '@/lib/pos-paths';
 import { useQueryClient } from '@tanstack/react-query';
 import { LogIn } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -30,11 +29,6 @@ import {
   type ReactNode,
 } from 'react';
 
-/**
- * The POS till stays signed in however long it sits idle (the user, 2026-11-23); its back-office
- * pages (Reconciliation, Approvals) are desk screens and sign out like any other.
- */
-const isPosScreen = isTillScreen;
 const IDLE_NOTICE = 'You were signed out after 8 hours without activity. Please login again.';
 
 interface AuthContextValue {
@@ -71,15 +65,12 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
     queryClient.clear();
   }, [queryClient]);
 
-  // Read through refs by the idle checks, which outlive a render, and by expireSession, which
-  // must keep one identity: the session bootstrap below depends on it and would otherwise run
-  // again (and renew the token) on every page change.
+  // Read through a ref by expireSession, which must keep one identity: the session bootstrap
+  // below depends on it and would otherwise run again (and renew the token) on every page change.
   const pathnameRef = useRef(pathname);
-  const onPosRef = useRef(isPosScreen(pathname));
 
   useEffect(() => {
     pathnameRef.current = pathname;
-    onPosRef.current = isPosScreen(pathname);
   }, [pathname]);
 
   const expireSession = useCallback(
@@ -129,7 +120,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
 
       // Opened again after 8 idle hours (a closed browser, a computer that slept): sign out
       // before anything shows or renews.
-      if (!onPosRef.current && idleTooLong(window.localStorage, Date.now())) {
+      if (idleTooLong(window.localStorage, Date.now())) {
         signOutIdle(storedAuth.refreshToken);
 
         if (isMounted) {
@@ -267,9 +258,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
       return undefined;
     }
 
-    return watchIdle(() => signOutIdle(getStoredRefreshToken()), {
-      isExempt: () => onPosRef.current,
-    });
+    return watchIdle(() => signOutIdle(getStoredRefreshToken()));
   }, [isSignedIn, signOutIdle]);
 
   const signIn = useCallback(

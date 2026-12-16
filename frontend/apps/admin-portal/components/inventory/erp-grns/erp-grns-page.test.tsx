@@ -16,8 +16,11 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   grnEntriesApi: {
     closeGrnEntry: vi.fn(),
+    fillGrnRow: vi.fn(),
+    getGrnSettings: vi.fn(),
     listGrnEntries: vi.fn(),
     runGrnEntry: vi.fn(),
+    saveGrnSettings: vi.fn(),
     scanGrnBatch: vi.fn(),
     setGrnEntryRerun: vi.fn(),
   },
@@ -445,5 +448,99 @@ describe('ERP GRNs', () => {
 
     expect(panel.getByText('Sold at the café')).toBeInTheDocument();
     expect(panel.getByText(/by Asha$/)).toBeInTheDocument();
+  });
+
+  describe('what the ERP left out (2026-12-09)', () => {
+    /** Goods in sent with only its location, item, quantity and GRN number. */
+    const bare: GrnEntry = {
+      ...unscanned,
+      grn_No: 'ERP-5',
+      rows: [
+        row({
+          'HSN No': null,
+          MRP: null,
+          batch: '*',
+          expiry_date: null,
+          grn_No: 'ERP-5',
+          issued_by: null,
+          purchase_order: null,
+          row_id: 'row-6',
+          scanned_at: null,
+          supplier: null,
+        }),
+      ],
+      transaction_number: 'TX-5',
+    };
+
+    it('the store fills in a batch’s blanks; what the ERP sent stays as sent', async () => {
+      api.listGrnEntries.mockReturnValue(page([bare]));
+      api.fillGrnRow.mockReturnValue(reply(bare));
+      const { panel, user } = await open('ERP-5');
+
+      const card = within(panel.getByRole('listitem', { name: 'Batch *' }));
+      await user.click(card.getByRole('button', { name: 'Fill in' }));
+      const form = within(card.getByRole('form', { name: 'Fill in batch *' }));
+      // Only the blanks: the unit rate came from the ERP.
+      expect(form.queryByLabelText('Unit rate')).not.toBeInTheDocument();
+      await user.type(form.getByLabelText('Batch'), 'B-9');
+      await user.type(form.getByLabelText('Expiry date'), '2027-01-31');
+      await user.type(form.getByLabelText('MRP'), '70');
+      await user.click(form.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() =>
+        expect(api.fillGrnRow).toHaveBeenCalledWith('ERP-5', 'row-6', {
+          MRP: 70,
+          batch: 'B-9',
+          expiry_date: '2027-01-31',
+        }),
+      );
+      expect(await screen.findByText('Batch * saved')).toBeInTheDocument();
+    });
+
+    it('offers no fill-in when nothing is blank', async () => {
+      api.listGrnEntries.mockReturnValue(
+        page([{ ...done, rows: [row({ 'Discount/Extra Charges': 0, requisition: 'R-1' })] }]),
+      );
+      const { panel } = await open('ERP-2');
+      expect(panel.queryByRole('button', { name: 'Fill in' })).not.toBeInTheDocument();
+    });
+
+    it('offers no fill-in to someone who may not post GRNs', async () => {
+      signedIn(['GRN_VIEW']);
+      api.listGrnEntries.mockReturnValue(page([bare]));
+      const { panel } = await open('ERP-5');
+      expect(panel.queryByRole('button', { name: 'Fill in' })).not.toBeInTheDocument();
+    });
+
+    it('a Super Admin chooses the fields the ERP must send', async () => {
+      signedIn(['GRN_VIEW'], ['Super Admin']);
+      api.getGrnSettings.mockReturnValue(reply({ requiredFields: ['batch'] }));
+      api.saveGrnSettings.mockReturnValue(reply({ requiredFields: ['batch', 'expiry_date'] }));
+      const { user } = renderScreen(<ErpGrnsPageClient />);
+
+      await user.click(await screen.findByRole('button', { name: 'Required fields' }));
+      const panel = within(screen.getByRole('dialog', { name: 'Required GRN fields' }));
+      // The four stock needs are always required.
+      const itemCode = await panel.findByRole('checkbox', { name: 'Item code' });
+      expect(itemCode).toBeChecked();
+      expect(itemCode).toBeDisabled();
+      expect(panel.getByRole('checkbox', { name: 'Batch' })).toBeChecked();
+      expect(panel.getByRole('checkbox', { name: 'Expiry date' })).toHaveAccessibleDescription(
+        'Left out: No expiry',
+      );
+      await user.click(panel.getByRole('checkbox', { name: 'Expiry date' }));
+      await user.click(panel.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() =>
+        expect(api.saveGrnSettings).toHaveBeenCalledWith(['batch', 'expiry_date']),
+      );
+      expect(await screen.findByText('Required fields saved')).toBeInTheDocument();
+    });
+
+    it('shows no required-fields setting to anyone but a Super Admin', async () => {
+      renderScreen(<ErpGrnsPageClient />);
+      await screen.findByRole('button', { name: 'ERP-2' });
+      expect(screen.queryByRole('button', { name: 'Required fields' })).not.toBeInTheDocument();
+    });
   });
 });

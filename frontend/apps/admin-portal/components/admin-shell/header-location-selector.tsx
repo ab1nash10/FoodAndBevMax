@@ -9,6 +9,8 @@ import {
   getLocationTitle,
   useLocationContext,
 } from '@/components/location-context';
+import { matches } from '@/components/select-search';
+import { Input } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
 function getLocationMeta(location: HospitalSummary): string {
@@ -36,7 +38,12 @@ export function HeaderLocationSelector({
     setSelectedLocation,
   } = useLocationContext();
   const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
+  // The user, 2026-12-14: every dropdown can be searched; by name, code or city.
+  const shownLocations = availableLocations.filter((location) =>
+    matches(`${formatGlobalLocationLabel(location)} ${getLocationMeta(location)}`, query),
+  );
 
   useEffect(() => {
     if (!isOpen) {
@@ -90,7 +97,9 @@ export function HeaderLocationSelector({
         )}
         disabled={isLoadingLocations}
         onClick={() => {
-          if (!isLocationSelectorLocked) setIsOpen((current) => !current);
+          if (isLocationSelectorLocked) return;
+          setQuery('');
+          setIsOpen((current) => !current);
         }}
         title={locationLabel}
         type="button"
@@ -129,9 +138,19 @@ export function HeaderLocationSelector({
             <p className="mt-1 text-xs text-ds-muted">
               Choose a location to view location-specific data
             </p>
+            <Input
+              aria-label="Search locations"
+              autoComplete="off"
+              autoFocus
+              className="mt-3 h-9"
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search"
+              type="search"
+              value={query}
+            />
           </div>
           <div className="max-h-80 overflow-y-auto p-2">
-            {canSelectAllLocations ? (
+            {canSelectAllLocations && matches('All locations', query) ? (
               <button
                 className={cn(
                   'flex w-full items-center gap-3 rounded-control-lg px-3 py-3 text-left transition hover:bg-ds-subtle',
@@ -153,7 +172,7 @@ export function HeaderLocationSelector({
               </button>
             ) : null}
 
-            {availableLocations.map((location) => {
+            {shownLocations.map((location) => {
               const isSelected = selectedLocationValue === location.id;
 
               return (
@@ -186,6 +205,11 @@ export function HeaderLocationSelector({
             {!isLoadingLocations && availableLocations.length === 0 ? (
               <div className="px-3 py-6 text-center text-sm text-ds-muted">
                 No active locations available.
+              </div>
+            ) : null}
+            {availableLocations.length > 0 && shownLocations.length === 0 ? (
+              <div className="px-3 py-6 text-center text-sm text-ds-muted">
+                No location matches.
               </div>
             ) : null}
           </div>

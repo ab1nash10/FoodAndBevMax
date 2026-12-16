@@ -181,10 +181,13 @@ describe('the store’s day', () => {
       receivedFrom: inDays(0),
     });
     // Stock comes in from the ERP: the store opens its GRNs rather than receiving a delivery.
-    expect(screen.getAllByRole('link', { name: 'ERP GRNs' })[0]).toHaveAttribute(
+    // Only the Today card's link: the user removed the header's ERP GRNs and Send to restaurant
+    // buttons (2026-12-15).
+    expect(screen.getByRole('link', { name: 'ERP GRNs' })).toHaveAttribute(
       'href',
       '/inventory/erp-grns',
     );
+    expect(screen.queryByRole('link', { name: 'Send to restaurant' })).toBeNull();
     expect(today.getByText(/· 2 lines/)).toBeInTheDocument();
 
     const moves = within(screen.getByRole('region', { name: 'Stock in and out' }));

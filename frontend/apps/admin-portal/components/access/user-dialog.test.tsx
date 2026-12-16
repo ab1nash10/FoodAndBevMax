@@ -24,6 +24,7 @@ const organizationApi = vi.hoisted(() => ({
 type UserApi = typeof ApiModule.userApi;
 const userApi = vi.hoisted(() => ({
   createUser: vi.fn<UserApi['createUser']>(),
+  listUsers: vi.fn<UserApi['listUsers']>(),
   updateUser: vi.fn<UserApi['updateUser']>(),
 }));
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -60,6 +61,7 @@ const ppg = place('h-ppg', 'PPG', 'Patparganj');
 const saket = place('h-skt', 'SKT', 'Saket');
 
 const asha: AccessUser = {
+  access: [],
   avatarUrl: null,
   createdAt: '2026-10-01T00:00:00Z',
   credentialsLockedUntil: null,
@@ -406,5 +408,180 @@ describe('the operator role beside the main role', () => {
       'u-asha',
       expect.objectContaining({ operatorRoleId: null, roleId: 'r-store' }),
     );
+  });
+});
+
+describe('an operator’s access ticks', () => {
+  // The type gives counter orders and bill printing (and till rights that are not ticks).
+  const posType: AccessRole = {
+    ...role('r-pos-type', 'Restaurant/POS Operator', 'SINGLE'),
+    isOperator: true,
+    permissions: [
+      { code: 'POS_COUNTER_ORDER' },
+      { code: 'POS_PRINT_BILL' },
+      { code: 'POS_ORDER_VIEW' },
+    ],
+  };
+  const tick = (name: string) => screen.getByRole('checkbox', { name });
+
+  it('picking the type ticks what it gives; the ticks are saved with the operator', async () => {
+    const { user } = renderScreen(
+      <UserDialog access noun="operator" onClose={onClose} roles={[posType]} user={null} />,
+    );
+    await fillNewUser(user, 'Restaurant/POS Operator');
+    await user.selectOptions(field(/^Default location/), 'h-ppg');
+
+    expect(tick('POS orders')).toBeChecked();
+    expect(tick('Can print invoice?')).toBeChecked();
+    expect(tick('Room orders')).not.toBeChecked();
+    expect(tick('Can approve complimentary meal')).not.toBeChecked();
+    await user.click(tick('Room orders'));
+    await user.click(tick('Can print invoice?'));
+    await user.click(screen.getByRole('button', { name: 'Add operator' }));
+
+    await waitFor(() => expect(userApi.createUser).toHaveBeenCalled());
+    expect(userApi.createUser.mock.calls[0]?.[0].access?.slice().sort()).toEqual([
+      'POS_COUNTER_ORDER',
+      'POS_ROOM_ORDER',
+    ]);
+  });
+
+  it('an edit starts from the operator’s own ticks, not the type’s', async () => {
+    const { user } = renderScreen(
+      <UserDialog
+        access
+        noun="operator"
+        onClose={onClose}
+        roles={[posType]}
+        user={{ ...asha, access: ['POS_ROOM_ORDER'], locationScope: 'SINGLE', roles: [posType] }}
+      />,
+    );
+
+    expect(tick('Room orders')).toBeChecked();
+    expect(tick('POS orders')).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(userApi.updateUser).toHaveBeenCalled());
+    expect(userApi.updateUser.mock.calls[0]?.[1].access).toEqual(['POS_ROOM_ORDER']);
+  });
+
+  it('the admins’ form has no ticks', () => {
+    renderScreen(<UserDialog onClose={onClose} roles={roles} user={null} />);
+
+    expect(screen.queryByRole('checkbox', { name: 'POS orders' })).not.toBeInTheDocument();
+  });
+});
+
+describe('an admin who is also an operator (Operators screen)', () => {
+  // The Operators screen offers only operator types; an admin's own role is not one of them.
+  const posOp: AccessRole = { ...pos, isOperator: true };
+  const deliveryOp: AccessRole = { ...delivery, isOperator: true };
+  const types = [posOp, deliveryOp];
+  const both: AccessUser = {
+    ...asha,
+    access: ['POS_COUNTER_ORDER', 'POS_ROOM_ORDER'],
+    roles: [storeManager, posOp],
+  };
+  const operatorsDialog = (user: AccessUser | null) =>
+    renderScreen(
+      <UserDialog
+        access
+        noun="operator"
+        onClose={onClose}
+        operatorRoles={types}
+        roles={types}
+        user={user}
+      />,
+    );
+
+  it('changes only their operator role there: details and locations stay with Admins', async () => {
+    const { user } = operatorsDialog(both);
+
+    expect(screen.getByRole('note')).toHaveTextContent('Asha Rao is also an admin (Store Manager)');
+    expect(screen.queryByLabelText(/^Name/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Role/)).not.toBeInTheDocument();
+    expect(field(/^Operator role/)).toHaveValue('r-pos');
+    // Their one sign-in's ticks, as they hold them now.
+    expect(screen.getByRole('checkbox', { name: 'Room orders' })).toBeChecked();
+
+    await user.selectOptions(field(/^Operator role/), 'Delivery Operator');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    // Ticks untouched are not sent: their admin role keeps what it gives.
+    await waitFor(() => expect(userApi.updateUser).toHaveBeenCalled());
+    expect(userApi.updateUser.mock.calls[0]).toEqual(['u-asha', { operatorRoleId: 'r-del' }]);
+  });
+
+  it('sends the ticks once changed there', async () => {
+    const { user } = operatorsDialog(both);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Room orders' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(userApi.updateUser).toHaveBeenCalled());
+    expect(userApi.updateUser.mock.calls[0]).toEqual([
+      'u-asha',
+      { access: ['POS_COUNTER_ORDER'], operatorRoleId: 'r-pos' },
+    ]);
+  });
+
+  it('takes them off Operators with None: they stay an admin', async () => {
+    const { user } = operatorsDialog(both);
+
+    await user.selectOptions(field(/^Operator role/), 'None');
+    expect(screen.queryByRole('checkbox', { name: 'Room orders' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(userApi.updateUser).toHaveBeenCalled());
+    expect(userApi.updateUser.mock.calls[0]).toEqual(['u-asha', { operatorRoleId: null }]);
+  });
+
+  it('adds an admin as an operator on their own sign-in when their mobile is already theirs', async () => {
+    userApi.createUser.mockRejectedValue(
+      new ApiClientError(409, 'This mobile is already assigned to another user'),
+    );
+    userApi.listUsers.mockReturnValue(
+      page([{ ...asha, mobile: '9800000002', roles: [storeManager] }]),
+    );
+    const { user } = operatorsDialog(null);
+    await fillNewUser(user, 'Restaurant/POS Operator');
+    await user.selectOptions(field(/^Default location/), 'h-ppg');
+
+    await user.click(screen.getByRole('button', { name: 'Add operator' }));
+
+    expect(await screen.findByRole('note')).toHaveTextContent(
+      'Asha Rao already signs in as an admin (Store Manager)',
+    );
+    expect(userApi.listUsers).toHaveBeenCalledWith(
+      expect.objectContaining({ search: '9800000002' }),
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(field(/^Operator role/)).toHaveValue('r-pos');
+
+    await user.click(screen.getByRole('button', { name: 'Add operator' }));
+
+    await waitFor(() => expect(userApi.updateUser).toHaveBeenCalled());
+    expect(userApi.updateUser.mock.calls[0]).toEqual(['u-asha', { operatorRoleId: 'r-pos' }]);
+    expect(userApi.createUser).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Operator added')).toBeInTheDocument();
+  });
+
+  it('says so when that sign-in is already an operator', async () => {
+    userApi.createUser.mockRejectedValue(
+      new ApiClientError(409, 'This mobile is already assigned to another user'),
+    );
+    userApi.listUsers.mockReturnValue(
+      page([{ ...asha, mobile: '9800000002', roles: [deliveryOp] }]),
+    );
+    const { user } = operatorsDialog(null);
+    await fillNewUser(user, 'Restaurant/POS Operator');
+    await user.selectOptions(field(/^Default location/), 'h-ppg');
+
+    await user.click(screen.getByRole('button', { name: 'Add operator' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Asha Rao is already on Operators (Delivery Operator)',
+    );
+    expect(userApi.updateUser).not.toHaveBeenCalled();
   });
 });

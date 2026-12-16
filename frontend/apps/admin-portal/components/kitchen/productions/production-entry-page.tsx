@@ -41,7 +41,11 @@ import { recordHref } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
 import { invalidateKitchenProductionQueries } from '@/lib/query-invalidation';
 import { formatProductionQuantity } from '@/components/kitchen/productions/shared';
-import { useHospitals, useKitchens } from '@/components/kitchen/shared/utils';
+import {
+  useHospitals,
+  useKitchens,
+  useMappedKitchenItems,
+} from '@/components/kitchen/shared/utils';
 import { queryKeys } from '@/lib/query-keys';
 import { useDeviceDraft } from '@/lib/use-device-draft';
 import { useHrefWith } from '@/lib/use-url-state';
@@ -168,29 +172,6 @@ function acceptedFrom(producedQty: string, wastageQty: string): string {
   const acceptedQty = Math.max(quantity(producedQty) - quantity(wastageQty), 0);
 
   return producedQty ? String(Number(acceptedQty.toFixed(3))) : '';
-}
-
-function useMappedKitchenItems(kitchenId?: string) {
-  return useQuery({
-    enabled: Boolean(kitchenId),
-    queryFn: async () => {
-      const response = await organizationApi.listKitchenItems({
-        isActive: true,
-        kitchenId,
-        limit: 100,
-        sortBy: 'createdAt',
-        sortOrder: 'asc',
-      });
-
-      // One entry per item: an item mapped under several categories is still one item to produce.
-      return response.data.items.filter(
-        (mapping, index, all) =>
-          mapping.item.itemType === 'READYMADE' &&
-          all.findIndex((other) => other.itemId === mapping.itemId) === index,
-      );
-    },
-    queryKey: queryKeys.kitchenProductionItems(kitchenId),
-  });
 }
 
 /** How many mapped items are offered as one-tap chips before the rest go in a select. */

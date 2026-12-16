@@ -136,8 +136,9 @@ interface ImportResult {
 
 /**
  * Export and Import buttons for a list page. Export writes every row that matches the page's
- * filters; Import reads the same columns back, so an edited export imports too. Import opens a
- * panel with each column's rules and an Excel template, then reads an .xlsx or .csv file.
+ * filters, or only the rows ticked on it when some are; Import reads the same columns back, so
+ * an edited export imports too. Import opens a panel with each column's rules and an Excel
+ * template, then reads an .xlsx or .csv file.
  * Rows are saved one at a time through the normal API, so every check and permission a form
  * has applies, and a bad row is reported without stopping the rest.
  */
@@ -148,6 +149,7 @@ export function CsvImportExport<T>({
   matching,
   noun,
   onImported,
+  selected = [],
   startImport,
 }: Readonly<{
   columns: Array<CsvColumn<T>>;
@@ -159,6 +161,8 @@ export function CsvImportExport<T>({
   /** Plural, lower case, e.g. "items". */
   noun: string;
   onImported: () => void;
+  /** Rows ticked on the list: when there are any, Export writes just these. */
+  selected?: T[];
   /** Loads what the rows refer to, once per import; omit to hide Import. */
   startImport?: () => Promise<CsvRowImporter>;
 }>) {
@@ -176,7 +180,7 @@ export function CsvImportExport<T>({
     setIsExporting(true);
 
     try {
-      const rows = await exportRows();
+      const rows = selected.length > 0 ? selected : await exportRows();
 
       downloadCsv(`${filename}-${stamp()}.csv`, [
         columns.map((column) => column.header),
@@ -269,7 +273,11 @@ export function CsvImportExport<T>({
       <Button
         disabled={isExporting}
         onClick={() => void runExport()}
-        title={`Download ${noun} as CSV`}
+        title={
+          selected.length > 0
+            ? `Download the ${selected.length} selected ${noun} as CSV`
+            : `Download ${noun} as CSV`
+        }
         type="button"
         variant="outline"
       >
@@ -278,7 +286,7 @@ export function CsvImportExport<T>({
         ) : (
           <Download aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
         )}
-        Export
+        {selected.length > 0 ? `Export ${selected.length} selected` : 'Export'}
       </Button>
       {startImport ? (
         <>

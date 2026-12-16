@@ -282,6 +282,31 @@ describe('the kiosk menu', () => {
     expect(screen.getByRole('button', { name: /Checkout/ })).toBeDisabled();
   });
 
+  // The user, 2026-12-09: stopped while adding, not at checkout.
+  it('stops at the stock the counter has, on the tile and on the number pad', async () => {
+    api.getKioskMenu.mockImplementation(() =>
+      reply(menu({ items: [sandwich, { ...chai, stock: 2 }, omelette] })),
+    );
+    const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
+    await user.click(await screen.findByRole('button', { name: /Tap to order/ }));
+
+    await user.click(screen.getByRole('button', { name: 'Add Masala Chai' }));
+    await user.click(screen.getByRole('button', { name: 'One more Masala Chai' }));
+    await user.click(screen.getByRole('button', { name: 'One more Masala Chai' }));
+    expect(
+      await screen.findByText("Only 2 Masala Chai available. You can't add more."),
+    ).toBeInTheDocument();
+    expect(tile('Masala Chai')).toHaveTextContent('2 in order');
+
+    await user.click(screen.getByRole('button', { name: 'Type how many Masala Chai' }));
+    const ask = screen.getByRole('dialog', { name: 'How many Masala Chai?' });
+    await pad(user, '5');
+    expect(within(ask).getByRole('alert')).toHaveTextContent(
+      "Only 2 Masala Chai available. You can't add more.",
+    );
+    expect(within(ask).getByRole('button', { name: 'Set quantity' })).toBeDisabled();
+  });
+
   it('types how many on the number pad by tapping the count, as at the till', async () => {
     const { user } = renderScreen(<KioskScreen restaurantId="r1" token="t" />);
     await user.click(await screen.findByRole('button', { name: /Tap to order/ }));

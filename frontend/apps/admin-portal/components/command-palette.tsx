@@ -157,7 +157,7 @@ function useRecordSearch(term: string): { isFetching: boolean; records: Command[
   const { hasPermission } = useAuth();
   const { scopedHospitalId } = useLocationContext();
   const canSee = {
-    bills: hasPermission('POS_ORDER_VIEW'),
+    bills: hasPermission('POS_ORDER_HISTORY'),
     employees: hasPermission('EMPLOYEE_VIEW'),
     grns: hasPermission('GRN_VIEW'),
     items: hasPermission('ITEM_VIEW'),

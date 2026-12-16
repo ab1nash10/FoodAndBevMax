@@ -53,6 +53,23 @@ describe('the header location', () => {
     expect(screen.queryByRole('button', { name: /^Saket/ })).not.toBeInTheDocument();
   });
 
+  // The user, 2026-12-14: every dropdown can be searched.
+  it('narrows the locations to what is typed, by name or city', async () => {
+    const user = userEvent.setup();
+    render(<HeaderLocationSelector />);
+
+    await user.click(screen.getByRole('button', { name: /^Select a location/ }));
+    await user.type(screen.getByRole('searchbox', { name: 'Search locations' }), 'sak');
+
+    expect(screen.getByRole('button', { name: /^Saket/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Patparganj/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^All locations/ })).not.toBeInTheDocument();
+
+    await user.clear(screen.getByRole('searchbox', { name: 'Search locations' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Search locations' }), 'mumbai');
+    expect(screen.getByText('No location matches.')).toBeInTheDocument();
+  });
+
   it('offers All locations only to a user who reaches every location', async () => {
     const user = userEvent.setup();
     const { unmount } = render(<HeaderLocationSelector />);

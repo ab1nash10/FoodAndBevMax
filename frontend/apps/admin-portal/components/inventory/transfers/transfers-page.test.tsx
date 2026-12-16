@@ -201,6 +201,25 @@ describe('the transfer list', () => {
     expect(listRequests().at(-1)?.fromDate).toBeTruthy();
   });
 
+  // Store and kitchen stock goes to a restaurant's counter (2026-12-15): the list shows both,
+  // and "To" a restaurant takes in its counters.
+  it('lists what went to restaurants and their counters, by restaurant', async () => {
+    const { user } = renderScreen(<TransfersPageClient />);
+    await table().findByRole('link', { name: 'TR-001' });
+    expect(listRequests()[0]).toMatchObject({ destinationType: ['RESTAURANT', 'COUNTER'] });
+
+    await user.click(screen.getByRole('button', { name: /^Filters/ }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'To' }), 'rest-1');
+
+    await waitFor(() =>
+      expect(listRequests().at(-1)).toMatchObject({
+        destinationType: ['RESTAURANT', 'COUNTER'],
+        toRestaurantId: 'rest-1',
+      }),
+    );
+    expect(listRequests().at(-1)).not.toHaveProperty('destinationId', 'rest-1');
+  });
+
   it('searches by what is typed', async () => {
     const { user } = renderScreen(<TransfersPageClient />);
     await table().findByRole('link', { name: 'TR-001' });

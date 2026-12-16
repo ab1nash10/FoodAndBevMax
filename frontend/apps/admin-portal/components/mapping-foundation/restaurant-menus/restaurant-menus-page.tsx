@@ -180,7 +180,7 @@ function availabilityFilterToBoolean(value: AvailabilityFilter): boolean | undef
   return value === '' ? undefined : value === 'available';
 }
 
-function useRestaurantOptions(hospitalId?: string) {
+export function useRestaurantOptions(hospitalId?: string) {
   return useQuery<Restaurant[]>({
     queryFn: async () => {
       const response = await organizationApi.listRestaurants({

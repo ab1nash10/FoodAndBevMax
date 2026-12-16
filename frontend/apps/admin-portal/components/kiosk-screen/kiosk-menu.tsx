@@ -36,7 +36,16 @@ import {
   type KioskFilter,
   type KioskSort,
 } from '@/lib/kiosk-browse';
-import { MAX_PER_ITEM, cartTotals, quantityOf, type KioskCartLine } from '@/lib/kiosk';
+import { useToast } from '@/components/toast-provider';
+import {
+  MAX_PER_ITEM,
+  cartTotals,
+  maxFor,
+  quantityOf,
+  stockLimit,
+  stockLimitText,
+  type KioskCartLine,
+} from '@/lib/kiosk';
 import styles from './kiosk-screen.module.css';
 
 const rupees = new Intl.NumberFormat('en-IN', {
@@ -133,12 +142,15 @@ function Glow() {
 
 function Stepper({
   label,
+  max = MAX_PER_ITEM,
   onChange,
   quantity,
   size = 'md',
   wide = false,
 }: Readonly<{
   label: string;
+  /** The most the number pad takes: the counter's stock when it has less than MAX_PER_ITEM. */
+  max?: number;
   onChange: (next: number) => void;
   quantity: number;
   size?: 'lg' | 'md';
@@ -182,6 +194,7 @@ function Stepper({
       {typing ? (
         <QuantityPad
           label={label}
+          max={max}
           onClose={() => setTyping(false)}
           onSet={onChange}
           quantity={quantity}
@@ -319,6 +332,7 @@ function ItemSheet({
   onSave: (quantity: number) => void;
 }>) {
   const toneOf = useContext(ToneContext);
+  const { showToast } = useToast();
   const [quantity, setQuantity] = useState(Math.max(1, initial));
   const removing = initial > 0 && quantity === 0;
 
@@ -383,9 +397,12 @@ function ItemSheet({
         <div className="mt-2">
           <Stepper
             label={item.itemName}
-            onChange={(next) =>
-              setQuantity(Math.max(initial > 0 ? 0 : 1, Math.min(MAX_PER_ITEM, next)))
-            }
+            max={maxFor(item)}
+            onChange={(next) => {
+              const limit = stockLimit(item, quantity, next);
+              if (limit) showToast({ duration: 3000, title: limit, variant: 'error' });
+              else setQuantity(Math.max(initial > 0 ? 0 : 1, Math.min(MAX_PER_ITEM, next)));
+            }}
             quantity={quantity}
             size="lg"
           />
@@ -473,7 +490,13 @@ function DishCard({
       </button>
       <div className="px-3 pb-3">
         {quantity > 0 ? (
-          <Stepper label={item.itemName} onChange={onQuantity} quantity={quantity} wide />
+          <Stepper
+            label={item.itemName}
+            max={maxFor(item)}
+            onChange={onQuantity}
+            quantity={quantity}
+            wide
+          />
         ) : (
           <button
             aria-label={`Add ${item.itemName}`}
@@ -506,18 +529,25 @@ const RESEND_SECONDS = 60;
  */
 function QuantityPad({
   label,
+  max,
   onClose,
   onSet,
   quantity,
 }: Readonly<{
   label: string;
+  max: number;
   onClose: () => void;
   onSet: (quantity: number) => void;
   quantity: number;
 }>) {
   const [draft, setDraft] = useState('');
   const wanted = Number(draft);
-  const error = wanted > MAX_PER_ITEM ? `At most ${MAX_PER_ITEM} at a time.` : '';
+  const error =
+    wanted <= max
+      ? ''
+      : max < MAX_PER_ITEM
+        ? stockLimitText(label, max)
+        : `At most ${MAX_PER_ITEM} at a time.`;
   const press = (key: string) =>
     setDraft((value) =>
       key === 'del'
@@ -1006,6 +1036,7 @@ function CheckoutSheet({
                   </div>
                   <Stepper
                     label={item.itemName}
+                    max={maxFor(item)}
                     onChange={(next) => onQuantity(item, next)}
                     quantity={quantity}
                   />

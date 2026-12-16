@@ -23,7 +23,6 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     listRestaurantStock: vi.fn(),
     listStockBalances: vi.fn(),
     listStores: vi.fn(),
-    listTransferReceivers: vi.fn(),
     listTransfers: vi.fn(),
   },
 }));
@@ -34,7 +33,14 @@ const api = mockedApi(organizationApi);
 const hospitalId = '11111111-1111-4111-8111-111111111111';
 const storeId = '22222222-2222-4222-8222-222222222222';
 const cafeteriaId = '33333333-3333-4333-8333-333333333333';
-const operatorId = '44444444-4444-4444-8444-444444444444';
+// The Cafeteria's counter: what its till sells from.
+const counterId = '44444444-4444-4444-8444-444444444444';
+const counter = (id: string, posDeviceName: string) => ({
+  id,
+  posDeviceName,
+  restaurant: { id: cafeteriaId, restaurantName: 'Cafeteria' },
+  restaurantId: cafeteriaId,
+});
 const location = { ...ppg, id: hospitalId };
 
 const batch = (patch: Partial<StockBalance>): StockBalance =>
@@ -69,12 +75,7 @@ beforeEach(() => {
   );
   api.listStockBalances.mockReturnValue(page(riceStock));
   api.listTransfers.mockReturnValue(page([]));
-  api.listTransferReceivers.mockReturnValue(
-    reply([
-      { employeeCode: 'E-7', id: operatorId, name: 'Ravi Kumar' },
-      { employeeCode: 'E-9', id: '55555555-5555-4555-8555-555555555555', name: 'Sita Rao' },
-    ]),
-  );
+  api.listCounters.mockReturnValue(page([counter(counterId, 'Till 1')]) as never);
   api.createTransfer.mockReturnValue(
     reply({ id: 'tr-9', status: 'DRAFT', transferNumber: 'TR-009' } as Transfer),
   );
@@ -102,10 +103,6 @@ async function chooseStoreAndRestaurant(user: User) {
 
 async function chooseRoute(user: User) {
   await chooseStoreAndRestaurant(user);
-  await user.selectOptions(
-    screen.getByRole('combobox', { name: /^Operator/ }),
-    await screen.findByRole('option', { name: 'Ravi Kumar · E-7' }),
-  );
   await user.click(screen.getByRole('button', { name: 'Next: items' }));
 }
 
@@ -126,34 +123,45 @@ describe('a new transfer', () => {
     expect(screen.getByRole('region', { name: 'Where from and to' })).toBeInTheDocument();
   });
 
-  it('asks for the operators of the location only once the restaurant is chosen', async () => {
-    const { user } = renderScreen(<CreateTransferPageClient />);
-    await screen.findByRole('option', { name: 'Main Store' });
+  // Stock sent to a restaurant goes to its counter, which its till sells from (the user,
+  // 2026-12-15): no Counter choice, and no operator, since the cashier receives it at the till.
+  it('sends to a restaurant without a Counter choice or an operator to name', async () => {
+    renderScreen(<CreateTransferPageClient />);
+    await screen.findByRole('option', { name: 'Cafeteria' });
 
-    expect(screen.getByRole('combobox', { name: /^Operator/ })).toBeDisabled();
-    expect(api.listTransferReceivers).not.toHaveBeenCalled();
-
-    await chooseStoreAndRestaurant(user);
-
-    expect(await screen.findByRole('option', { name: 'Sita Rao · E-9' })).toBeInTheDocument();
-    expect(api.listTransferReceivers).toHaveBeenCalledWith(hospitalId);
+    expect(screen.queryByRole('group', { name: 'Destination type' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /^Operator/ })).toBeNull();
   });
 
-  it('needs the operator who acknowledges stock sent from the store to a restaurant', async () => {
-    const { user } = renderScreen(<CreateTransferPageClient />);
-    await chooseStoreAndRestaurant(user);
-
-    await user.click(screen.getByRole('button', { name: 'Next: items' }));
-
-    expect(screen.getByRole('alert')).toHaveTextContent('Choose the operator who acknowledges it.');
-    expect(screen.getByRole('region', { name: 'Where from and to' })).toBeInTheDocument();
-  });
-
-  it('names no operator for a restaurant passing leftovers on', () => {
-    signedIn(['RESTAURANT_TRANSFER_SEND']);
+  it('tells two tills of one restaurant apart by the till', async () => {
+    api.listCounters.mockReturnValue(
+      page([counter(counterId, 'Till 1'), counter('c2', 'Till 2')]) as never,
+    );
     renderScreen(<CreateTransferPageClient />);
 
-    expect(screen.queryByRole('combobox', { name: /^Operator/ })).toBeNull();
+    expect(await screen.findByRole('option', { name: 'Cafeteria · Till 1' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Cafeteria · Till 2' })).toBeInTheDocument();
+  });
+
+  it("passes a restaurant's leftovers to another restaurant", async () => {
+    signedIn(['RESTAURANT_TRANSFER_SEND']);
+    api.listRestaurants.mockReturnValue(
+      page([
+        { id: cafeteriaId, restaurantName: 'Cafeteria' },
+        { id: 'r-lounge', restaurantName: 'Lounge' },
+      ]) as never,
+    );
+    const { user } = renderScreen(<CreateTransferPageClient />);
+
+    await screen.findAllByRole('option', { name: 'Cafeteria' });
+    const [from, to] = screen.getAllByRole('combobox', { name: /^Restaurant/ });
+    await user.selectOptions(from!, cafeteriaId);
+
+    expect(
+      within(to!)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Select restaurant', 'Lounge']);
   });
 
   it('lists only the items the store has, and sends the earliest expiry first', async () => {
@@ -208,24 +216,23 @@ describe('a new transfer', () => {
     const review = within(screen.getByRole('region', { name: 'Check and send' }));
     expect(review.getByText('Main Store')).toBeInTheDocument();
     expect(review.getByText('Cafeteria')).toBeInTheDocument();
-    expect(review.getByText('Ravi Kumar')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Submit for acknowledgement' }));
 
     await waitFor(() => expect(api.dispatchTransfer).toHaveBeenCalledWith('tr-9'));
     expect(api.createTransfer).toHaveBeenCalledWith(
       expect.objectContaining({
-        destinationId: cafeteriaId,
-        destinationType: 'RESTAURANT',
+        destinationId: counterId,
+        destinationType: 'COUNTER',
         hospitalId,
         items: [
           expect.objectContaining({ batchNumber: 'R-OLD', expiryDate: '2099-01-10', sentQty: 6 }),
           expect.objectContaining({ batchNumber: 'R-NEW', expiryDate: '2099-06-30', sentQty: 2 }),
         ],
-        receiverId: operatorId,
         sourceId: storeId,
         sourceType: 'STORE',
       }),
     );
+    expect(api.createTransfer.mock.calls[0]![0]).not.toHaveProperty('receiverId');
     expect(router.push).toHaveBeenCalledWith('/inventory/transfers?id=tr-9');
     expect(await screen.findByText('Submitted for acknowledgement')).toBeInTheDocument();
   });
@@ -302,10 +309,9 @@ describe('a new transfer', () => {
     await waitFor(() =>
       expect(screen.getByRole('combobox', { name: /^Store/ })).toHaveValue(storeId),
     );
-    expect(screen.getByRole('combobox', { name: /^Restaurant/ })).toHaveValue(cafeteriaId);
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: /^Operator/ }),
-      await screen.findByRole('option', { name: 'Ravi Kumar · E-7' }),
+    // Named by the restaurant: its counter takes the stock.
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /^Restaurant/ })).toHaveValue(counterId),
     );
     await user.click(screen.getByRole('button', { name: 'Next: items' }));
     expect(await screen.findByRole('spinbutton', { name: 'Send quantity for Rice' })).toHaveValue(

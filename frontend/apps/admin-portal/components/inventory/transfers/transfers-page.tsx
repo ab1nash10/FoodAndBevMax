@@ -229,8 +229,9 @@ export function TransfersPageClient() {
   ]);
 
   const listFilters = {
-    destinationId: restaurantFilter || undefined,
-    destinationType: 'RESTAURANT' as const,
+    // Store and kitchen stock goes to a restaurant's counter (2026-12-15); returns are elsewhere.
+    destinationType: ['RESTAURANT', 'COUNTER'] satisfies InventoryLocationType[],
+    toRestaurantId: restaurantFilter || undefined,
     fromDate: dateRangeStart(dateRange),
     hospitalId: hospitalFilter || undefined,
     search: search || undefined,

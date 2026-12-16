@@ -6,8 +6,10 @@ import { mockedApi } from '@/components/inventory/test-support';
 import { signedIn } from '@/test/auth';
 import { page, renderScreen, reply } from '@/test/harness';
 import { atLocation, ppg } from '@/test/location';
+import { ProductionEntryPageClient } from '@/components/kitchen/productions/production-entry-page';
 import { KitchenTabletPageClient } from './kitchen-tablet-page';
 
+vi.mock('next/navigation', () => import('@/test/next-navigation'));
 vi.mock('@/components/auth-provider', () => import('@/test/auth'));
 vi.mock('@/components/location-context', () => import('@/components/inventory/test-location'));
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -187,5 +189,29 @@ describe('the kitchen tablet', () => {
     api.listKitchens.mockRejectedValue(new Error('Kitchens are down'));
     renderScreen(<KitchenTabletPageClient />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Kitchens are down');
+  });
+
+  // The user, 2026-12-14: New production crashed ("Unable to load this page") when opened after
+  // the tablet in the same tab, since both kept a different list under one cache key.
+  it('leaves New production a list it can use when opened next in the same tab', async () => {
+    // New production checks ids are UUIDs, as the server does.
+    const hospitalId = '11111111-1111-4111-8111-111111111111';
+    atLocation({ ...ppg, id: hospitalId });
+    api.listKitchens.mockReturnValue(
+      page([{ ...mainKitchen, hospitalId, id: '22222222-2222-4222-8222-222222222222' }]) as never,
+    );
+    const { rerender, user } = renderScreen(<KitchenTabletPageClient />);
+    expect(await screen.findByText('Rice', { selector: 'p' })).toBeInTheDocument();
+
+    api.listKitchenProductions.mockReturnValue(page([]));
+    rerender(<ProductionEntryPageClient />);
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: /^Kitchen/ }),
+      await screen.findByRole('option', { name: 'Main Kitchen' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Continue to items' }));
+
+    expect(await screen.findByRole('button', { name: 'Rice' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dal' })).toBeInTheDocument();
   });
 });

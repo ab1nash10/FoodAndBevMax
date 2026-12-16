@@ -49,7 +49,7 @@ import {
 } from '@/components/inventory/transfers/fefo-allocation';
 import {
   defaultTransferDate,
-  needsOperator,
+  destinationTypeFor,
   transferHeaderSchema,
   type SourceType,
   type TransferHeaderFormValues,
@@ -68,9 +68,8 @@ const stepLabels = ['Where from and to', 'Items', 'Check and send'];
 function emptyHeader(hospitalId: string): TransferHeaderFormValues {
   return {
     businessDate: '',
-    destinationType: 'RESTAURANT',
+    destinationType: 'COUNTER',
     hospitalId,
-    receiverId: '',
     remarks: '',
     restaurantId: '',
     sourceId: '',
@@ -141,7 +140,6 @@ export function CreateTransferPageClient() {
   const selectedRestaurantId = header.restaurantId;
   const selectedDestinationType = header.destinationType;
   const isToCounter = selectedDestinationType === 'COUNTER';
-  const destinationNoun = isToCounter ? 'counter' : 'restaurant';
   const hospitalsQuery = useHospitals();
   const storesQuery = useStores(selectedHospitalId);
   const kitchensQuery = useKitchens(selectedHospitalId);
@@ -160,23 +158,28 @@ export function CreateTransferPageClient() {
       ).data.items,
     queryKey: queryKeys.counters('transfer-options', selectedHospitalId),
   });
+  // A restaurant's counter goes by the restaurant; one with two tills, by the till too.
   const destinationOptions = isToCounter
-    ? (countersQuery.data ?? []).map((counter) => ({
+    ? (countersQuery.data ?? []).map((counter, _index, all) => ({
         id: counter.id,
-        name: counter.restaurant.restaurantName,
+        name:
+          all.filter((other) => other.restaurantId === counter.restaurantId).length > 1 &&
+          counter.posDeviceName
+            ? `${counter.restaurant.restaurantName} · ${counter.posDeviceName}`
+            : counter.restaurant.restaurantName,
       }))
     : (restaurantsQuery.data ?? [])
         .filter((restaurant) => restaurant.id !== selectedSourceId)
         .map((restaurant) => ({ id: restaurant.id, name: restaurant.restaurantName }));
-  // Asked for only once a restaurant is chosen: the location's operators who may acknowledge it.
-  const isToOperator = needsOperator(header);
-  const receiversQuery = useQuery({
-    enabled: isToOperator && Boolean(selectedHospitalId && selectedRestaurantId),
-    queryFn: async () => (await organizationApi.listTransferReceivers(selectedHospitalId)).data,
-    queryKey: queryKeys.transfers('receivers', selectedHospitalId),
-  });
-  const receiverName =
-    receiversQuery.data?.find((receiver) => receiver.id === header.receiverId)?.name ?? null;
+
+  // A restaurant named by an older draft or a restaurant's Send from store link: its counter.
+  useEffect(() => {
+    const counters = countersQuery.data;
+    if (!isToCounter || !counters || !selectedRestaurantId) return;
+    if (counters.some((counter) => counter.id === selectedRestaurantId)) return;
+    const own = counters.find((counter) => counter.restaurantId === selectedRestaurantId);
+    form.setValue('restaurantId', own?.id ?? '');
+  }, [countersQuery.data, form, isToCounter, selectedRestaurantId]);
   const stockQuery = useSourceStock(selectedSourceType, selectedSourceId, selectedBusinessDate);
   // A store batch the storeman has not scanned in yet cannot leave the store (2026-12-04).
   const stockOptions = useMemo(
@@ -241,7 +244,6 @@ export function CreateTransferPageClient() {
       form.setValue('hospitalId', scopedHospitalId, { shouldValidate: true });
       form.setValue('sourceId', '', { shouldValidate: true });
       form.setValue('restaurantId', '', { shouldValidate: true });
-      form.setValue('receiverId', '');
       setLines([]);
     }
   }, [form, scopedHospitalId]);
@@ -259,12 +261,11 @@ export function CreateTransferPageClient() {
       keep: Boolean(header.sourceId || header.restaurantId || lines.length),
       onRestore: (saved) => {
         if (prefill && !prefillApplied.current) return false;
-        // Drafts kept before counters could receive stock have no destination type.
-        // Drafts kept before operators were named have no receiverId: the empty header fills it.
+        // Drafts kept before store stock went to counters name a restaurant: mapped above.
         form.reset({
           ...emptyHeader(''),
           ...saved.header,
-          destinationType: saved.header.destinationType === 'COUNTER' ? 'COUNTER' : 'RESTAURANT',
+          destinationType: destinationTypeFor(saved.header.sourceType),
         });
         setLines(saved.lines);
         return true;
@@ -289,9 +290,7 @@ export function CreateTransferPageClient() {
     setPickSoleStore(!prefill.storeId);
     form.reset({
       ...emptyHeader(scopedHospitalId ?? prefill.hospitalId),
-      ...(prefill.destination
-        ? { destinationType: prefill.destination.type, restaurantId: prefill.destination.id }
-        : {}),
+      ...(prefill.destination ? { restaurantId: prefill.destination.id } : {}),
       sourceId: prefill.storeId ?? '',
     });
     setLines(
@@ -464,10 +463,7 @@ export function CreateTransferPageClient() {
     0,
   );
   const canSubmit =
-    lines.length > 0 &&
-    invalidLineCount === 0 &&
-    Boolean(selectedSourceId && selectedRestaurantId) &&
-    (!isToOperator || Boolean(header.receiverId));
+    lines.length > 0 && invalidLineCount === 0 && Boolean(selectedSourceId && selectedRestaurantId);
 
   const normalizedItemQuery = itemQuery.trim().toLowerCase();
   const itemMatches = stockGroups
@@ -642,7 +638,6 @@ export function CreateTransferPageClient() {
         remarks: line.remarks,
         sentQty: line.sentQty,
       })),
-      ...(needsOperator(parsed) ? { receiverId: parsed.receiverId } : {}),
       remarks: optionalValue(parsed.remarks),
       sourceId: parsed.sourceId,
       sourceType: parsed.sourceType,
@@ -754,7 +749,7 @@ export function CreateTransferPageClient() {
   const readiness: { text: string; tone: 'bad' | 'ok' | 'todo' } =
     !selectedSourceId || !selectedRestaurantId
       ? {
-          text: `Choose where the stock comes from and which ${destinationNoun} receives it.`,
+          text: 'Choose where the stock comes from and which restaurant receives it.',
           tone: 'todo',
         }
       : lines.length === 0
@@ -771,12 +766,10 @@ export function CreateTransferPageClient() {
     : !selectedSourceId
       ? 'Choose where it comes from'
       : !selectedRestaurantId
-        ? `Choose the ${destinationNoun} it goes to`
-        : isToOperator && !header.receiverId
-          ? 'Choose the operator'
-          : lines.length === 0
-            ? 'Add at least one item'
-            : `Fix ${plural(invalidLineCount, 'line')} first`;
+        ? 'Choose the restaurant it goes to'
+        : lines.length === 0
+          ? 'Add at least one item'
+          : `Fix ${plural(invalidLineCount, 'line')} first`;
   const changeLinkClass =
     'rounded-sm text-[12.5px] font-bold text-ds-link hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary';
   const route = (
@@ -863,7 +856,6 @@ export function CreateTransferPageClient() {
                       });
                       form.setValue('sourceId', '');
                       form.setValue('restaurantId', '');
-                      form.setValue('receiverId', '');
                       resetLines();
                     }}
                     value={selectedHospitalId}
@@ -889,9 +881,8 @@ export function CreateTransferPageClient() {
                     onChange={(value) => {
                       form.setValue('sourceType', value);
                       form.setValue('sourceId', '');
-                      // A restaurant's leftovers go to another restaurant, never a counter.
-                      if (value === 'RESTAURANT') {
-                        form.setValue('destinationType', 'RESTAURANT');
+                      if (destinationTypeFor(value) !== selectedDestinationType) {
+                        form.setValue('destinationType', destinationTypeFor(value));
                         form.setValue('restaurantId', '');
                       }
                       resetLines();
@@ -950,26 +941,9 @@ export function CreateTransferPageClient() {
                   <legend className="px-1.5 text-xs font-bold uppercase tracking-[0.06em] text-ds-muted">
                     To
                   </legend>
-                  <SegmentedControl<'COUNTER' | 'RESTAURANT'>
-                    className="flex w-full"
-                    label="Destination type"
-                    onChange={(value) => {
-                      form.setValue('destinationType', value);
-                      form.setValue('restaurantId', '');
-                    }}
-                    options={
-                      selectedSourceType === 'RESTAURANT'
-                        ? [{ label: 'Restaurant', value: 'RESTAURANT' }]
-                        : [
-                            { label: 'Restaurant', value: 'RESTAURANT' },
-                            { label: 'Counter', value: 'COUNTER' },
-                          ]
-                    }
-                    value={selectedDestinationType}
-                  />
                   <label className={fieldLabel}>
                     <span>
-                      {isToCounter ? 'Counter' : 'Restaurant'}
+                      Restaurant
                       <RequiredMark />
                     </span>
                     <select
@@ -984,9 +958,7 @@ export function CreateTransferPageClient() {
                       value={selectedRestaurantId}
                     >
                       <option value="">
-                        {selectedHospitalId
-                          ? `Select ${destinationNoun}`
-                          : 'Choose a location first'}
+                        {selectedHospitalId ? 'Select restaurant' : 'Choose a location first'}
                       </option>
                       {destinationOptions.map((option) => (
                         <option key={option.id} value={option.id}>
@@ -998,60 +970,13 @@ export function CreateTransferPageClient() {
                       <FieldError>{errors.restaurantId.message}</FieldError>
                     ) : null}
                   </label>
-                  {isToOperator ? (
-                    <label className={fieldLabel}>
-                      <span>
-                        Operator
-                        <RequiredMark />
-                      </span>
-                      <select
-                        aria-required="true"
-                        className={selectClass}
-                        disabled={!selectedRestaurantId || isBusy}
-                        onChange={(event) =>
-                          form.setValue('receiverId', event.target.value, {
-                            shouldValidate: hasTriedSubmit,
-                          })
-                        }
-                        value={header.receiverId}
-                      >
-                        <option value="">
-                          {!selectedRestaurantId
-                            ? 'Choose the restaurant first'
-                            : receiversQuery.isLoading
-                              ? 'Loading operators…'
-                              : 'Select operator'}
-                        </option>
-                        {(receiversQuery.data ?? []).map((receiver) => (
-                          <option key={receiver.id} value={receiver.id}>
-                            {receiver.name} · {receiver.employeeCode}
-                          </option>
-                        ))}
-                      </select>
-                      <span className="text-[11.5px] font-medium text-ds-muted">
-                        Only they, or a Super Admin, can acknowledge it.
-                      </span>
-                      {receiversQuery.isError ? (
-                        <FieldError>
-                          Operators could not be loaded: {getApiErrorMessage(receiversQuery.error)}
-                        </FieldError>
-                      ) : errors.receiverId ? (
-                        <FieldError>{errors.receiverId.message}</FieldError>
-                      ) : null}
-                    </label>
-                  ) : null}
-                  {isToOperator && receiversQuery.data?.length === 0 ? (
-                    <SetupNotice href="/operators" linkLabel="Open Operators">
-                      No operator at this location may acknowledge transfers yet.
-                    </SetupNotice>
-                  ) : null}
                   {selectedHospitalId &&
                   (isToCounter ? countersQuery.data : restaurantsQuery.data) &&
                   destinationOptions.length === 0 ? (
                     isToCounter ? (
                       <SetupNotice href="/masters/pos" linkLabel="Add a POS device">
-                        This location has no active counter to send stock to yet: each POS device
-                        gets one in every restaurant it serves.
+                        No restaurant here has a till to send stock to yet: add a POS device that
+                        serves it.
                       </SetupNotice>
                     ) : (
                       <SetupNotice href="/masters/restaurants/new" linkLabel="Create a restaurant">
@@ -1098,7 +1023,7 @@ export function CreateTransferPageClient() {
               </div>
               <label className={fieldLabel}>
                 <span>
-                  Note for the receiving {destinationNoun}{' '}
+                  Note for the receiving restaurant{' '}
                   <span className="font-medium text-ds-muted">(optional)</span>
                 </span>
                 <Textarea
@@ -1264,7 +1189,7 @@ export function CreateTransferPageClient() {
                 {visibleSuggestions.length > 0 ? (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs font-semibold text-ds-muted">
-                      Often sent to this {destinationNoun}:
+                      Often sent to this restaurant:
                     </span>
                     {visibleSuggestions.map((group) => (
                       <button
@@ -1530,12 +1455,6 @@ export function CreateTransferPageClient() {
                     <span className="truncate">{restaurantName ?? '—'}</span>
                   </dd>
                 </div>
-                {isToOperator ? (
-                  <div className="flex flex-col gap-1">
-                    <dt className="text-xs font-semibold text-ds-muted">Operator</dt>
-                    <dd className="font-semibold text-ds-text">{receiverName ?? '—'}</dd>
-                  </div>
-                ) : null}
                 {isAllLocations ? (
                   <div className="flex flex-col gap-1">
                     <dt className="text-xs font-semibold text-ds-muted">Location</dt>
@@ -1559,7 +1478,7 @@ export function CreateTransferPageClient() {
                 </div>
                 <div className="flex flex-col gap-1 [grid-column:1/-1]">
                   <dt className="text-xs font-semibold text-ds-muted">
-                    Note for the receiving {destinationNoun}
+                    Note for the receiving restaurant
                   </dt>
                   <dd className="whitespace-pre-line text-ds-text-2">
                     {header.remarks.trim() || 'None'}
@@ -1697,8 +1616,10 @@ export function CreateTransferPageClient() {
               <span className="font-extrabold text-ds-text">When you submit</span>
               <span>
                 Stock is reserved at {sourceName ?? 'the source'}, and{' '}
-                {receiverName ?? restaurantName ?? `the ${destinationNoun}`} is asked to acknowledge
-                each line.
+                {restaurantName ?? 'the restaurant'}{' '}
+                {isToCounter
+                  ? 'receives it at its till, line by line.'
+                  : 'is asked to acknowledge each line.'}
               </span>
             </div>
           ) : null}

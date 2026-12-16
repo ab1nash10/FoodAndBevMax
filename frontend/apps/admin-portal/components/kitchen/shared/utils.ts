@@ -21,6 +21,34 @@ export function formatDate(value: string | null | undefined): string {
 
 export { useMyLocations as useHospitals } from '@/components/location-context';
 
+/**
+ * The ready-made items mapped to a kitchen, one entry per item (an item mapped under several
+ * categories is still one item to produce). New production and the kitchen tablet both read it:
+ * one query, so its cached list always has the one shape.
+ */
+export function useMappedKitchenItems(kitchenId?: string) {
+  return useQuery({
+    enabled: Boolean(kitchenId),
+    queryFn: async () => {
+      const response = await organizationApi.listKitchenItems({
+        isActive: true,
+        kitchenId,
+        limit: 100,
+        sortBy: 'createdAt',
+        sortOrder: 'asc',
+      });
+
+      // Live items are made to order, not posted as production (the server refuses them).
+      return response.data.items.filter(
+        (mapping, index, all) =>
+          mapping.item.itemType === 'READYMADE' &&
+          all.findIndex((other) => other.itemId === mapping.itemId) === index,
+      );
+    },
+    queryKey: queryKeys.kitchenProductionItems(kitchenId),
+  });
+}
+
 export function useKitchens(hospitalId?: string) {
   return useQuery({
     enabled: Boolean(hospitalId),
