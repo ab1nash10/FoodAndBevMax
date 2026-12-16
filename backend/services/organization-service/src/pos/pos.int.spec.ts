@@ -7,7 +7,7 @@
 // Runs only with DATABASE_URL_TEST. Every record is this run's own (restaurant, counters, items,
 // employees, users), so it never touches existing data and needs no cleanup.
 import { randomInt, randomUUID } from 'node:crypto';
-import { SmsService } from '@aahar/auth';
+import { AccessResolver, SmsService } from '@aahar/auth';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
@@ -130,9 +130,6 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
   }
 
   beforeAll(async () => {
-    // No UPI gateway, so UPI here is typed in as at a site without one (online payments are
-    // another suite's). Blanks that are not empty: dotenv-expand refills an empty one from .env.
-    Object.assign(process.env, { PAYU_CLIENT_ID: ' ', RAZORPAY_KEY_ID: ' ' });
     h = await startHarness();
     const kitchen = firstOf(
       items(await h.ok('GET', '/kitchens?limit=1&isActive=true&sortBy=createdAt&sortOrder=asc')),
@@ -1792,6 +1789,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "itemName": "string",
               "preparationTimeMinutes": null,
               "price": "number",
+              "stock": null,
             },
           ],
           "locationName": "string",
@@ -2156,5 +2154,176 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
         ),
       ),
     ).toEqual([]);
+  });
+
+  it('complimentary approval: one who may add but not approve sends it; billed only once approved', async () => {
+    // Ticked on their Operators record: may add a complimentary meal, may not approve one.
+    await h.rawQuery(
+      `INSERT INTO user_permissions (id, user_id, permission_id, granted, updated_at)
+       SELECT gen_random_uuid(), $1::uuid, id, true, now() FROM permissions
+       WHERE code = 'POS_COMPLIMENTARY_ADD' ON CONFLICT DO NOTHING`,
+      users.cashierId,
+    );
+    // Saved straight in the database: the cached sign-in access is dropped, as a save through the
+    // users service does.
+    h.app.get(AccessResolver).forget(users.cashierId);
+    const cashier = as(users.cashier);
+    // Last, so no count above changes: C1's day is closed by now, so a new shift bills the next day.
+    await h.ok('POST', '/pos/shifts', { counterId: fx.counterId, openingCash: 0 });
+    const meal = (name: string) => ({
+      channel: 'COUNTER',
+      clientOrderId: `${name}-${run}`,
+      complimentaryReason: 'Duty doctor',
+      counterId: fx.counterId,
+      isComplimentary: true,
+      lines: [{ ...teaBatch, menuId: tea.menuId, quantity: 2 }],
+    });
+    const billsOf = async (name: string) =>
+      (
+        await h.rawQuery<{ n: number }>(
+          'SELECT count(*)::int AS n FROM restaurant_orders WHERE external_order_id = $1',
+          `${name}-${run}`,
+        )
+      )[0]?.n;
+
+    // Billing it straight away is the approver's.
+    const direct = await cashier.api('POST', '/pos/orders', meal('comp-direct'));
+    expect([direct.status, direct.body.message]).toEqual([
+      403,
+      'You cannot approve a complimentary meal.',
+    ]);
+
+    // Sent for approval: nothing billed, nothing to the kitchen yet. Sent twice, it is one request.
+    const sent = await cashier.api('POST', '/pos/complimentary-requests', meal('comp-req'));
+    expect(sent.status).toBe(201);
+    expect(sent.data).toMatchObject({
+      items: [{ name: tea.name, quantity: 2 }],
+      reason: 'Duty doctor',
+      requestedBy: expect.any(String) as unknown,
+      status: 'PENDING',
+    });
+    const again = await cashier.api('POST', '/pos/complimentary-requests', meal('comp-req'));
+    expect(again.data.id).toBe(sent.data.id);
+    expect(await billsOf('comp-req')).toBe(0);
+    const waiting = await cashier.api(
+      'GET',
+      `/pos/complimentary-requests?hospitalId=${fx.hospitalId}`,
+    );
+    expect((waiting.data as unknown as Body[]).map((row) => row.id)).toContain(sent.data.id);
+
+    // Approving is not theirs; the approver's approval bills it, as the cashier's, in the IHC series.
+    const own = await cashier.api(
+      'POST',
+      `/pos/complimentary-requests/${String(sent.data.id)}/approve`,
+    );
+    expect(own.status).toBe(403);
+    const approved = await h.api(
+      'POST',
+      `/pos/complimentary-requests/${String(sent.data.id)}/approve`,
+    );
+    expect(approved.status).toBe(201);
+    expect(approved.data).toMatchObject({
+      complimentaryReason: 'Duty doctor',
+      grandTotal: 50,
+      isComplimentary: true,
+      paymentMode: null,
+      status: 'PLACED',
+    });
+    expect(String(approved.data.billNumber)).toMatch(/^IHC/);
+    expect(
+      await h.rawQuery<{ created_by: string }>(
+        'SELECT created_by FROM restaurant_orders WHERE external_order_id = $1',
+        `comp-req-${run}`,
+      ),
+    ).toEqual([{ created_by: users.cashierId }]);
+    const twice = await h.api(
+      'POST',
+      `/pos/complimentary-requests/${String(sent.data.id)}/approve`,
+    );
+    expect([twice.status, twice.body.message]).toEqual([
+      409,
+      'This complimentary meal has already been approved or rejected.',
+    ]);
+
+    // Rejected: needs a reason, and nothing is billed.
+    const second = await cashier.api('POST', '/pos/complimentary-requests', meal('comp-reject'));
+    const path = `/pos/complimentary-requests/${String(second.data.id)}/reject`;
+    expect((await h.api('POST', path, {})).status).toBe(400);
+    const rejected = await h.api('POST', path, { reason: 'Not on the duty list' });
+    expect(rejected.status).toBe(201);
+    expect(rejected.data).toMatchObject({
+      rejectReason: 'Not on the duty list',
+      status: 'REJECTED',
+    });
+    expect(await billsOf('comp-reject')).toBe(0);
+  });
+
+  it('order amendments: a bill paid by hand or online is cancelled there; one paid online only that way', async () => {
+    // Billed in the shift the test above opened. The second is then paid through the gateway.
+    const byHand = String((await bill('amend-cancel-cash')).data.id);
+    const online = await bill('amend-cancel-online');
+    const onlineId = String(online.data.id);
+    await h.rawQuery(
+      `INSERT INTO online_payments (id, hospital_id, counter_id, provider, status, amount,
+         provider_ref, payment_url, paid_reference, paid_at, order_id, updated_at)
+       SELECT gen_random_uuid(), hospital_id, counter_id, 'RAZORPAY'::"OnlinePaymentProvider",
+         'PAID'::"OnlinePaymentStatus", grand_total, $2, '', $3, now(), id, now()
+       FROM restaurant_orders WHERE id = $1::uuid`,
+      onlineId,
+      `order_cancel_${run}`,
+      `pay_cancel_${run}`,
+    );
+    await h.rawQuery(
+      `UPDATE restaurant_orders SET payment_mode = 'UPI', payment_reference = $2 WHERE id = $1::uuid`,
+      onlineId,
+      `pay_cancel_${run}`,
+    );
+    const found = firstOf(
+      items(
+        await h.ok(
+          'GET',
+          `/order-reports/amendable?q=${encodeURIComponent(online.data.billNumber as string)}`,
+        ),
+      ),
+    );
+    // Its payment mode stays; cancelling it is still open.
+    expect([found.refusal, found.cancelRefusal]).toEqual([
+      'This bill was paid through the payment gateway or card machine, so its payment mode cannot be changed.',
+      null,
+    ]);
+
+    const cancel = (id: string, body: Body, token?: string) =>
+      h.api('POST', `/order-reports/${id}/cancel`, body, token);
+    expect((await cancel(byHand, { reason: ' ' })).status).toBe(400);
+    // Not the cashier's: they cancel at the till, in their own shift.
+    expect((await cancel(byHand, { reason: 'Wrong bill' }, users.cashier)).status).toBe(403);
+
+    const teaBefore = (await counterBatches(fx.counterId, tea.itemId)).TEA as number;
+    const cancelled = await cancel(byHand, { reason: 'Wrong bill' });
+    expect(cancelled.status).toBe(201);
+    expect(await h.ok('GET', `/order-reports/${byHand}/bill`)).toMatchObject({
+      cancelReason: 'Wrong bill',
+      status: 'CANCELLED',
+    });
+    // Its tea is back on the counter.
+    expect((await counterBatches(fx.counterId, tea.itemId)).TEA).toBe(teaBefore + 1);
+    const again = await cancel(byHand, { reason: 'Wrong bill' });
+    expect([again.status, again.body.message]).toEqual([409, 'This bill is already cancelled.']);
+
+    // A Supervisor may too (the user, 2026-12-12).
+    const supervisor = await newUser('Supervisor', 'SV');
+    expect((await cancel(onlineId, { reason: 'Guest left' }, supervisor.token)).status).toBe(201);
+    // Its money is owed back to the guest now: Refunds.
+    const owed = items(await h.ok('GET', `/order-reports/refunds?hospitalId=${fx.hospitalId}`));
+    expect(owed.map((payment) => payment.paymentReference)).toContain(`pay_cancel_${run}`);
+
+    // Both are kept in Order amendments, as cancels.
+    const kept = items(
+      await h.ok(
+        'GET',
+        `/order-reports/amendments?search=${encodeURIComponent(online.data.billNumber as string)}`,
+      ),
+    );
+    expect(firstOf(kept)).toMatchObject({ remarks: 'Guest left', type: 'CANCEL' });
   });
 });

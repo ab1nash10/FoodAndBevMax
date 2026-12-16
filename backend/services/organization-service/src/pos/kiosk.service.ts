@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { MenuServeAt } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { toNumber } from '../common/values';
+import { inMenuOrder, menuOrderBy } from '../restaurant-menus/menu-order';
 import { isOnSale, sellableMenu } from './pos-pricing';
 import { PosService } from './pos.service';
 import { QrOrdersService } from './qr-orders.service';
@@ -55,33 +56,34 @@ export class KioskService {
   async menu(restaurantId: string, token: string | undefined) {
     const restaurant = await this.restaurant(restaurantId, token);
     const now = new Date();
-    const menus = await this.prisma.restaurantMenu.findMany({
-      include: {
-        category: { select: { categoryName: true, id: true, sortOrder: true } },
-        item: { select: { itemName: true, itemType: true, type: true } },
-      },
-      // Categories in their set order (Item Categories), then each item's place in the menu.
-      orderBy: [
-        { category: { sortOrder: 'asc' } },
-        { displayOrder: 'asc' },
-        { item: { itemName: 'asc' } },
-      ],
-      where: {
-        deletedAt: null,
-        isActive: true,
-        ...sellableMenu,
-        price: { not: null },
-        restaurantId: restaurant.id,
-        serveAt: { in: counterServed },
-      },
-    });
+    // In the restaurant's own order (Menu order screen).
+    const menus = await inMenuOrder(
+      this.prisma,
+      restaurant.id,
+      await this.prisma.restaurantMenu.findMany({
+        include: {
+          category: { select: { categoryName: true, id: true, sortOrder: true } },
+          item: { select: { itemName: true, itemType: true, type: true } },
+        },
+        orderBy: menuOrderBy,
+        where: {
+          deletedAt: null,
+          isActive: true,
+          ...sellableMenu,
+          price: { not: null },
+          restaurantId: restaurant.id,
+          serveAt: { in: counterServed },
+        },
+      }),
+    );
     // What the kiosk counter has none of is left off: an order holding it loses it, with a note.
-    const soldOut = restaurant.kioskCounterId
-      ? await this.pos.soldOut(
+    // The rest say how many are left, so a guest cannot add more (null: no stock kept of it).
+    const left = restaurant.kioskCounterId
+      ? await this.pos.stockLeft(
           { hospitalId: restaurant.hospitalId, id: restaurant.kioskCounterId },
           menus.map((menu) => ({ itemId: menu.itemId, itemType: menu.item.itemType })),
         )
-      : new Set<string>();
+      : new Map<string, number | null>();
 
     return {
       // Open while its kiosk counter has a shift, paid by UPI and/or that counter's card machine.
@@ -90,7 +92,7 @@ export class KioskService {
       restaurantName: restaurant.restaurantName,
       staffDiscount: restaurant.staffDiscountApplicable,
       items: menus
-        .filter((menu) => isOnSale(menu, now) && !soldOut.has(menu.itemId))
+        .filter((menu) => isOnSale(menu, now) && left.get(menu.itemId) !== 0)
         .map((menu) => ({
           category: menu.category,
           foodType: menu.item.type,
@@ -102,6 +104,7 @@ export class KioskService {
           itemName: menu.item.itemName,
           preparationTimeMinutes: menu.preparationTimeMinutes,
           price: toNumber(menu.price!),
+          stock: left.get(menu.itemId) ?? null,
         })),
     };
   }

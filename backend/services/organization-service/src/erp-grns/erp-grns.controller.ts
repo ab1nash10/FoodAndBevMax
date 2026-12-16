@@ -1,4 +1,4 @@
-import { CurrentUser, Permissions, Public } from '@aahar/auth';
+import { CurrentUser, Permissions, Public, Roles } from '@aahar/auth';
 import type { JwtRequestUser } from '@aahar/auth';
 import {
   Body,
@@ -7,8 +7,10 @@ import {
   HttpCode,
   Param,
   ParseArrayPipe,
+  ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UseFilters,
@@ -27,7 +29,9 @@ import { getActorId, getIpAddress, type RequestContextLike } from '../common/req
 import {
   CloseGrnEntryDto,
   ErpGrnRowDto,
+  ErpGrnSettingsDto,
   ErpStockQueryDto,
+  FillGrnRowDto,
   ListGrnEntriesQueryDto,
   ListGrnRefusalsQueryDto,
   ScanGrnBatchDto,
@@ -129,6 +133,54 @@ export class GrnEntriesController {
     return { data: await this.erpGrns.list(query), message: 'Success', success: true };
   }
 
+  // Before :grnNumber, which would otherwise take "settings" as a GRN number.
+  @Get('settings')
+  @Permissions('GRN_VIEW')
+  @ApiOperation({ summary: 'Which of the optional ERP GRN fields the ERP must send after all' })
+  async settings() {
+    return {
+      data: { requiredFields: await this.erpGrns.requiredFields() },
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Put('settings')
+  @Roles('Super Admin')
+  @ApiOperation({ summary: 'Choose which optional ERP GRN fields are required (Super Admin)' })
+  async saveSettings(
+    @Body() body: ErpGrnSettingsDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.erpGrns.saveRequiredFields(body.requiredFields, actor(user, request)),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('refusals/:id/receive')
+  @HttpCode(200)
+  @Permissions('GRN_POST')
+  @ApiOperation({
+    summary: 'Receive a refused GRN the store team fixed: the same checks as the ERP call',
+  })
+  @ApiBody({ type: [ErpGrnRowDto] })
+  async receiveRefusal(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ParseArrayPipe({ forbidNonWhitelisted: true, items: ErpGrnRowDto, whitelist: true }))
+    rows: ErpGrnRowDto[],
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.erpGrns.receiveRefusal(id, rows, actor(user, request)),
+      message: 'Success',
+      success: true,
+    };
+  }
+
   // Before :grnNumber, which would otherwise take "refusals" as a GRN number.
   @Get('refusals')
   @Permissions('GRN_VIEW')
@@ -194,6 +246,24 @@ export class GrnEntriesController {
   ) {
     return {
       data: await this.erpGrns.setRerun(grnNumber, body.active, actor(user, request)),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Patch(':grnNumber/rows/:rowId')
+  @Permissions('GRN_POST')
+  @ApiOperation({ summary: 'Fill in what the ERP left blank on a received row' })
+  @ApiParam({ name: 'grnNumber' })
+  async fillRow(
+    @Param('grnNumber') grnNumber: string,
+    @Param('rowId', new ParseUUIDPipe()) rowId: string,
+    @Body() body: FillGrnRowDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.erpGrns.fillRow(grnNumber, rowId, body, actor(user, request)),
       message: 'Success',
       success: true,
     };

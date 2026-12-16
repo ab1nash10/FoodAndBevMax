@@ -32,10 +32,12 @@ function toPaymentMachineResponse(paymentMachine: PaymentMachineWithRelations) {
     isActive: paymentMachine.isActive,
     isDefault: paymentMachine.isDefault,
     name: paymentMachine.name,
+    pinelabClientId: paymentMachine.pinelabClientId,
     pinelabImei: paymentMachine.pinelabImei,
     pinelabMerchantId: paymentMachine.pinelabMerchantId,
     pinelabMerchantStorePosCode: paymentMachine.pinelabMerchantStorePosCode,
     pinelabSecurityToken: maskSecret(openField(paymentMachine.pinelabSecurityToken)),
+    pinelabStoreId: paymentMachine.pinelabStoreId,
     posDevice: {
       code: paymentMachine.posDevice.code,
       id: paymentMachine.posDevice.id,
@@ -125,10 +127,12 @@ export class PaymentMachinesService {
             isActive: dto.isActive ?? true,
             isDefault,
             name: dto.name,
+            pinelabClientId: dto.pinelabClientId,
             pinelabImei: dto.pinelabImei,
             pinelabMerchantId: dto.pinelabMerchantId,
             pinelabMerchantStorePosCode: dto.pinelabMerchantStorePosCode,
             pinelabSecurityToken: sealField(dto.pinelabSecurityToken),
+            pinelabStoreId: dto.pinelabStoreId,
             posDeviceId: dto.posDeviceId,
             primaryUpi: dto.primaryUpi,
             serialNumber: dto.serialNumber,
@@ -197,6 +201,14 @@ export class PaymentMachinesService {
 
         if (dto.name !== undefined) {
           data.name = dto.name;
+        }
+
+        if (dto.pinelabClientId !== undefined) {
+          data.pinelabClientId = dto.pinelabClientId;
+        }
+
+        if (dto.pinelabStoreId !== undefined) {
+          data.pinelabStoreId = dto.pinelabStoreId;
         }
 
         if (dto.pinelabImei !== undefined) {

@@ -1,4 +1,10 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   ErpPostingStatus,
   OnlinePaymentStatus,
@@ -8,6 +14,7 @@ import {
   QrOrderStatus,
   ShiftReconciliationStatus,
   UserStatus,
+  type OnlinePaymentProvider,
   type PaymentMode,
   type Prisma,
 } from '@prisma/client';
@@ -17,8 +24,10 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import type { ActorContext } from '../common/request-context';
 import { lockRow } from '../common/row-lock';
 import { toDateOnly, toNumber } from '../common/values';
+import { providerLabels, providersAt } from '../pos/online-payment-providers';
 import { PosService } from '../pos/pos.service';
 import { billFinality, countedSelect, lockBill, recountFrozen, userNames } from '../pos/shifts';
+import type { CancelPosOrderDto } from '../pos/dto/pos.dto';
 import type {
   CreateAmendmentDto,
   FindAmendableQueryDto,
@@ -30,6 +39,7 @@ import {
   AMEND_WINDOW_MS,
   amendRefusal,
   billRefusal,
+  cancelRefusal,
   referenceFor,
   reportFacts,
 } from './order-report';
@@ -118,6 +128,7 @@ export class OrderReportsService {
     private readonly auditLog: AuditLogService,
     private readonly pos: PosService,
     private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
   ) {}
 
   async list(query: ListOrderReportQueryDto) {
@@ -334,60 +345,101 @@ export class OrderReportsService {
   }
 
   /**
-   * Refunded through the provider by hand: the payment leaves the refund list, and a guest's QR or
-   * kiosk order says so on their page. Read first, through the location scope, so only the user's
-   * own locations' payments can be marked; then under the payment's lock, which billing with it
-   * also waits on: a bill and a refund of the same money cannot both happen.
+   * Refunded: the payment leaves the refund list, and a guest's QR or kiosk order says so on their
+   * page. send: the gateway that took it sends the money back first (PayU, Razorpay); without it,
+   * it was refunded by hand. Read first, through the location scope, so only the user's own
+   * locations' payments can be refunded; then under the payment's lock, which billing with it also
+   * waits on: a bill and a refund of the same money cannot both happen, nor two refunds.
    */
-  async markRefunded(id: string, context: ActorContext) {
-    await this.prisma.$transaction(async (tx) => {
-      const found = await tx.onlinePayment.findFirst({ select: { id: true }, where: { id } });
+  async markRefunded(id: string, context: ActorContext, { send = false } = {}) {
+    // ponytail: the lock is held over the gateway's call (15 s at most), so a second Refund waits
+    // and then finds it refunded. Fine for an admin's button; a queue if refunds ever go in bulk.
+    await this.prisma.$transaction(
+      async (tx) => {
+        const found = await tx.onlinePayment.findFirst({ select: { id: true }, where: { id } });
 
-      if (!found) throw new NotFoundException('Payment not found.');
+        if (!found) throw new NotFoundException('Payment not found.');
 
-      await lockRow(tx, 'online_payments', id);
-      const now = new Date();
-      const payment = await tx.onlinePayment.findFirst({
-        select: {
-          amount: true,
-          hospitalId: true,
-          provider: true,
-          qrOrder: { select: { id: true } },
-        },
-        where: { id, ...refundOwed(now) },
-      });
-
-      if (!payment) {
-        throw new ConflictException(
-          'This payment is no longer owed back: a bill took it, or it is already marked refunded.',
-        );
-      }
-
-      await tx.onlinePayment.update({
-        data: { refundedAt: now, refundedBy: context.actorId ?? null },
-        where: { id },
-      });
-
-      if (payment.qrOrder) {
-        await tx.qrOrder.updateMany({
-          data: { status: QrOrderStatus.REFUNDED },
-          where: { id: payment.qrOrder.id, status: QrOrderStatus.PAID_NOT_BILLED },
+        await lockRow(tx, 'online_payments', id);
+        const now = new Date();
+        const payment = await tx.onlinePayment.findFirst({
+          select: {
+            amount: true,
+            hospitalId: true,
+            paidReference: true,
+            provider: true,
+            qrOrder: { select: { id: true } },
+          },
+          where: { id, ...refundOwed(now) },
         });
-      }
 
-      await this.auditLog.record(
-        {
-          action: 'STATUS_CHANGE',
-          actorId: context.actorId,
-          entityId: id,
-          entityName: 'online_payments',
-          hospitalId: payment.hospitalId,
-          ipAddress: context.ipAddress,
-          newValue: { refundedAt: now },
-          summary: `${payment.provider} payment of ${toNumber(payment.amount)} refunded to the guest`,
-        },
-        tx,
+        if (!payment) {
+          throw new ConflictException(
+            'This payment is no longer owed back: a bill took it, or it is already marked refunded.',
+          );
+        }
+
+        const refundId = send ? await this.sendRefund(tx, id, payment) : null;
+
+        await tx.onlinePayment.update({
+          data: { refundedAt: now, refundedBy: context.actorId ?? null },
+          where: { id },
+        });
+
+        if (payment.qrOrder) {
+          await tx.qrOrder.updateMany({
+            data: { status: QrOrderStatus.REFUNDED },
+            where: { id: payment.qrOrder.id, status: QrOrderStatus.PAID_NOT_BILLED },
+          });
+        }
+
+        await this.auditLog.record(
+          {
+            action: 'STATUS_CHANGE',
+            actorId: context.actorId,
+            entityId: id,
+            entityName: 'online_payments',
+            hospitalId: payment.hospitalId,
+            ipAddress: context.ipAddress,
+            newValue: { refundedAt: now, ...(refundId ? { refundId } : {}) },
+            summary: `${payment.provider} payment of ${toNumber(payment.amount)} refunded to the guest${refundId ? ` (${providerLabels[payment.provider]} refund ${refundId})` : ''}`,
+          },
+          tx,
+        );
+        // The gateway may take its 15 seconds inside this transaction.
+      },
+      { timeout: 30_000 },
+    );
+  }
+
+  /** The gateway that took the payment, on its location's account, sends it back. */
+  private async sendRefund(
+    tx: Prisma.TransactionClient,
+    id: string,
+    payment: {
+      amount: Prisma.Decimal;
+      hospitalId: string;
+      paidReference: string | null;
+      provider: OnlinePaymentProvider;
+    },
+  ) {
+    const gateway = (await providersAt(tx, this.config, payment.hospitalId)).get(payment.provider);
+    const label = providerLabels[payment.provider];
+
+    // Pine Labs (a card machine) is given back in cash (the user, 2026-12-10); a gateway the
+    // location no longer uses, in that gateway. Both by hand, then marked.
+    if (!gateway?.refund || !payment.paidReference) {
+      throw new BadRequestException(
+        payment.provider === 'PINELABS'
+          ? 'Pine Labs payments are refunded in cash. Give it back to the guest, then mark it refunded.'
+          : `${label} payments are not refunded from here. Refund it in ${label}, then mark it refunded.`,
       );
+    }
+
+    return gateway.refund({
+      amount: toNumber(payment.amount),
+      key: id,
+      paymentId: payment.paidReference,
     });
   }
 
@@ -475,6 +527,7 @@ export class OrderReportsService {
     return {
       items: rows.map((row) => ({
         ...row,
+        cancelRefusal: cancelRefusal(row, now),
         refusal: billRefusal({ ...row, onlinePaid: row.online }, now),
       })),
     };
@@ -560,5 +613,54 @@ export class OrderReportsService {
 
       return { id: amendment.id, orderId: id, ...after };
     });
+  }
+
+  /**
+   * Cancels a bill from Order amendments, with remarks: paid by hand or online alike (money taken
+   * online is then owed back, under Refunds). Within 48 hours, before its day is sent to the ERP
+   * or its shift approved; unlike the till, a closed day or an ended shift does not stop it.
+   */
+  async cancel(id: string, dto: CancelPosOrderDto, context: ActorContext) {
+    await this.prisma.$transaction(async (tx) => {
+      const found = await tx.restaurantOrder.findFirst({
+        select: countedSelect,
+        where: { id, source: OrderSource.COUNTER },
+      });
+
+      if (!found) throw new NotFoundException('Bill not found.');
+
+      const order = await lockBill(tx, found);
+      const current = await tx.restaurantOrder.findUniqueOrThrow({
+        select: { paymentMode: true, paymentReference: true, placedAt: true },
+        where: { id },
+      });
+      const { erpSent, shiftApproved } = await billFinality(tx, order);
+      const refusal = cancelRefusal(
+        { erpSent, placedAt: current.placedAt, shiftApproved, status: order.status },
+        new Date(),
+      );
+
+      if (refusal) throw new ConflictException(refusal);
+
+      const remarks = dto.reason.trim();
+      await this.pos.cancelLocked(tx, order, remarks, context);
+      await tx.orderAmendment.create({
+        data: {
+          amendedBy: context.actorId,
+          hospitalId: order.hospitalId,
+          newValue: { status: OrderStatus.CANCELLED },
+          oldValue: {
+            paymentMode: current.paymentMode,
+            paymentReference: current.paymentReference,
+            status: order.status,
+          },
+          orderId: id,
+          remarks,
+          type: OrderAmendmentType.CANCEL,
+        },
+      });
+    });
+
+    return this.pos.detail(id);
   }
 }

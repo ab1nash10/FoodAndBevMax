@@ -133,7 +133,7 @@ export const countedSelect = {
   status: true,
 } satisfies Prisma.RestaurantOrderSelect;
 
-type CountedBill = Prisma.RestaurantOrderGetPayload<{ select: typeof countedSelect }>;
+export type CountedBill = Prisma.RestaurantOrderGetPayload<{ select: typeof countedSelect }>;
 
 /**
  * Takes the locks a bill's money is counted under, in the order everything else takes them (the

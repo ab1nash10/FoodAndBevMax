@@ -8,8 +8,9 @@ import type { PrismaService } from '../common/prisma/prisma.service';
 import { OnlinePaymentsService } from './online-payments.service';
 import type { PosService } from './pos.service';
 
-// Fake Razorpay keys; fetch answers Razorpay's payment-link calls from `link` below.
-const config = new ConfigService({ RAZORPAY_KEY_ID: 'rzp_test_fake', RAZORPAY_KEY_SECRET: 'x' });
+// The server holds no gateway keys: the location's own (fake) ones are used. fetch answers
+// Razorpay's payment-link calls from `link` below.
+const config = new ConfigService({});
 let link: { payments?: unknown[]; status: string } = { status: 'created' };
 let cancelRefused = false;
 const urls: string[] = [];
@@ -75,14 +76,14 @@ const cardMachine = (extra: Partial<Machine> = {}): Machine => ({
 const plutusConfig = new ConfigService({ PINELABS_BASE_URL: 'https://plutus.example.test/V1' });
 
 // Stands in for Prisma's onlinePayment table and PosService's pricing.
-// The counter’s location: Razorpay picked, on the shared keys (none of its own).
+// The counter’s location: Razorpay picked, with its own keys.
 const location = {
   onlinePaymentOption: 'RAZORPAY' as 'NONE' | 'PAYU' | 'RAZORPAY',
   payuClientId: null,
   payuClientSecret: null,
   payuMerchantId: null,
-  razorpayKeyId: null,
-  razorpayKeySecret: null,
+  razorpayKeyId: 'rzp_test_fake',
+  razorpayKeySecret: 'x' as string | null,
 };
 
 /** A Pay later bill, as the till collects it: its total, location and whether still due. */
@@ -182,17 +183,39 @@ const dto = {
   provider: 'RAZORPAY' as const,
 };
 
-test('the cashier is offered only the gateway the counter’s location picked, if set up', async () => {
+test('the cashier is offered only the gateway the counter’s location picked, on its own keys', async () => {
   assert.deepEqual(await serviceWith().service.available('counter-1'), ['RAZORPAY']);
 
-  const { service } = serviceWith(105, new ConfigService({}));
-  assert.deepEqual(await service.available('counter-1'), []);
+  // Another gateway than the one picked is refused.
   await assert.rejects(
-    service.start(dto, {}),
+    serviceWith().service.start({ ...dto, provider: 'PAYU' }, {}),
     (error: unknown) =>
       error instanceof BadRequestException &&
-      error.message.startsWith('Razorpay is not set up for this location.'),
+      error.message.startsWith('PayU is not set up for this location.'),
   );
+
+  // Picked without its keys: still offered, so the cashier is told what is missing, and the
+  // money goes to no other account, whatever the server holds (the user, 2026-12-16).
+  location.razorpayKeySecret = null;
+  try {
+    const { payments, service } = serviceWith(
+      105,
+      new ConfigService({ RAZORPAY_KEY_ID: 'rzp_live_server', RAZORPAY_KEY_SECRET: 'server' }),
+    );
+    urls.length = 0;
+    assert.deepEqual(await service.available('counter-1'), ['RAZORPAY']);
+    await assert.rejects(
+      service.start(dto, {}),
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        error.message.startsWith(
+          'Razorpay is not set up for this location: its Razorpay key ID and key secret are not saved.',
+        ),
+    );
+    assert.deepEqual([urls, payments.length], [[], 0]);
+  } finally {
+    location.razorpayKeySecret = 'x';
+  }
 
   // A location on None offers no gateway, whatever the server has set up.
   location.onlinePaymentOption = 'NONE';

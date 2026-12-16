@@ -737,12 +737,11 @@ describe.skipIf(!databaseUrl)(
       ).toMatchObject({ isActive: false, isInvoicePrintEnabled: true });
       expect(await ids(`/pos-devices?hospitalId=${fx.hospitalA}&isActive=false`)).toContain(id);
 
-      // The code is unique per hospital; the host name across every hospital.
+      // The code is unique per hospital; a computer opens one POS device, at any hospital.
       expect(err(await h.api('POST', '/pos-devices', { ...body, hostName: undefined }))).toEqual([
         409,
         'POS device code already exists for this location',
       ]);
-      const cafe = String((await h.ok('GET', `/restaurants/${fx.restaurantA}`)).restaurantName);
       expect(
         err(
           await h.api('POST', '/pos-devices', {
@@ -752,7 +751,36 @@ describe.skipIf(!databaseUrl)(
             restaurantIds: [],
           }),
         ),
-      ).toEqual([409, `Host name int-${run} is already tagged to ${cafe} (POS device ${name})`]);
+      ).toEqual([
+        409,
+        `int-${run} is already on POS device ${name}. A computer can open only one POS device: remove it there first, or use another computer.`,
+      ]);
+      // Users' computers count too, whoever the user, in any case and with a domain.
+      const taken = (computer: string, device: string) => [
+        409,
+        `${computer} is already on POS device ${device}. A computer can open only one POS device: remove it there first, or use another computer.`,
+      ];
+      const tillOf = (code: string, extra: Body) =>
+        h.api('POST', '/pos-devices', {
+          code: `${code}-${run}`,
+          hospitalId: fx.hospitalB,
+          name: `${code} till ${run}`,
+          ...extra,
+        });
+      expect(
+        err(
+          await tillOf('PC1', {
+            users: [{ hostName: `INT-${run}.maxhealthcare.com`, userId: h.superAdmin.id }],
+          }),
+        ),
+      ).toEqual(taken(`INT-${run}.maxhealthcare.com`, name));
+      const shared = await tillOf('PC2', {
+        users: [{ hostName: `INT-PC-${run}`, userId: h.superAdmin.id }],
+      });
+      expect(shared.status).toBe(201);
+      expect(err(await tillOf('PC3', { hostName: `int-pc-${run}` }))).toEqual(
+        taken(`int-pc-${run}`, String(shared.data.name)),
+      );
       expect(
         (
           await h.api('POST', '/pos-devices', {
@@ -820,7 +848,10 @@ describe.skipIf(!databaseUrl)(
         hospitalId: fx.hospitalA,
         isDefault: true,
         name: `Int EDC One ${run}`,
+        // The terminal Pine Labs pushes bills to (zero-click).
+        pinelabClientId: '4296453',
         pinelabSecurityToken: 'secret-token-1234',
+        pinelabStoreId: '1501344',
         posDeviceId: device,
         primaryUpi: 'PHONEPE',
         serialNumber: '12345',
@@ -832,7 +863,9 @@ describe.skipIf(!databaseUrl)(
         hasPinelabSecurityToken: true,
         isActive: true,
         isDefault: true,
+        pinelabClientId: '4296453',
         pinelabSecurityToken: '••••1234',
+        pinelabStoreId: '1501344',
         posDeviceId: device,
         primaryUpi: 'PHONEPE',
         serialNumber: '12345',

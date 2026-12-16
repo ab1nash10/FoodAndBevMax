@@ -58,7 +58,12 @@ const menu = (id: string, overrides: Record<string, unknown> = {}) => ({
   isAvailable: true,
   isDiscountable: true,
   isGstInclusive: true,
-  item: { hsnCode: null as string | null, itemName: id[0]!.toUpperCase() + id.slice(1) },
+  // Cooked to order (Live): sold freely unless the counter keeps stock of it.
+  item: {
+    hsnCode: null as string | null,
+    itemName: id[0]!.toUpperCase() + id.slice(1),
+    itemType: 'LIVE' as string,
+  },
   itemId: `item-${id}`,
   menuItemCode: id.toUpperCase(),
   price: decimal(60) as Prisma.Decimal | null,
@@ -71,11 +76,12 @@ const menus = [
   menu('samosa'),
   menu('chai', {
     isDiscountable: false,
-    item: { hsnCode: ' 0902 ', itemName: 'Chai' },
+    item: { hsnCode: ' 0902 ', itemName: 'Chai', itemType: 'LIVE' },
     price: decimal(20),
     serveAt: 'COUNTER',
   }),
   menu('soup', { price: decimal(100), roomPrice: decimal(150), serveAt: 'ROOM' }),
+  menu('roll', { item: { hsnCode: null, itemName: 'Roll', itemType: 'READYMADE' } }),
 ];
 
 interface Balance {
@@ -239,14 +245,14 @@ function serviceWith(
       ],
     },
     hospital: {
-      // The counter's location picked Razorpay, on the shared keys (`config`).
+      // The counter's location picked Razorpay, with its own keys.
       findFirst: () => ({
         onlinePaymentOption: 'RAZORPAY',
         payuClientId: null,
         payuClientSecret: null,
         payuMerchantId: null,
-        razorpayKeyId: null,
-        razorpayKeySecret: null,
+        razorpayKeyId: 'rzp_test_fake',
+        razorpayKeySecret: 'x',
       }),
       update: ({ data }: { data: Record<string, unknown> }) => {
         if (data.ihcSequence) {
@@ -454,7 +460,10 @@ function serviceWith(
   };
 }
 
-const cashier = { actorId: 'cashier-1', permissions: ['POS_ORDER_CREATE'] };
+const cashier = {
+  actorId: 'cashier-1',
+  permissions: ['POS_ORDER_CREATE', 'POS_COUNTER_ORDER', 'POS_TABLE_ORDER'],
+};
 const bill = (overrides: Partial<CreatePosOrderDto> = {}): CreatePosOrderDto => ({
   channel: 'COUNTER',
   clientOrderId: 'till-1',
@@ -477,6 +486,26 @@ test('room orders and complimentary meals need their own permissions', async () 
   await assert.rejects(
     service.createOrder(bill({ isComplimentary: true }), cashier),
     ForbiddenException,
+  );
+  assert.equal(orders.length, 0);
+});
+
+test('counter and table orders need their own access too, per person', async () => {
+  const { orders, service } = serviceWith();
+  const only = (code: string) => ({
+    actorId: 'cashier-1',
+    permissions: ['POS_ORDER_CREATE', code],
+  });
+  const refusedWith = (message: string) => (error: unknown) =>
+    error instanceof ForbiddenException && error.message === message;
+
+  await assert.rejects(
+    service.createOrder(bill(), only('POS_ROOM_ORDER')),
+    refusedWith('You do not have access to bill counter orders.'),
+  );
+  await assert.rejects(
+    service.createOrder(bill({ channel: 'TABLE', tableName: 'T1' }), only('POS_COUNTER_ORDER')),
+    refusedWith('You do not have access to bill table orders.'),
   );
   assert.equal(orders.length, 0);
 });
@@ -739,7 +768,10 @@ test('a complimentary meal checks the employee but takes no discount and no paym
       },
     ],
   });
-  const approver = { ...cashier, permissions: ['POS_COMPLIMENTARY_APPROVE'] };
+  const approver = {
+    ...cashier,
+    permissions: [...cashier.permissions, 'POS_COMPLIMENTARY_APPROVE'],
+  };
 
   const made = await service.createOrder(
     bill({
@@ -857,6 +889,32 @@ test('no online payment opens for what the counter cannot sell: the guest is tol
     { guest: true },
   );
   assert.ok(chai.totals.grandTotal > 0);
+});
+
+// The user, 2026-12-10: at the till every item but a Live one is counted. 2026-12-15: guests'
+// QR and kiosk orders too ("for inventory it should be the ready-made items").
+test('a Readymade item sells only from counter stock, at the till and for a guest', async () => {
+  const { service } = serviceWith();
+  const atCounter = await service.findCounter('counter-1');
+  const roll = { channel: 'COUNTER' as const, lines: [{ menuId: 'roll', quantity: 1 }] };
+  const noStock = (error: unknown) =>
+    error instanceof BadRequestException && error.message.startsWith('Only 0 of Roll left');
+  // A guest is told in their own words.
+  const soldOut = (error: unknown) =>
+    error instanceof BadRequestException &&
+    error.message === 'Roll is sold out right now. Please take it off your order.';
+
+  await assert.rejects(service.quoteBill(atCounter, roll), noStock);
+  await assert.rejects(service.createOrder(bill({ lines: roll.lines }), cashier), noStock);
+
+  await assert.rejects(service.quoteBill(atCounter, roll, { guest: true }), soldOut);
+  await assert.rejects(
+    service.createOrder(bill({ clientOrderId: 'qr-1', lines: roll.lines, paymentMode: 'UPI' }), {
+      actorId: undefined,
+      permissions: ['POS_COUNTER_ORDER'],
+    }),
+    noStock,
+  );
 });
 
 test('a batch owed back to the vendor is on hold: the bill takes the other batches', async () => {
@@ -1065,10 +1123,8 @@ test('a bill paid by UPI on the Pine Labs machine is a UPI bill', async () => {
 });
 
 test('where the till takes UPI or cards through a provider, a typed reference is not proof', async () => {
-  const razorpay = new ConfigService({
-    RAZORPAY_KEY_ID: 'rzp_test_fake',
-    RAZORPAY_KEY_SECRET: 'x',
-  });
+  // Razorpay is on the location itself (its own keys); the server holds none.
+  const razorpay = new ConfigService({});
   const plutus = new ConfigService({ PINELABS_BASE_URL: 'https://plutus.example.test/V1' });
   const machine = {
     createdAt: new Date('2026-10-01'),
@@ -1345,6 +1401,8 @@ function tillService() {
     { id: 'c3', posDeviceId: null as string | null, restaurantId: 'elsewhere' },
   ];
   const device = {
+    // Its default hostname: opens it for a user at its locations whom no admin listed.
+    hostName: 'SKT-CAFE-DESK',
     id: 'device-1',
     // Its print switches: the KOT prints by itself once a bill is paid, the bill does not.
     isInvoicePrintEnabled: false,
@@ -1402,9 +1460,22 @@ function tillService() {
       update: () => {
         device.tillKeyVersion += 1;
       },
-      // The user's locations' live devices that list them (one here), with only their own row.
-      findMany: ({ where }: { where: { users: { some: { userId: string } } } }) => {
-        const mine = device.users.filter((row) => row.userId === where.users.some.userId);
+      // The user's locations' live devices that list them (one here), with only their own row;
+      // or, by a default hostname's start, those that do not list them.
+      findMany: ({
+        where,
+      }: {
+        where: {
+          hostName?: { startsWith: string };
+          users: { none?: { userId: string }; some?: { userId: string } };
+        };
+      }) => {
+        if (where.hostName) {
+          const listed = device.users.some((row) => row.userId === where.users.none?.userId);
+          const named = device.hostName.toLowerCase().startsWith(where.hostName.startsWith);
+          return named && !listed ? [device] : [];
+        }
+        const mine = device.users.filter((row) => row.userId === where.users.some?.userId);
         return mine.length ? [{ ...device, users: mine }] : [];
       },
       // By a till key: honours the filters the real query applies to what an admin deleted.
@@ -1425,6 +1496,11 @@ function tillService() {
       },
     },
     posDeviceUser: {
+      create: ({ data }: { data: { hostName: string; userId: string } }) => {
+        const row = { ...data, id: `row-${device.users.length + 1}`, tillKeyHash: null };
+        device.users.push(row);
+        return row;
+      },
       // A set-up writes its row's key only at the version it was made with; a revoke clears all.
       updateMany: ({
         data,
@@ -1492,7 +1568,7 @@ test('only a user listed on a POS device, typing their own computer’s name, ma
   // Another computer's name is refused, without naming the one that would have worked.
   const refused = (error: unknown) =>
     error instanceof BadRequestException &&
-    /not listed with this computer’s name/.test(error.message) &&
+    /No POS device at your locations opens on this computer’s name/.test(error.message) &&
     !/MAX-SKT-POS-01/i.test(error.message);
   await assert.rejects(service.enrollTill('HO-LAP-1651', admin), refused);
   // Someone not listed is refused even with the right name, and is no till in this browser.
@@ -1513,6 +1589,27 @@ test('only a user listed on a POS device, typing their own computer’s name, ma
   );
   assert.equal(await access(tillKey, 'cashier-2'), 'Saket Cafe Till');
   assert.equal(await access(tillKey, 'admin-1'), 'Saket Cafe Till', 'the first user keeps it');
+});
+
+test('a user no admin listed opens a POS device on its default hostname, and is listed with it from then on', async () => {
+  const { device, service } = tillService();
+  const cashier = { actorId: 'cashier-9' };
+
+  // Any case, with or without the domain, as Windows shows it.
+  const { tillKey } = await service.enrollTill(' skt-cafe-desk.Maxhealthcare.com ', cashier);
+  assert.deepEqual(
+    device.users.filter((row) => row.userId === 'cashier-9').map((row) => row.hostName),
+    ['SKT-CAFE-DESK'],
+    'added to the device with its default hostname, so admins see them on it',
+  );
+  assert.equal((await service.tillAccess(tillKey, 'cashier-9')).till, 'Saket Cafe Till');
+
+  // Again: the same key, still one row.
+  assert.equal((await service.enrollTill('SKT-CAFE-DESK', cashier)).tillKey, tillKey);
+  assert.equal(device.users.filter((row) => row.userId === 'cashier-9').length, 1);
+
+  // A user an admin listed with another computer opens it only from that one.
+  await assert.rejects(service.enrollTill('SKT-CAFE-DESK', admin), BadRequestException);
 });
 
 test('a till’s key is looked up once every few seconds, and a revoked till is refused at once', async () => {
@@ -1820,7 +1917,10 @@ test('a complimentary meal takes no gateway payment either', async () => {
       },
     ],
   });
-  const approver = { ...cashier, permissions: ['POS_COMPLIMENTARY_APPROVE'] };
+  const approver = {
+    ...cashier,
+    permissions: [...cashier.permissions, 'POS_COMPLIMENTARY_APPROVE'],
+  };
 
   await assert.rejects(
     service.createOrder(

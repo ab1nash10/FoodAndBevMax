@@ -49,7 +49,7 @@ export class GrnsRepository {
     }: {
       actorId?: string;
       batchNumber: string;
-      expiryDate: Date;
+      expiryDate: Date | null;
       hospitalId: string;
       itemId: string;
       locationId: string;

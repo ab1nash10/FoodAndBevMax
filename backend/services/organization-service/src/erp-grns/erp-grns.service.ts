@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { getAllowedHospitalIds } from '@aahar/auth';
 import { logger } from '@aahar/logging';
 import {
   BadRequestException,
@@ -38,6 +39,10 @@ import {
   type CloseReason,
   type ErpGrnRowDto,
   type ErpStockQueryDto,
+  type FillGrnRowDto,
+  KEY_GRN_FIELDS,
+  OPTIONAL_GRN_FIELDS,
+  type OptionalGrnField,
   type ListGrnEntriesQueryDto,
   type ListGrnRefusalsQueryDto,
 } from './dto/erp-grn.dto';
@@ -85,7 +90,31 @@ function grnStatus(rows: Entry[]): GrnEntryStatus {
 }
 
 /** A text field the ERP sent, or undefined if it left it out or blank. */
-const filled = (value?: string) => value?.trim() || undefined;
+const filled = (value?: string | null) => value?.trim() || undefined;
+
+/** The ERP's own "no batch", and a row's batch when it left it out. */
+const NO_BATCH = '*';
+const batchOf = (row: { batch?: string }) => filled(row.batch) ?? NO_BATCH;
+
+/** What the store may fill in on a received row: the ERP field and its column. */
+const FILLABLE = [
+  ['UOM', 'uom'],
+  ['HSN No', 'hsnCode'],
+  ['Unit Rate', 'unitRate'],
+  ['MRP', 'mrp'],
+  ['Tax Rate', 'taxRate'],
+  ['Discount/Extra Charges', 'discount'],
+  ['Total Value', 'totalValue'],
+  ['issued_by', 'issuedBy'],
+  ['purchase_order', 'purchaseOrder'],
+  ['requisition', 'requisitionNumber'],
+  ['supplier', 'vendorCode'],
+  ['batch', 'batchNumber'],
+  ['expiry_date', 'expiryDate'],
+] as const satisfies ReadonlyArray<readonly [keyof FillGrnRowDto, keyof Entry]>;
+
+/** The audit log wants an id; the settings are one row with none of its own. */
+const SETTINGS_ENTITY_ID = '00000000-0000-0000-0000-000000000001';
 
 /** The ERP's time; without a zone ("2026-10-26 15:50:00") it is India time. */
 export function indiaTime(value: string): Date {
@@ -170,10 +199,15 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
    * Checks every row, saves the request's rows and moves their stock, all or nothing. The same
    * grn_No again adds its rows to that GRN, each moving stock by its own flag (so a resent
    * request moves stock again). A field the ERP leaves out that AAHAR knows (the item's name and
-   * HSN code) is filled in from the Item master. A refused GRN is kept, with why, for the store
-   * team.
+   * HSN code) is filled in from the Item master; the other optional ones default (goods in,
+   * batch "*", no expiry, dated when it came) or stay blank. A refused GRN is kept, with why, for
+   * the store team, unless they are the ones sending it (`keepRefusal` false).
    */
-  async receive(rows: ErpGrnRowDto[], ipAddress?: string) {
+  async receive(
+    rows: ErpGrnRowDto[],
+    ipAddress?: string,
+    { actorId, keepRefusal = true }: { actorId?: string; keepRefusal?: boolean } = {},
+  ) {
     if (rows.length === 0) {
       throw new BadRequestException('Send the GRN as a JSON array with at least one row');
     }
@@ -182,12 +216,24 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
       throw new BadRequestException(`A GRN can have at most ${MAX_ROWS} rows`);
     }
 
-    const grnNumber = rows[0]!.grn_No.trim();
-    const location = rows[0]!.location.trim();
+    const grnNumber = rows[0]!.grn_No?.trim() ?? '';
+    const location = rows[0]!.location?.trim() ?? '';
     let hospitalId: string | undefined;
 
     try {
-      if (rows.some((row) => row.grn_No.trim() !== grnNumber)) {
+      // The four stock cannot move without, and what a Super Admin made required: named per row.
+      const needed = [...KEY_GRN_FIELDS, ...(await this.requiredFields())];
+      const missing = rows.flatMap((row, index) =>
+        needed
+          .filter((field) => (row[field] ?? '').toString().trim() === '')
+          .map((field) => `Row ${index + 1} has no ${field}`),
+      );
+
+      if (missing.length > 0) {
+        throw unprocessable(grnNumber, missing);
+      }
+
+      if (rows.some((row) => row.grn_No!.trim() !== grnNumber)) {
         throw unprocessable(grnNumber, [
           'Every row must have the same grn_No: send one GRN at a time',
         ]);
@@ -195,16 +241,23 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
 
       const problems: string[] = [];
 
-      if (rows.some((row) => row.location.trim().toLowerCase() !== location.toLowerCase())) {
+      if (rows.some((row) => row.location!.trim().toLowerCase() !== location.toLowerCase())) {
         problems.push('Every row of a GRN must have the same location');
       }
 
       const { hospital, items, store } = await this.resolveCodes(
         location,
-        rows.map((row) => row.part_item_code),
+        rows.map((row) => row.part_item_code!),
         problems,
       );
       hospitalId = hospital?.id;
+      // A portal user (fixing a refused GRN) receives only into their own locations; the ERP's
+      // own call has no user and no limit.
+      const allowed = getAllowedHospitalIds();
+
+      if (hospital && allowed && !allowed.includes(hospital.id)) {
+        problems.push(`Location ${location} is not one of yours`);
+      }
 
       if (problems.length > 0 || !hospital || !store) {
         throw unprocessable(grnNumber, problems);
@@ -212,10 +265,15 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
 
       // Goods in that have already expired cannot go into stock: refused in the reply.
       const expired = rows
-        .filter((row) => row.flag === 0 && isExpiredForAcceptance(toDateOnly(row.expiry_date)))
+        .filter(
+          (row) =>
+            (row.flag ?? 0) === 0 &&
+            row.expiry_date &&
+            isExpiredForAcceptance(toDateOnly(row.expiry_date)),
+        )
         .map(
           (row) =>
-            `Batch ${row.batch.trim()} of item ${items.get(code(row.part_item_code))!.itemCode} has expired and cannot be received`,
+            `Batch ${batchOf(row)} of item ${items.get(code(row.part_item_code!))!.itemCode} has expired and cannot be received`,
         );
       if (expired.length > 0) {
         throw unprocessable(grnNumber, [...new Set(expired)]);
@@ -223,14 +281,15 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
 
       // AAHAR's number for this request, kept on each of its rows and given back to the ERP.
       const transactionNumber = randomUUID();
+      const now = new Date();
       const data = rows.map((row) => {
-        const item = items.get(code(row.part_item_code))!;
+        const item = items.get(code(row.part_item_code!))!;
 
         return {
-          batchNumber: row.batch.trim(),
-          discount: row['Discount/Extra Charges'],
-          expiryDate: toDateOnly(row.expiry_date),
-          flag: row.flag,
+          batchNumber: batchOf(row),
+          discount: row['Discount/Extra Charges'] ?? null,
+          expiryDate: row.expiry_date ? toDateOnly(row.expiry_date) : null,
+          flag: row.flag ?? 0,
           grnNumber,
           hospitalCode: hospital.hospitalCode,
           hospitalId: hospital.id,
@@ -239,17 +298,17 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
           itemCode: item.itemCode,
           itemId: item.id,
           itemName: filled(row.item_name) ?? item.itemName,
-          mrp: row.MRP,
+          mrp: row.MRP ?? null,
           purchaseOrder: filled(row.purchase_order),
           requisitionNumber: filled(row.requisition),
-          sentQty: row.transaction_qty,
+          sentQty: row.transaction_qty!,
           storeCode: store.storeCode,
           storeId: store.id,
           taxRate: filled(row['Tax Rate']),
-          totalValue: row['Total Value'],
-          transactionDate: indiaTime(row.date),
+          totalValue: row['Total Value'] ?? null,
+          transactionDate: row.date ? indiaTime(row.date) : now,
           transactionNumber,
-          unitRate: row['Unit Rate'],
+          unitRate: row['Unit Rate'] ?? null,
           uom: filled(row.UOM),
           vendorCode: filled(row.supplier),
         };
@@ -270,11 +329,12 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
           data: data.map((row) => ({ ...row, rerunActive })),
           select: { id: true },
         });
-        await this.settle(tx, grnNumber, undefined, { transactionNumber });
+        await this.settle(tx, grnNumber, actorId, { transactionNumber });
 
         await this.auditLog.record(
           {
             action: 'ERP_GRN_RECEIVE',
+            actorId,
             entityId: first!.id,
             entityName: 'grn_entries',
             hospitalId: hospital.id,
@@ -301,7 +361,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
 
       return { shortfalls: owed.map(toShortfall), transactionNumber };
     } catch (error) {
-      if (error instanceof UnprocessableEntityException) {
+      if (error instanceof UnprocessableEntityException && keepRefusal) {
         await this.keepRefusal(grnNumber, location, hospitalId, rows, error);
       }
 
@@ -576,7 +636,14 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
     await tx.grnEntry.updateMany({ data: { status: grnStatus(after) }, where: { grnNumber } });
   }
 
-  private async putIn(tx: Tx, row: Entry, quantity: number, now: Date, actorId?: string) {
+  private async putIn(
+    tx: Tx,
+    row: Entry,
+    quantity: number,
+    now: Date,
+    actorId?: string,
+    transactionType?: StockTransactionType,
+  ) {
     const balance = await this.grns.upsertStockBalance(
       {
         actorId,
@@ -596,6 +663,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
       { balanceAfter: toNumber(balance.availableQty), expiryDate: row.expiryDate, qtyIn: quantity },
       now,
       actorId,
+      transactionType,
     );
 
     return quantity;
@@ -620,8 +688,8 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
       })
     ).sort(
       (a, b) =>
-        Number(b.expiryDate?.getTime() === row.expiryDate.getTime()) -
-        Number(a.expiryDate?.getTime() === row.expiryDate.getTime()),
+        Number(sameDay(b.expiryDate, row.expiryDate)) -
+        Number(sameDay(a.expiryDate, row.expiryDate)),
     );
     let taken = 0;
 
@@ -666,9 +734,12 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
   private async ledger(
     tx: Tx,
     row: Entry,
-    movement: { balanceAfter: number; expiryDate: Date; qtyIn?: number; qtyOut?: number },
+    movement: { balanceAfter: number; expiryDate: Date | null; qtyIn?: number; qtyOut?: number },
     now: Date,
     actorId?: string,
+    transactionType: StockTransactionType = movement.qtyOut
+      ? StockTransactionType.GRN_RETURN_OUT
+      : StockTransactionType.GRN_IN,
   ) {
     await tx.stockLedger.create({
       data: {
@@ -685,9 +756,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
         referenceType: StockReferenceType.GRN_ENTRY,
         remarks: `ERP GRN ${row.grnNumber}`,
         transactionDateTime: now,
-        transactionType: movement.qtyOut
-          ? StockTransactionType.GRN_RETURN_OUT
-          : StockTransactionType.GRN_IN,
+        transactionType,
         updatedBy: actorId,
       },
     });
@@ -846,7 +915,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
 
       if (dated.length === 0) {
         throw new BadRequestException(
-          `Batch ${read.batch} expires on ${indiaDate(ofBatch[0]!.expiryDate.toISOString())} on GRN ${grnNumber}, but the pack says ${packExpiry(read)}. Ask the ERP team to correct the GRN.`,
+          `Batch ${read.batch} expires on ${indiaDate(ofBatch[0]!.expiryDate!.toISOString())} on GRN ${grnNumber}, but the pack says ${packExpiry(read)}. Ask the ERP team to correct the GRN.`,
         );
       }
 
@@ -1015,10 +1084,25 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
       }),
       this.prisma.erpGrnRefusal.count({ where }),
     ]);
+    const fixers = new Map(
+      (
+        await this.prisma.user.findMany({
+          select: { id: true, name: true },
+          where: { id: { in: refusals.flatMap((refusal) => refusal.fixedBy ?? []) } },
+        })
+      ).map((user) => [user.id, user.name]),
+    );
 
     return {
       items: refusals.map((refusal) => ({
         errors: refusal.errors,
+        // Fixed and received from ERP GRN errors: when, by whom, and the request it became.
+        fixed_at: refusal.transactionNumber ? refusal.fixedAt : null,
+        fixed_by:
+          refusal.transactionNumber && refusal.fixedBy
+            ? (fixers.get(refusal.fixedBy) ?? null)
+            : null,
+        transaction_number: refusal.transactionNumber,
         grn_No: refusal.grnNumber,
         hospital_id: refusal.hospitalId,
         id: refusal.id,
@@ -1043,6 +1127,228 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
     return toGrnResponse(
       await this.findGrn(this.prisma, byTransaction?.grnNumber ?? grnNumberOrTransaction),
     );
+  }
+
+  /** The optional fields a Super Admin made required, in the ERP sample's order. */
+  async requiredFields(): Promise<OptionalGrnField[]> {
+    const setting = await this.prisma.erpGrnSetting.findUnique({ where: { id: 1 } });
+    const chosen = new Set(setting?.requiredFields ?? []);
+
+    return OPTIONAL_GRN_FIELDS.filter((field) => chosen.has(field));
+  }
+
+  async saveRequiredFields(requiredFields: OptionalGrnField[], context: ActorContext) {
+    const before = await this.requiredFields();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.erpGrnSetting.upsert({
+        create: { id: 1, requiredFields, updatedBy: context.actorId },
+        update: { requiredFields, updatedBy: context.actorId },
+        where: { id: 1 },
+      });
+      await this.auditLog.record(
+        {
+          action: 'ERP_GRN_SETTINGS',
+          actorId: context.actorId,
+          entityId: SETTINGS_ENTITY_ID,
+          entityName: 'erp_grn_settings',
+          ipAddress: context.ipAddress,
+          newValue: { requiredFields },
+          oldValue: { requiredFields: before },
+        },
+        tx,
+      );
+    });
+
+    return { requiredFields: await this.requiredFields() };
+  }
+
+  /**
+   * Fills in what the ERP left blank on a received row (the user, 2026-12-09); what it sent
+   * stays as sent. Batch and expiry only on goods in the storeman has not scanned yet: what the
+   * row brought in moves from the old batch to the new one, so it must all still be there.
+   */
+  async fillRow(grnNumber: string, rowId: string, body: FillGrnRowDto, context: ActorContext) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      await lockGrn(tx, grnNumber);
+      const row = (await this.findGrn(tx, grnNumber)).find((each) => each.id === rowId);
+
+      if (!row) {
+        throw new NotFoundException(`GRN ${grnNumber} has no such row`);
+      }
+
+      const given = FILLABLE.filter(([field]) => body[field] !== undefined);
+
+      if (given.length === 0) {
+        throw new BadRequestException('Fill in at least one field');
+      }
+
+      const blank = (field: keyof FillGrnRowDto, column: keyof Entry) =>
+        field === 'batch' ? row.batchNumber === NO_BATCH : row[column] === null;
+      const sent = given.filter(([field, column]) => !blank(field, column));
+
+      if (sent.length > 0) {
+        throw new ConflictException(
+          `The ERP sent ${sent.map(([field]) => field).join(', ')}: it stays as sent`,
+        );
+      }
+
+      const rekey = body.batch !== undefined || body.expiry_date !== undefined;
+
+      if (rekey && (row.flag !== 0 || row.scannedAt)) {
+        throw new ConflictException(
+          'Batch and expiry can be filled in only on goods in not yet scanned in',
+        );
+      }
+
+      const expiryDate = body.expiry_date ? toDateOnly(body.expiry_date) : row.expiryDate;
+
+      if (body.expiry_date && isExpiredForAcceptance(expiryDate)) {
+        throw new BadRequestException(
+          `${indiaDate(body.expiry_date.slice(0, 10))} has passed: an expired batch cannot be received`,
+        );
+      }
+
+      const now = new Date();
+      const moved = toNumber(row.acceptedQty ?? 0);
+
+      if (rekey && moved > 0) {
+        await this.takeWhole(tx, row, moved, now, context.actorId);
+      }
+
+      const updated = await tx.grnEntry.update({
+        data: Object.fromEntries(
+          given.map(([field, column]) => {
+            const value = body[field]!;
+
+            return [
+              column,
+              field === 'expiry_date'
+                ? expiryDate
+                : typeof value === 'string'
+                  ? value.trim()
+                  : value,
+            ];
+          }),
+        ),
+        include: entryInclude,
+        where: { id: row.id },
+      });
+
+      if (rekey && moved > 0) {
+        await this.putIn(
+          tx,
+          updated,
+          moved,
+          now,
+          context.actorId,
+          StockTransactionType.GRN_BATCH_FIX_IN,
+        );
+      }
+
+      await this.audit(tx, grnNumber, 'ERP_GRN_FILL', context, {
+        filled: Object.fromEntries(given.map(([field]) => [field, body[field]])),
+        rowId,
+      });
+
+      return {
+        batch: { batchNumber: updated.batchNumber, itemId: row.itemId, storeId: row.storeId },
+        grn: toGrnResponse(await this.findGrn(tx, grnNumber)),
+      };
+    });
+
+    // The real batch may be what a waiting reverse is waiting for.
+    if (body.batch !== undefined) {
+      await this.arrivals.arrived([result.batch]);
+    }
+
+    return result.grn;
+  }
+
+  /** Takes all `quantity` of the row's batch out of the Main Store, or refuses. */
+  private async takeWhole(tx: Tx, row: Entry, quantity: number, now: Date, actorId?: string) {
+    const balance = await tx.stockBalance.findFirst({
+      select: { id: true },
+      where: {
+        batchNumber: row.batchNumber,
+        businessDate: null,
+        deletedAt: null,
+        expiryDate: row.expiryDate,
+        hospitalId: row.hospitalId,
+        itemId: row.itemId,
+        itemType: ItemType.MRP,
+        locationId: row.storeId,
+        locationType: InventoryLocationType.STORE,
+      },
+    });
+    const { count } = balance
+      ? await tx.stockBalance.updateMany({
+          data: { availableQty: { decrement: quantity }, lastUpdatedOn: now, updatedBy: actorId },
+          where: { availableQty: { gte: quantity }, id: balance.id },
+        })
+      : { count: 0 };
+
+    if (count === 0) {
+      throw new ConflictException(
+        `Not all ${quantity} of batch ${row.batchNumber} is still in the Main Store, so its batch and expiry cannot change`,
+      );
+    }
+
+    const after = await tx.stockBalance.findUniqueOrThrow({
+      select: { availableQty: true },
+      where: { id: balance!.id },
+    });
+    await this.ledger(
+      tx,
+      row,
+      {
+        balanceAfter: toNumber(after.availableQty),
+        expiryDate: row.expiryDate,
+        qtyOut: quantity,
+      },
+      now,
+      actorId,
+      StockTransactionType.GRN_BATCH_FIX_OUT,
+    );
+  }
+
+  /**
+   * Receives a refused GRN the store team fixed on ERP GRN errors: the same checks as the ERP's
+   * own call, into their own locations only. Claimed first, so two people fixing it at once
+   * receive it once; a refusal again leaves it unfixed, with nothing new on the list.
+   */
+  async receiveRefusal(id: string, rows: ErpGrnRowDto[], context: ActorContext) {
+    if (!(await this.prisma.erpGrnRefusal.findFirst({ select: { id: true }, where: { id } }))) {
+      throw new NotFoundException('GRN error not found');
+    }
+
+    const { count } = await this.prisma.erpGrnRefusal.updateMany({
+      data: { fixedAt: new Date(), fixedBy: context.actorId },
+      where: { fixedAt: null, id },
+    });
+
+    if (count === 0) {
+      throw new ConflictException('This GRN has already been fixed and received');
+    }
+
+    try {
+      const result = await this.receive(rows, context.ipAddress, {
+        actorId: context.actorId,
+        keepRefusal: false,
+      });
+      await this.prisma.erpGrnRefusal.update({
+        data: { transactionNumber: result.transactionNumber },
+        where: { id },
+      });
+
+      return result;
+    } catch (error) {
+      await this.prisma.erpGrnRefusal.update({
+        data: { fixedAt: null, fixedBy: null },
+        where: { id },
+      });
+      throw error;
+    }
   }
 
   /** Every batch of the GRN; a portal user only finds their own hospitals' GRNs. */
@@ -1167,6 +1473,10 @@ function unprocessable(grnNumber: string, errors: string[]) {
 
 const amount = (value: Prisma.Decimal | null) => (value === null ? null : toNumber(value));
 
+/** Two expiries are the same day, or both none. */
+const sameDay = (a: Date | null, b: Date | null) =>
+  (a?.getTime() ?? null) === (b?.getTime() ?? null);
+
 /** dd/mm/yyyy from YYYY-MM-DD. */
 const indiaDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
@@ -1177,13 +1487,12 @@ const packExpiry = (read: ScanRead) =>
     : indiaDate(read.expiry!);
 
 /** A batch's expiry agrees with the pack's (any day of the month for a month-only pack). */
-function sameExpiry(expiryDate: Date, read: ScanRead) {
+function sameExpiry(expiryDate: Date | null, read: ScanRead) {
+  // A batch the GRN gives no expiry for takes the pack's word.
+  if (!expiryDate || !read.expiry) return true;
   const iso = expiryDate.toISOString().slice(0, 10);
 
-  return (
-    !read.expiry ||
-    (read.expiryMonthOnly ? iso.slice(0, 7) === read.expiry.slice(0, 7) : iso === read.expiry)
-  );
+  return read.expiryMonthOnly ? iso.slice(0, 7) === read.expiry.slice(0, 7) : iso === read.expiry;
 }
 
 /** One row as the ERP sent it, in its own field names, with what moved and what still waits. */
@@ -1199,7 +1508,7 @@ function toRow(row: Entry) {
     accepted_qty: toNumber(row.acceptedQty ?? 0),
     batch: row.batchNumber,
     date: row.transactionDate,
-    expiry_date: row.expiryDate.toISOString().slice(0, 10),
+    expiry_date: row.expiryDate?.toISOString().slice(0, 10) ?? null,
     flag: row.flag,
     grn_No: row.grnNumber,
     issued_by: row.issuedBy,

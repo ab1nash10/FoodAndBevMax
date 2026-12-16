@@ -1,26 +1,42 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { test } from 'vitest';
-import { locationProviders, paymentProviders, pinelabs } from './online-payment-providers';
+import { locationProviders, pinelabs, type LocationPaymentKeys } from './online-payment-providers';
 
-// Fake keys only: no call leaves the test, fetch answers from `answer`.
-const razorpayKeys = { RAZORPAY_KEY_ID: 'rzp_test_fake', RAZORPAY_KEY_SECRET: 'fake-secret' };
-const payuKeys = {
-  PAYU_BASE_URL: 'https://payu.example.test',
-  PAYU_CLIENT_ID: 'payu-client',
-  PAYU_CLIENT_SECRET: 'payu-secret',
-  PAYU_MERCHANT_ID: 'merchant-1',
-  PAYU_TOKEN_URL: 'https://payu.example.test/oauth/token',
+// Fake keys only: no call leaves the test, fetch answers from `answer`. The keys are the
+// location's own: there is no shared server account (the user, 2026-12-16).
+const noKeys = {
+  payuClientId: null,
+  payuClientSecret: null,
+  payuMerchantId: null,
+  razorpayKeyId: null,
+  razorpayKeySecret: null,
 };
-/** PayU's other API: the merchant key and salt sign each call (no sign-in step). */
-const payuInvoiceKeys = {
+const razorpaySite = {
+  ...noKeys,
+  onlinePaymentOption: 'RAZORPAY' as const,
+  razorpayKeyId: 'rzp_test_fake',
+  razorpayKeySecret: 'fake-secret',
+};
+/** PayU: the merchant key and salt sign each call (no sign-in step). */
+const payuSite = {
+  ...noKeys,
+  onlinePaymentOption: 'PAYU' as const,
+  payuClientId: 'merchant-key',
+  payuClientSecret: 'merchant-salt',
+};
+/** The server's part: the email PayU puts on links, and its test service for the live one. */
+const payuUrl = 'https://payu.example.test/merchant/postservice.php?form=2';
+const server = new ConfigService({
   PAYU_INVOICE_EMAIL: 'payments@example.test',
-  PAYU_KEY: 'merchant-key',
-  PAYU_POSTSERVICE_URL: 'https://payu.example.test/merchant/postservice.php?form=2',
-  PAYU_SALT: 'merchant-salt',
-};
+  PAYU_POSTSERVICE_URL: payuUrl,
+});
 
 interface Call {
   body: string;
@@ -46,7 +62,7 @@ globalThis.fetch = ((url: string, init: RequestInit = {}) => {
 
 function provider(name: 'PAYU' | 'RAZORPAY') {
   calls = [];
-  return paymentProviders(new ConfigService({ ...razorpayKeys, ...payuKeys })).get(name)!;
+  return locationProviders(server, name === 'PAYU' ? payuSite : razorpaySite).get(name)!;
 }
 
 test('a new link without a url or id is refused, not saved as "undefined"', async () => {
@@ -58,7 +74,7 @@ test('a new link without a url or id is refused, not saved as "undefined"', asyn
       /Razorpay did not send a payment link/.test(error.message),
   );
 
-  answer = payuAnswer({ paymentLink: 'https://payu.example.test/l/9' });
+  answer = () => Response.json({ Status: 'Success' });
   await assert.rejects(
     provider('PAYU').create({ amount: 10, description: 'x', reference: 'y' }),
     BadGatewayException,
@@ -81,26 +97,11 @@ test('a link that is not https is refused: the guest’s phone is sent to it', a
       url,
     );
   }
-  answer = payuAnswer({ invoiceNumber: 'INV-9', paymentLink: 'javascript:alert(1)' });
+  answer = () => Response.json({ Status: 'Success', URL: 'javascript:alert(1)' });
   await assert.rejects(
     provider('PAYU').create({ amount: 10, description: 'x', reference: 'y' }),
     BadGatewayException,
   );
-});
-
-test('only providers with every key set are offered', () => {
-  const offered = (values: Record<string, string>) => [
-    ...paymentProviders(new ConfigService(values)).keys(),
-  ];
-
-  assert.deepEqual(offered({}), []);
-  assert.deepEqual(offered(razorpayKeys), ['RAZORPAY']);
-  assert.deepEqual(offered({ ...razorpayKeys, RAZORPAY_KEY_SECRET: '   ' }), []);
-  assert.deepEqual(offered({ ...payuKeys, PAYU_MERCHANT_ID: '' }), []);
-  assert.deepEqual(offered({ ...payuKeys, ...razorpayKeys }), ['RAZORPAY', 'PAYU']);
-  // The merchant key and salt are enough on their own; with both, they win.
-  assert.deepEqual(offered(payuInvoiceKeys), ['PAYU']);
-  assert.deepEqual(offered({ ...payuInvoiceKeys, PAYU_SALT: '' }), []);
 });
 
 /** PayU's key-and-salt API answers by command: the one in the last request's form. */
@@ -125,7 +126,7 @@ const invoiceAnswer =
 
 test('PayU with the merchant key and salt: a signed invoice link, read and expired', async () => {
   calls = [];
-  const payu = paymentProviders(new ConfigService(payuInvoiceKeys)).get('PAYU')!;
+  const payu = provider('PAYU');
   answer = invoiceAnswer();
 
   const link = await payu.create({
@@ -140,7 +141,7 @@ test('PayU with the merchant key and salt: a signed invoice link, read and expir
 
   const [create] = calls;
   const form = new URLSearchParams(create!.body);
-  assert.equal(create!.url, payuInvoiceKeys.PAYU_POSTSERVICE_URL);
+  assert.equal(create!.url, payuUrl);
   assert.equal(create!.headers['content-type'], 'application/x-www-form-urlencoded');
   assert.equal(form.get('key'), 'merchant-key');
   assert.equal(form.get('command'), 'create_invoice');
@@ -183,9 +184,28 @@ test('PayU with the merchant key and salt: a signed invoice link, read and expir
   );
 });
 
+test('a PayU link paid on the guest’s own phone sends them back to their order page', async () => {
+  // The user, 2026-12-09: after paying, the guest was left on PayU's own page.
+  calls = [];
+  const payu = provider('PAYU');
+  answer = invoiceAnswer();
+  const returnUrl = 'https://fnb.example.test/fandb/order/r-1?token=t&order=o-1&key=k';
+
+  const sent = (at: number) =>
+    JSON.parse(new URLSearchParams(calls[at]!.body).get('var1')!) as Record<string, unknown>;
+
+  await payu.create({ amount: 10, description: 'Cafe', reference: 'ref-1', returnUrl });
+  // PayU posts the guest back: the same page, paid or not (the page asks the server).
+  assert.deepEqual([sent(0).surl, sent(0).furl], [returnUrl, returnUrl]);
+
+  // A till's link (no page to go back to) sends none.
+  await payu.create({ amount: 10, description: 'Cafe', reference: 'ref-2' });
+  assert.ok(!('surl' in sent(1)) && !('furl' in sent(1)));
+});
+
 test("PayU's reason for refusing a link reaches the cashier", async () => {
   calls = [];
-  const payu = paymentProviders(new ConfigService(payuInvoiceKeys)).get('PAYU')!;
+  const payu = provider('PAYU');
   answer = invoiceAnswer('pending', 'Invalid email.');
 
   await assert.rejects(
@@ -361,108 +381,6 @@ test('a refusal passes on the provider’s reason; no answer at all is a service
   );
 });
 
-const payuAnswer =
-  (result: Record<string, unknown>, expiresIn = 7200) =>
-  (url: string) =>
-    url === payuKeys.PAYU_TOKEN_URL
-      ? Response.json({ access_token: `token-${calls.length}`, expires_in: expiresIn })
-      : Response.json({ result, status: 0 });
-
-test('PayU takes a client-credentials token once and reuses it for links in rupees', async () => {
-  const payu = provider('PAYU');
-  answer = payuAnswer({ invoiceNumber: 'INV-9', paymentLink: 'https://payu.example.test/l/9' });
-
-  const link = await payu.create({
-    amount: 250.5,
-    description: 'Cafe · Till 1',
-    reference: 'pay-1',
-  });
-  assert.deepEqual(link, { paymentUrl: 'https://payu.example.test/l/9', providerRef: 'INV-9' });
-  await payu.read('INV-9');
-
-  const [token, create, read] = calls;
-  assert.equal(token!.url, payuKeys.PAYU_TOKEN_URL);
-  // Form-encoded, as OAuth asks: PayU's production sign-in refuses JSON ("unknown client"),
-  // which only its test server took.
-  assert.equal(token!.headers['content-type'], 'application/x-www-form-urlencoded');
-  assert.deepEqual(Object.fromEntries(new URLSearchParams(token!.body)), {
-    client_id: 'payu-client',
-    client_secret: 'payu-secret',
-    grant_type: 'client_credentials',
-    scope: 'create_payment_links read_payment_links',
-  });
-  assert.equal(create!.url, 'https://payu.example.test/payment-links/');
-  assert.equal(create!.headers.authorization, 'Bearer token-1');
-  assert.equal(create!.headers.merchantId, 'merchant-1');
-  assert.deepEqual(JSON.parse(create!.body), {
-    description: 'Cafe · Till 1',
-    isPartialPaymentAllowed: false,
-    source: 'API',
-    subAmount: 250.5,
-  });
-  assert.equal(read!.url, 'https://payu.example.test/payment-links/INV-9');
-  assert.equal(read!.headers.authorization, 'Bearer token-1');
-  assert.equal(calls.length, 3, 'no second token while the first is good');
-});
-
-test('a PayU token about to run out is renewed before the next call', async () => {
-  const payu = provider('PAYU');
-  // Under a minute left counts as expired.
-  answer = payuAnswer({ dueAmount: 10, status: 'active', totalAmountCollected: 0 }, 30);
-
-  await payu.read('INV-9');
-  await payu.read('INV-9');
-
-  assert.equal(calls.filter((call) => call.url === payuKeys.PAYU_TOKEN_URL).length, 2);
-});
-
-test('a PayU link is paid once nothing is due and money came in; inactive unpaid is closed', async () => {
-  const payu = provider('PAYU');
-
-  answer = payuAnswer({
-    dueAmount: 0,
-    status: 'paid',
-    totalAmountCollected: 250.5,
-    transactionId: 'TXN-1',
-  });
-  assert.deepEqual(await payu.read('INV-9'), { closed: false, paid: true, reference: 'TXN-1' });
-
-  // Paid with no transaction id: the link's own number stands in.
-  answer = payuAnswer({ dueAmount: 0, status: 'paid', totalAmountCollected: 250.5 });
-  assert.deepEqual(await payu.read('INV-9'), { closed: false, paid: true, reference: 'INV-9' });
-
-  answer = payuAnswer({ dueAmount: 250.5, status: 'active', totalAmountCollected: 0 });
-  assert.deepEqual(await payu.read('INV-9'), { closed: false, paid: false, reference: null });
-
-  answer = payuAnswer({ dueAmount: 250.5, status: 'expired', totalAmountCollected: 0 });
-  assert.deepEqual(await payu.read('INV-9'), { closed: true, paid: false, reference: null });
-
-  // An unknown status or an empty reply keeps the link open for the next check.
-  for (const result of [{ dueAmount: 250.5, status: 'processing' }, {}]) {
-    answer = payuAnswer(result);
-    assert.deepEqual(await payu.read('INV-9'), { closed: false, paid: false, reference: null });
-  }
-
-  // PayU's link API has no cancel: it calls nobody.
-  const before = calls.length;
-  await payu.cancel('INV-9', 10);
-  assert.equal(calls.length, before);
-});
-
-test('PayU’s refusal inside a 200 answer is still a refusal', async () => {
-  const payu = provider('PAYU');
-  answer = (url) =>
-    url === payuKeys.PAYU_TOKEN_URL
-      ? Response.json({ access_token: 't', expires_in: 7200 })
-      : Response.json({ message: 'Invalid merchant', status: -1 });
-
-  await assert.rejects(
-    payu.create({ amount: 10, description: 'x', reference: 'y' }),
-    (error: unknown) =>
-      error instanceof BadGatewayException && error.message === 'PayU refused it: Invalid merchant',
-  );
-});
-
 // Pine Labs Plutus Cloud: the till's card machine takes the payment. Fake machine, fake base url.
 const machine = {
   imei: 'TEST-IMEI',
@@ -504,6 +422,36 @@ test('Pine Labs: a payment goes to the machine in paise, for cards, under a shor
     TransactionNumber: '0f8e2c1a9b7d4e6fa1b2',
     UserID: '',
   });
+});
+
+// Smart's machine with zero-click on still waited for its PTRN (2026-12-14): Plutus pushes a bill
+// to a terminal only when the upload names it by Client ID (and Store ID).
+test('Pine Labs: a machine with its Client ID gets the bill pushed, and its cancel too', async () => {
+  answer = () =>
+    Response.json({
+      ResponseCode: 0,
+      ResponseMessage: 'APPROVED',
+      PlutusTransactionReferenceID: 9,
+    });
+  const provider = pinelabs('https://plutus.example.test/V1', {
+    ...machine,
+    clientId: '4296453',
+    storeId: '1501344',
+  });
+  calls = [];
+
+  await provider.create({ amount: 1, description: 'x', reference: 'y' });
+  assert.equal(sent().ClientId, '4296453');
+  assert.equal(sent().StoreId, '1501344');
+
+  await provider.cancel('9', 1);
+  assert.equal(sent(1).ClientId, '4296453');
+  assert.equal(sent(1).StoreId, '1501344');
+
+  // Without them the bill still uploads, for the cashier to fetch by its PTRN.
+  await plutus().create({ amount: 1, description: 'x', reference: 'y' });
+  assert.equal('ClientId' in sent(), false);
+  assert.equal('StoreId' in sent(), false);
 });
 
 test('Pine Labs: a refused upload passes its message on and saves nothing', async () => {
@@ -613,33 +561,65 @@ function pick(settings: typeof machine) {
   };
 }
 
-const noKeys = {
-  payuClientId: null,
-  payuClientSecret: null,
-  payuMerchantId: null,
-  razorpayKeyId: null,
-  razorpayKeySecret: null,
-};
-
-test('a location offers only the gateway it picked: with its own keys, else the shared ones', async () => {
-  const shared = new ConfigService({ ...razorpayKeys, ...payuKeys });
-  const offered = (location: Parameters<typeof locationProviders>[1], config = shared) => [
-    ...locationProviders(config, location).keys(),
+test('a location offers only the gateway it picked, on its own keys; without them it says what is missing', async () => {
+  const offered = (location: Parameters<typeof locationProviders>[1]) => [
+    ...locationProviders(server, location).keys(),
   ];
 
   assert.deepEqual(offered({ ...noKeys, onlinePaymentOption: 'NONE' }), []);
-  assert.deepEqual(offered({ ...noKeys, onlinePaymentOption: 'PAYU' }), ['PAYU']);
-  assert.deepEqual(offered({ ...noKeys, onlinePaymentOption: 'RAZORPAY' }), ['RAZORPAY']);
-  // Picked, but no keys anywhere: nothing to offer.
-  assert.deepEqual(
-    offered({ ...noKeys, onlinePaymentOption: 'RAZORPAY' }, new ConfigService({})),
-    [],
+  assert.deepEqual(offered(razorpaySite), ['RAZORPAY']);
+  assert.deepEqual(offered(payuSite), ['PAYU']);
+
+  // Picked without its keys: still listed, so the till says why, but nothing goes to any account,
+  // not even one whose keys the server holds (the user, 2026-12-16: no shared account).
+  const serverKeys = new ConfigService({
+    PAYU_INVOICE_EMAIL: 'fnb@example.test',
+    PAYU_KEY: 'server-key',
+    PAYU_SALT: 'server-salt',
+    RAZORPAY_KEY_ID: 'rzp_live_server',
+    RAZORPAY_KEY_SECRET: 'server-secret',
+  });
+  const refused = async (
+    location: LocationPaymentKeys & { onlinePaymentOption: 'PAYU' | 'RAZORPAY' },
+    config: ConfigService,
+    message: RegExp,
+  ) => {
+    calls = [];
+    const gateway = locationProviders(config, location).get(location.onlinePaymentOption)!;
+    assert.match(gateway.setupMissing ?? '', message);
+    for (const attempt of [
+      () => gateway.create({ amount: 1, description: 'x', reference: 'y' }),
+      () => gateway.read('ref-1'),
+      () => gateway.cancel('ref-1', 1),
+      () => gateway.refund!({ amount: 1, key: 'k-1', paymentId: 'p-1' }),
+    ]) {
+      await assert.rejects(
+        attempt(),
+        (error: unknown) => error instanceof BadRequestException && message.test(error.message),
+      );
+    }
+    assert.deepEqual(calls, []);
+  };
+  const razorpayMissing =
+    /^Razorpay is not set up for this location: its Razorpay key ID and key secret are not saved\./;
+  await refused({ ...razorpaySite, razorpayKeySecret: null }, serverKeys, razorpayMissing);
+  await refused({ ...razorpaySite, razorpayKeyId: '  ' }, serverKeys, razorpayMissing);
+  await refused(
+    { ...payuSite, payuClientSecret: null },
+    serverKeys,
+    /^PayU is not set up for this location: its PayU key and salt are not saved\./,
+  );
+  // PayU puts an email on every link: the server's, here not set.
+  await refused(
+    payuSite,
+    new ConfigService({}),
+    /^PayU is not set up on this server: it has no email for PayU's links\./,
   );
 
   // Its own Razorpay keys are the ones used.
   calls = [];
   answer = () => Response.json({ id: 'plink_1', short_url: 'https://rzp.io/i/abc' });
-  await locationProviders(shared, {
+  await locationProviders(server, {
     ...noKeys,
     onlinePaymentOption: 'RAZORPAY',
     razorpayKeyId: 'rzp_live_site',
@@ -652,18 +632,112 @@ test('a location offers only the gateway it picked: with its own keys, else the 
     `Basic ${Buffer.from('rzp_live_site:site-secret').toString('base64')}`,
   );
 
-  // Its own PayU account, on the shared PayU endpoints; a half-filled one falls back to shared.
+  // Its own PayU account is the merchant key and salt PayU gives a business (2026-12-09: Smart's
+  // were sent as an OAuth client and PayU answered 401). Each call is signed with them, on PayU's
+  // live invoice service unless the server names another; the MID is not needed.
   calls = [];
-  answer = payuAnswer({ invoiceNumber: 'INV1', paymentLink: 'https://payu.example.test/l/1' });
-  await locationProviders(shared, {
+  answer = () => Response.json({ URL: 'https://payu.example.test/invoice/1' });
+  const withEmail = new ConfigService({ PAYU_INVOICE_EMAIL: 'fnb@example.test' });
+  const smart = {
     ...noKeys,
-    onlinePaymentOption: 'PAYU',
-    payuClientId: 'site-client',
-    payuClientSecret: 'site-payu-secret',
-    payuMerchantId: 'site-merchant',
-  })
+    onlinePaymentOption: 'PAYU' as const,
+    payuClientId: 'abc123',
+    payuClientSecret: 'site-salt',
+    payuMerchantId: '12345678',
+  };
+  await locationProviders(withEmail, smart)
     .get('PAYU')!
     .create({ amount: 1, description: 'x', reference: 'y' });
-  assert.match(calls[0]!.body, /site-client/);
-  assert.equal(calls[1]!.headers.merchantId, 'site-merchant');
+  const signed = new URLSearchParams(calls[0]!.body);
+  assert.equal(calls[0]!.url, 'https://info.payu.in/merchant/postservice.php?form=2');
+  assert.equal(signed.get('key'), 'abc123');
+  assert.equal(signed.get('command'), 'create_invoice');
+  assert.equal(
+    signed.get('hash'),
+    createHash('sha512')
+      .update(['abc123', 'create_invoice', signed.get('var1'), 'site-salt'].join('|'))
+      .digest('hex'),
+  );
+  assert.match(signed.get('var1')!, /"email":"fnb@example.test"/);
+});
+
+// Refund button on Orders & reports (the user, 2026-12-09): the gateway sends it back, no webhook.
+test('Razorpay refunds the payment in paise, and the same refund asked twice is one refund', async () => {
+  const razorpay = provider('RAZORPAY');
+  answer = () => Response.json({ id: 'rfnd_1', status: 'processed' });
+
+  const refundId = await razorpay.refund!({
+    amount: 58.5,
+    key: '1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9', // gitleaks:allow
+    paymentId: 'pay_9',
+  });
+
+  assert.equal(refundId, 'rfnd_1');
+  const [call] = calls;
+  assert.equal(call!.url, 'https://api.razorpay.com/v1/payments/pay_9/refund');
+  assert.equal(call!.method, 'POST');
+  assert.equal(call!.headers['x-refund-idempotency'], '1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9');
+  assert.deepEqual(JSON.parse(call!.body), {
+    amount: 5850,
+    receipt: '1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9',
+  });
+
+  // A failed refund, or one Razorpay refuses, is not a refund.
+  answer = () => Response.json({ id: 'rfnd_2', status: 'failed' });
+  await assert.rejects(
+    razorpay.refund!({ amount: 58.5, key: 'k-1234567890', paymentId: 'pay_9' }), // gitleaks:allow
+    (error: unknown) =>
+      error instanceof BadGatewayException && /Razorpay did not refund it/.test(error.message),
+  );
+  answer = () =>
+    Response.json(
+      { error: { description: 'The refund amount provided is greater than amount captured.' } },
+      { status: 400 },
+    );
+  await assert.rejects(
+    razorpay.refund!({ amount: 58.5, key: 'k-1234567890', paymentId: 'pay_9' }), // gitleaks:allow
+    (error: unknown) =>
+      error instanceof BadGatewayException &&
+      error.message ===
+        'Razorpay refused it: The refund amount provided is greater than amount captured.',
+  );
+});
+
+test('PayU refunds the payment by its PayU id, under a token of ours PayU takes once', async () => {
+  calls = [];
+  const payu = provider('PAYU');
+  answer = () => Response.json({ msg: 'Refund Request Queued', request_id: '131541', status: 1 });
+
+  const refundId = await payu.refund!({
+    amount: 250.5,
+    key: '1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9', // gitleaks:allow
+    paymentId: '403993715',
+  });
+
+  assert.equal(refundId, '131541');
+  const form = new URLSearchParams(calls[0]!.body);
+  assert.equal(calls[0]!.url, payuUrl);
+  assert.deepEqual(
+    [form.get('key'), form.get('command'), form.get('var1'), form.get('var3')],
+    ['merchant-key', 'cancel_refund_transaction', '403993715', '250.50'],
+  );
+  // At most 23 characters, from the payment's own id: asked again, PayU refuses the token.
+  assert.equal(form.get('var2'), 'rf1b2c3d4e5f6047188293a');
+  assert.equal(
+    form.get('hash'),
+    createHash('sha512')
+      .update(['merchant-key', 'cancel_refund_transaction', '403993715', 'merchant-salt'].join('|'))
+      .digest('hex'),
+  );
+  // No webhook: the answer to the call is all there is.
+  assert.equal(form.get('var5'), null);
+
+  // PayU says no with status 0 and a message.
+  answer = () => Response.json({ msg: 'token already used or request pending', status: 0 });
+  await assert.rejects(
+    payu.refund!({ amount: 250.5, key: 'k', paymentId: '403993715' }),
+    (error: unknown) =>
+      error instanceof BadGatewayException &&
+      error.message === 'PayU refused it: token already used or request pending',
+  );
 });

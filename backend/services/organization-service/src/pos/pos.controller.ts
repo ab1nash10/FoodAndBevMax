@@ -18,6 +18,7 @@ import { Throttle } from '@nestjs/throttler';
 import { getActorId, getIpAddress, type RequestContextLike } from '../common/request-context';
 import {
   CancelPosOrderDto,
+  ComplimentaryRequestsQueryDto,
   CollectPaymentDto,
   CreatePosOrderDto,
   EnrollTillDto,
@@ -210,9 +211,95 @@ export class PosController {
     };
   }
 
+  // Complimentary meals sent for approval (2026-12-07): by one who may add but not approve them.
+  @Post('complimentary-requests')
+  @RequireTill({ from: 'body', kind: 'counterId' })
+  @Permissions('POS_COMPLIMENTARY_ADD')
+  @ApiOperation({ summary: 'Send a complimentary meal for approval (billed once approved)' })
+  @ApiOkResponse({ description: 'Sent for approval.' })
+  async requestComplimentary(
+    @Body() body: CreatePosOrderDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike & TillRequest,
+  ) {
+    return {
+      data: await this.pos.requestComplimentary(
+        body,
+        {
+          actorId: getActorId(user),
+          ipAddress: getIpAddress(request),
+          permissions: user?.permissions,
+        },
+        request.till?.posDeviceId,
+      ),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Get('complimentary-requests')
+  @Permissions('POS_COMPLIMENTARY_ADD', 'POS_COMPLIMENTARY_APPROVE')
+  @ApiOperation({ summary: 'Complimentary meals waiting for approval, and those decided today' })
+  @ApiOkResponse({ description: 'Requests returned.' })
+  async complimentaryRequests(
+    @Query() query: ComplimentaryRequestsQueryDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+  ) {
+    return {
+      data: await this.pos.listComplimentaryRequests(query.hospitalId, {
+        actorId: getActorId(user),
+        permissions: user?.permissions,
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('complimentary-requests/:id/approve')
+  @Permissions('POS_COMPLIMENTARY_APPROVE')
+  @ApiOperation({ summary: 'Approve a complimentary meal: bills it and sends it to the kitchen' })
+  @ApiOkResponse({ description: 'Approved and billed.' })
+  async approveComplimentary(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.pos.approveComplimentary(id, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+        permissions: user?.permissions,
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('complimentary-requests/:id/reject')
+  @Permissions('POS_COMPLIMENTARY_APPROVE')
+  @ApiOperation({ summary: 'Reject a complimentary meal: nothing is billed' })
+  @ApiOkResponse({ description: 'Rejected.' })
+  async rejectComplimentary(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: CancelPosOrderDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.pos.rejectComplimentary(id, body.reason, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+        permissions: user?.permissions,
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
   @Get('orders')
   @RequireTill({ optional: true })
-  @Permissions('POS_ORDER_VIEW')
+  // Bill history, ticked per operator (2026-12-07); the till itself needs only POS_ORDER_VIEW.
+  @Permissions('POS_ORDER_HISTORY')
   @ApiOperation({ summary: 'Counter bills: history, complimentary and cancelled' })
   @ApiOkResponse({ description: 'Bills returned.' })
   async list(@Query() query: ListPosOrdersQueryDto, @Req() request: TillRequest) {

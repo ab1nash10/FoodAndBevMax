@@ -73,6 +73,7 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     item2Id: '',
     itemName: '',
     adminEmail: `fnb-admin-${run}@example.test`,
+    adminId: '',
     storeCode: '',
     storeId: '',
   };
@@ -251,6 +252,7 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
        VALUES (gen_random_uuid(), 'F&B Admin', 'SINGLE', 'ACTIVE', now()) ON CONFLICT (name) DO NOTHING`,
     );
     const admin = randomUUID();
+    fx.adminId = admin;
     await h.rawQuery(
       `INSERT INTO users (id, employee_code, name, email, mobile, status, hospital_id, updated_at)
        VALUES ($1::uuid, $2, $3, $4, $5, 'ACTIVE', $6::uuid, now())`,
@@ -556,6 +558,8 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
           'Location NO-SUCH-PLACE is not in AAHAR',
           'Item code NO-SUCH-ITEM is not in AAHAR',
         ],
+        fixed_at: null,
+        fixed_by: null,
         grn_No: grnNumber,
         hospital_id: null,
         id: expect.stringMatching(uuid) as unknown,
@@ -563,6 +567,7 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
         location_name: null,
         received_at: expect.any(String) as unknown,
         rows: unknown,
+        transaction_number: null,
       },
     ]);
 
@@ -574,23 +579,27 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
       failed(['Every row must have the same grn_No: send one GRN at a time']),
     );
 
-    const missing = await send([{ ...grn(grnNumber, [{ batch: 'Y', qty: 1 }])[0], batch: '' }]);
-    expect([missing.status, missing.body.message, missing.body.success]).toEqual([
-      400,
-      'Request failed',
-      false,
-    ]);
-
-    // Every field is required: a row missing any one, or with it blank, is refused naming it.
+    // Every field is optional (the user, 2026-12-09), but stock cannot move without its location,
+    // item code, quantity and GRN number: a row missing one, or with it blank, is refused naming
+    // it, and listed on ERP GRN errors.
     const [full] = grn(grnNumber, [{ batch: 'Z', qty: 1 }]);
-    for (const field of Object.keys(full!)) {
+    for (const field of ['location', 'part_item_code', 'transaction_qty', 'grn_No']) {
       const { [field]: _left, ...rest } = full!;
-      const without = await send([rest]);
-      expect([field, without.status]).toEqual([field, 400]);
-      expect(String(without.body.errors)).toContain(field);
+      const without = await send([full!, rest]);
+      expect([field, without.status, without.body]).toEqual([
+        field,
+        422,
+        failed([`Row 2 has no ${field}`]),
+      ]);
+      expect((await send([{ ...full, [field]: ' ' }])).body.errors).toEqual([
+        `Row 1 has no ${field}`,
+      ]);
     }
-    expect((await send([{ ...full, supplier: '' }])).status).toBe(400);
+    // What is sent is still checked.
     expect((await send(grn(grnNumber, [{ batch: 'Z', qty: 1 }], { flag: 2 }))).status).toBe(400);
+    expect((await send(grn(grnNumber, [{ batch: 'Z', qty: 1 }], { MRP: 'lots' }))).status).toBe(
+      400,
+    );
 
     // The transaction number is AAHAR's to give: the ERP does not send one.
     const own = await send(
@@ -599,6 +608,207 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     expect(own.status).toBe(400);
     expect(String(own.body.errors)).toContain('transaction_number');
     expect((await erp('GET', `/erp/grns/${grnNumber}`)).status).toBe(404);
+  });
+
+  it('takes a row with only its location, item code, quantity and GRN number', async () => {
+    const grnNumber = newGrnNumber();
+    const before = Date.now();
+    const sent = await send([
+      {
+        grn_No: grnNumber,
+        location: fx.hospitalCode,
+        part_item_code: fx.itemCode,
+        transaction_qty: 4,
+      },
+      // Blank is the same as left out.
+      {
+        MRP: '',
+        UOM: '',
+        batch: '',
+        date: '',
+        expiry_date: '',
+        flag: '',
+        grn_No: grnNumber,
+        location: fx.hospitalCode,
+        part_item_code: fx.itemCode,
+        supplier: '',
+        transaction_qty: 1,
+      },
+    ]);
+    expect([sent.status, sent.body]).toEqual([200, received(expect.stringMatching(uuid))]);
+
+    // Goods in (flag 0), of batch "*" (the ERP's own "no batch") with no expiry, dated when it
+    // came; the item's name and HSN code from the Item master, the rest left blank.
+    const rows = (await readBack(grnNumber)).rows as Body[];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      MRP: null,
+      'Unit Rate': null,
+      UOM: null,
+      accepted_qty: 4,
+      batch: '*',
+      expiry_date: null,
+      flag: 0,
+      item_name: fx.itemName,
+      supplier: null,
+    });
+    expect(new Date(rows[0]!.date as string).getTime()).toBeGreaterThanOrEqual(before - 1000);
+    expect(rows[1]).toMatchObject({ accepted_qty: 1, batch: '*', expiry_date: null, flag: 0 });
+    // One stock row for the batch with no expiry, not one per request.
+    const undated = async () =>
+      (
+        await h.rawQuery<{ qty: string }>(
+          `SELECT available_qty::text AS qty FROM stock_balances
+            WHERE item_id = $1::uuid AND location_id = $2::uuid AND batch_number = '*'
+              AND expiry_date IS NULL AND deleted_at IS NULL`,
+          fx.itemId,
+          fx.storeId,
+        )
+      ).map((row) => Number(row.qty));
+    expect(await undated()).toEqual([5]);
+    await send([
+      {
+        grn_No: grnNumber,
+        location: fx.hospitalCode,
+        part_item_code: fx.itemCode,
+        transaction_qty: 2,
+      },
+    ]);
+    expect(await undated()).toEqual([7]);
+  });
+
+  /** A goods-in with only the four fields stock needs, as the ERP may now send. */
+  const bare = (grnNumber: string, qty: number, extra: Body = {}) => ({
+    grn_No: grnNumber,
+    location: fx.hospitalCode,
+    part_item_code: fx.itemCode,
+    transaction_qty: qty,
+    ...extra,
+  });
+
+  it('a Super Admin chooses which optional fields the ERP must send after all', async () => {
+    expect(await h.ok('GET', '/grn-entries/settings')).toEqual({ requiredFields: [] });
+    try {
+      // Kept in the ERP sample's order, whatever order they were ticked in.
+      expect(
+        await h.ok('PUT', '/grn-entries/settings', { requiredFields: ['expiry_date', 'batch'] }),
+      ).toEqual({ requiredFields: ['batch', 'expiry_date'] });
+      const grnNumber = newGrnNumber();
+      expect((await send([bare(grnNumber, 1)])).body).toEqual(
+        failed(['Row 1 has no batch', 'Row 1 has no expiry_date']),
+      );
+      expect(
+        (await send([bare(grnNumber, 1, { batch: `REQ-${run}`, expiry_date: day(30) })])).status,
+      ).toBe(200);
+
+      // Only the optional ones (the four are always needed), and only by a Super Admin.
+      expect(
+        (await h.api('PUT', '/grn-entries/settings', { requiredFields: ['grn_No'] })).status,
+      ).toBe(400);
+      const admin = h.signFor({ id: fx.adminId, sessionVersion: 0 });
+      expect(
+        (await h.api('PUT', '/grn-entries/settings', { requiredFields: [] }, admin)).status,
+      ).toBe(403);
+    } finally {
+      await h.ok('PUT', '/grn-entries/settings', { requiredFields: [] });
+    }
+  });
+
+  it('the store fills in what the ERP left blank; batch and expiry move its stock until the scan', async () => {
+    const grnNumber = newGrnNumber();
+    await send([bare(grnNumber, 6, { supplier: 'CAGR0008' })]);
+    const rowOf = async () => ((await readBack(grnNumber)).rows as Body[])[0]!;
+    const rowId = (await rowOf()).row_id as string;
+    const fill = (body: Body) =>
+      h.api('PATCH', `/grn-entries/${encodeURIComponent(grnNumber)}/rows/${rowId}`, body);
+
+    // What the ERP sent stays as sent; nothing to fill is refused.
+    const sent = await fill({ MRP: 20, supplier: 'OTHER' });
+    expect([sent.status, sent.body.message]).toEqual([
+      409,
+      'The ERP sent supplier: it stays as sent',
+    ]);
+    expect((await fill({})).status).toBe(400);
+    expect((await fill({ expiry_date: day(-1) })).status).toBe(400);
+
+    // The blanks are filled; the 6 move from "*" with no expiry to the real batch.
+    const batch = `F-${run}`;
+    const filled = await fill({ MRP: 20, UOM: 'No.', batch, expiry_date: day(60) });
+    expect(filled.status).toBe(200);
+    expect(await rowOf()).toMatchObject({
+      MRP: 20,
+      UOM: 'No.',
+      batch,
+      expiry_date: day(60).slice(0, 10),
+      supplier: 'CAGR0008',
+    });
+    expect(await storeQty(batch)).toBe(6);
+    const ledger = await h.rawQuery<{ type: string; batch: string; qty: string }>(
+      `SELECT transaction_type::text AS type, batch_number AS batch,
+              (qty_in - qty_out)::text AS qty
+         FROM stock_ledgers WHERE reference_id = $1::uuid ORDER BY created_at, transaction_type`,
+      rowId,
+    );
+    expect(ledger.map((line) => [line.type, line.batch, Number(line.qty)])).toEqual([
+      ['GRN_IN', '*', 6],
+      ['GRN_BATCH_FIX_OUT', '*', -6],
+      ['GRN_BATCH_FIX_IN', batch, 6],
+    ]);
+    // Now filled, the batch stays as it is.
+    expect((await fill({ batch: 'G' })).status).toBe(409);
+
+    // Once the storeman has scanned a batch in, its batch and expiry are settled.
+    const other = newGrnNumber();
+    await send([bare(other, 2)]);
+    const otherRow = ((await readBack(other)).rows as Body[])[0]!;
+    await h.rawQuery(
+      `UPDATE grn_entries SET scanned_at = now() WHERE grn_entry_id = $1::uuid`,
+      otherRow.row_id,
+    );
+    const scanned = await h.api(
+      'PATCH',
+      `/grn-entries/${encodeURIComponent(other)}/rows/${otherRow.row_id as string}`,
+      { batch: 'H' },
+    );
+    expect([scanned.status, scanned.body.message]).toEqual([
+      409,
+      'Batch and expiry can be filled in only on goods in not yet scanned in',
+    ]);
+  });
+
+  it('a refused GRN is fixed on ERP GRN errors and received, once', async () => {
+    const grnNumber = newGrnNumber();
+    const [row] = grn(grnNumber, [{ batch: `X-${run}`, qty: 3 }], { part_item_code: 'NO-SUCH' });
+    expect((await send([row!])).status).toBe(422);
+    const refusalId = (
+      (await h.ok('GET', `/grn-entries/refusals?search=${grnNumber}`)).items as Body[]
+    )[0]!.id as string;
+    const receive = (rows: Body[]) =>
+      h.api('POST', `/grn-entries/refusals/${refusalId}/receive`, rows);
+
+    // Still wrong: refused with why, and nothing new on the list.
+    const again = await receive([row!]);
+    expect([again.status, again.body.errors]).toEqual([422, ['Item code NO-SUCH is not in AAHAR']]);
+    expect(
+      ((await h.ok('GET', `/grn-entries/refusals?search=${grnNumber}`)).items as Body[]).length,
+    ).toBe(1);
+
+    const fixed = await receive([{ ...row, part_item_code: fx.itemCode }]);
+    expect([fixed.status, fixed.data.transactionNumber]).toEqual([
+      200,
+      expect.stringMatching(uuid),
+    ]);
+    expect(await storeQty(`X-${run}`)).toBe(3);
+    expect(
+      ((await h.ok('GET', `/grn-entries/refusals?search=${grnNumber}`)).items as Body[])[0],
+    ).toMatchObject({
+      fixed_at: expect.any(String) as unknown,
+      fixed_by: expect.any(String) as unknown,
+      transaction_number: fixed.data.transactionNumber,
+    });
+    // Received once: fixing it again is refused.
+    expect((await receive([{ ...row, part_item_code: fx.itemCode }])).status).toBe(409);
+    expect(await storeQty(`X-${run}`)).toBe(3);
   });
 
   it('one GRN carries several items, each with several batches (the same batch name on both)', async () => {

@@ -290,10 +290,12 @@ exports[`organization setup masters (integration) > payment machines: create, ma
     "isActive": "boolean",
     "isDefault": "boolean",
     "name": "string",
+    "pinelabClientId": "string",
     "pinelabImei": null,
     "pinelabMerchantId": null,
     "pinelabMerchantStorePosCode": null,
     "pinelabSecurityToken": "string",
+    "pinelabStoreId": "string",
     "posDevice": {
       "code": "string",
       "id": "string",

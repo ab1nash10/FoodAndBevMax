@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { logger } from '@aahar/logging';
-import { BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { OnlinePaymentProvider, PaymentMode, Prisma } from '@prisma/client';
 import { openField } from '../common/field-crypto';
@@ -35,8 +39,16 @@ export interface PaymentProvider {
     returnUrl?: string;
   }): Promise<ProviderLink>;
   read(providerRef: string): Promise<ProviderState>;
+  /**
+   * Sends a paid payment back to the guest, whole (paymentId: the gateway's own, as paid; key:
+   * ours, so the same refund asked twice is refused). The gateway's refund id. No webhook: the
+   * gateway's answer to this call is all there is (the user, 2026-12-09).
+   */
+  refund?(input: { amount: number; key: string; paymentId: string }): Promise<string>;
   /** The key a browser opens the provider's checkout with (Razorpay's key id); never a secret. */
   publicKey?: string;
+  /** Set when the location picked this gateway without its keys: why every call is refused. */
+  setupMissing?: string;
 }
 
 export const providerLabels: Record<OnlinePaymentProvider, string> = {
@@ -64,9 +76,6 @@ function link(provider: OnlinePaymentProvider, paymentUrl: unknown, providerRef:
 
   return { paymentUrl: text(paymentUrl), providerRef: text(providerRef) };
 }
-
-// PayU statuses that end a link; anything else (or no status) keeps it open for the next check.
-const payuClosedStatuses = new Set(['cancelled', 'deactivated', 'expired', 'inactive']);
 
 /** One provider call: a timeout, and its own error message passed on to the cashier. */
 async function call(provider: OnlinePaymentProvider, url: string, init: RequestInit = {}) {
@@ -207,79 +216,21 @@ function razorpay(keyId: string, keySecret: string): PaymentProvider {
         reference: text(payments[0]?.payment_id) || null,
       };
     },
-  };
-}
-
-/** PayU Payment Links: OAuth client credentials (a token lasts ~2 h), amounts in rupees. */
-function payu(settings: {
-  baseUrl: string;
-  clientId: string;
-  clientSecret: string;
-  merchantId: string;
-  tokenUrl: string;
-}): PaymentProvider {
-  let token: { expiresAt: number; value: string } | null = null;
-  const headers = async () => {
-    if (!token || token.expiresAt < Date.now() + 60_000) {
-      // Form-encoded, as OAuth asks: PayU's production sign-in refuses a JSON body.
-      const body = await call('PAYU', settings.tokenUrl, {
-        body: new URLSearchParams({
-          client_id: settings.clientId,
-          client_secret: settings.clientSecret,
-          grant_type: 'client_credentials',
-          scope: 'create_payment_links read_payment_links',
-        }).toString(),
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/x-www-form-urlencoded',
-        },
-        method: 'POST',
-      });
-      token = {
-        expiresAt: Date.now() + Number(body.expires_in ?? 0) * 1000,
-        value: String(body.access_token),
-      };
-    }
-
-    return {
-      authorization: `Bearer ${token.value}`,
-      'content-type': 'application/json',
-      merchantId: settings.merchantId,
-    };
-  };
-
-  return {
-    // ponytail: the PayU link API given to us has no cancel; a link takes one payment, and the
-    // till checks it once more before letting it go. Add PayU's deactivate call if they send it.
-    async cancel() {},
-    async create({ amount, description }) {
-      const body = await call('PAYU', `${settings.baseUrl}/payment-links/`, {
-        body: JSON.stringify({
-          description,
-          isPartialPaymentAllowed: false,
-          source: 'API',
-          subAmount: amount,
-        }),
-        headers: await headers(),
+    async refund({ amount, key, paymentId }) {
+      const body = await call('RAZORPAY', `${api}/payments/${paymentId}/refund`, {
+        body: JSON.stringify({ amount: Math.round(amount * 100), receipt: key }),
+        // Razorpay's own guard: the same key again is the same refund, never a second one.
+        headers: { ...headers, 'x-refund-idempotency': key },
         method: 'POST',
       });
 
-      const result = (body.result ?? {}) as Json;
+      if (body.status === 'failed' || !text(body.id)) {
+        throw new BadGatewayException(
+          'Razorpay did not refund it. Try again, or refund it in Razorpay and mark it refunded.',
+        );
+      }
 
-      return link('PAYU', result.paymentLink, result.invoiceNumber);
-    },
-    async read(providerRef) {
-      const body = await call('PAYU', `${settings.baseUrl}/payment-links/${providerRef}`, {
-        headers: await headers(),
-      });
-      const result = (body.result ?? {}) as Json;
-      const paid = Number(result.dueAmount) === 0 && Number(result.totalAmountCollected) > 0;
-
-      return {
-        closed: !paid && payuClosedStatuses.has(text(result.status).toLowerCase()),
-        paid,
-        reference: paid ? text(result.transactionId) || providerRef : null,
-      };
+      return text(body.id);
     },
   };
 }
@@ -297,7 +248,7 @@ function payuInvoices(settings: {
   salt: string;
   url: string;
 }): PaymentProvider {
-  const post = (command: string, var1: string) =>
+  const post = (command: string, var1: string, more: Record<string, string> = {}) =>
     call('PAYU', settings.url, {
       body: new URLSearchParams({
         command,
@@ -306,6 +257,7 @@ function payuInvoices(settings: {
           .digest('hex'),
         key: settings.key,
         var1,
+        ...more,
       }).toString(),
       headers: {
         accept: 'application/json',
@@ -318,7 +270,7 @@ function payuInvoices(settings: {
     async cancel(providerRef) {
       await post('expire_invoice', providerRef);
     },
-    async create({ amount, customer, description, reference }) {
+    async create({ amount, customer, description, reference, returnUrl }) {
       // PayU's order number: short and plain, from the payment's own id.
       const txnid = `fnb${reference.replace(/[^a-zA-Z0-9]/g, '').slice(0, 22)}`;
       const reply: unknown = await post(
@@ -331,6 +283,9 @@ function payuInvoices(settings: {
           productinfo: description,
           send_email_now: '0',
           send_sms: '0',
+          // A guest paying on their own phone is posted back to their order page, paid or not
+          // (it asks the server). Otherwise PayU leaves them on its own page (2026-12-09).
+          ...(returnUrl ? { furl: returnUrl, surl: returnUrl } : {}),
           txnid,
           validation_period: 1,
         }),
@@ -356,14 +311,31 @@ function payuInvoices(settings: {
         reference: paid ? text(details?.mihpayid) || providerRef : null,
       };
     },
+    async refund({ amount, key, paymentId }) {
+      const body = await post('cancel_refund_transaction', paymentId, {
+        // PayU's token for this refund, at most 23 characters: ours, so PayU takes it only once.
+        var2: `rf${key.replace(/[^a-zA-Z0-9]/g, '').slice(0, 21)}`,
+        var3: amount.toFixed(2),
+      });
+
+      // PayU says no with status 0 and a message, on HTTP 200.
+      if (Number(body.status) !== 1) {
+        throw new BadGatewayException(`PayU refused it: ${text(body.msg) || 'no reason given'}`);
+      }
+
+      return text(body.request_id) || paymentId;
+    },
   };
 }
 
 export interface PinelabsMachine {
+  /** The terminal Plutus pushes the bill to (zero-click); without it the cashier types the PTRN. */
+  clientId?: string;
   imei: string;
   merchantId: string;
   merchantStorePosCode: string;
   securityToken: string;
+  storeId?: string;
 }
 
 // Plutus statuses that end a payment unpaid. Anything else not approved (a plain "ERROR", say)
@@ -385,6 +357,11 @@ export function pinelabs(
     MerchantID: machine.merchantId,
     MerchantStorePosCode: machine.merchantStorePosCode,
     SecurityToken: machine.securityToken,
+  };
+  // Names the terminal, so the upload pops up on it and a cancel clears it.
+  const terminal = {
+    ...(machine.clientId ? { ClientId: machine.clientId } : {}),
+    ...(machine.storeId ? { StoreId: machine.storeId } : {}),
   };
   const post = (path: string, body: Json) =>
     call('PINELABS', `${baseUrl}/${path}`, {
@@ -414,6 +391,7 @@ export function pinelabs(
     async cancel(providerRef, amount) {
       const body = await post('CancelTransaction', {
         ...credentials,
+        ...terminal,
         Amount: Math.round(amount * 100),
         PlutusTransactionReferenceID: Number(providerRef),
         TakeToHomeScreen: true,
@@ -427,6 +405,7 @@ export function pinelabs(
     async create({ amount, reference }) {
       const body = await post('UploadBilledTransaction', {
         ...credentials,
+        ...terminal,
         // Plutus' Card (1) or UPI Sale (10, a UPI QR on the machine).
         AllowedPaymentMode: mode === 'UPI' ? '10' : '1',
         Amount: Math.round(amount * 100),
@@ -510,12 +489,14 @@ export async function findCardMachine(
   return null;
 }
 
-/** A machine's four Pine Labs details, or null while any is missing. */
+/** A machine's four Pine Labs details (and its terminal, if saved), or null while any is missing. */
 function pinelabsDetails(machine: {
+  pinelabClientId: string | null;
   pinelabImei: string | null;
   pinelabMerchantId: string | null;
   pinelabMerchantStorePosCode: string | null;
   pinelabSecurityToken: string | null;
+  pinelabStoreId: string | null;
 }): PinelabsMachine | null {
   const details: PinelabsMachine = {
     imei: machine.pinelabImei?.trim() ?? '',
@@ -524,7 +505,13 @@ function pinelabsDetails(machine: {
     securityToken: openField(machine.pinelabSecurityToken)?.trim() ?? '',
   };
 
-  return Object.values(details).every(Boolean) ? details : null;
+  return Object.values(details).every(Boolean)
+    ? {
+        ...details,
+        clientId: machine.pinelabClientId?.trim() || undefined,
+        storeId: machine.pinelabStoreId?.trim() || undefined,
+      }
+    : null;
 }
 
 /** A location's card machines with all four Pine Labs details, by name: what stewards carry. */
@@ -557,19 +544,33 @@ export interface LocationPaymentKeys {
   razorpayKeySecret: string | null;
 }
 
-// One provider per set of keys, so a PayU token is reused across bills like the shared one.
+// One provider per set of keys: a location's account is set up once.
 const byKeys = new Map<string, PaymentProvider>();
+
+/** PayU's live invoice service; PAYU_POSTSERVICE_URL names another (PayU's test one, say). */
+const payuLiveInvoiceUrl = 'https://info.payu.in/merchant/postservice.php?form=2';
+
+/**
+ * A gateway the location picked without its keys: offered, so the till says what is missing, but
+ * every call is refused. No other account stands in (the user, 2026-12-16).
+ */
+function notSetUp(message: string): PaymentProvider {
+  const refuse = () => Promise.reject(new BadRequestException(message));
+
+  return { cancel: refuse, create: refuse, read: refuse, refund: refuse, setupMissing: message };
+}
+
+const addKeys = 'An admin can add them under Locations; until then, take the payment another way.';
 
 /**
  * The UPI gateway a location's tills offer: only the one its Online Payment Option picks, on the
- * location's own account when every key of it is set, else on the shared server keys. None
+ * location's own account. Picked without its keys, it refuses every payment and says why. None
  * offers none.
  */
 export function locationProviders(config: ConfigService, location: LocationPaymentKeys) {
   const value = (key: string) => config.get<string>(key)?.trim() || '';
   const own = (...keys: Array<string | null>) => keys.map((key) => key?.trim() ?? '');
   const providers = new Map<OnlinePaymentProvider, PaymentProvider>();
-  const shared = paymentProviders(config);
   const once = (cacheKey: string, build: () => PaymentProvider) => {
     if (!byKeys.has(cacheKey)) byKeys.set(cacheKey, build());
     return byKeys.get(cacheKey)!;
@@ -577,27 +578,43 @@ export function locationProviders(config: ConfigService, location: LocationPayme
 
   if (location.onlinePaymentOption === 'RAZORPAY') {
     const [keyId, keySecret] = own(location.razorpayKeyId, openField(location.razorpayKeySecret));
-    const provider =
+    providers.set(
+      'RAZORPAY',
       keyId && keySecret
         ? once(`RAZORPAY:${keyId}:${keySecret}`, () => razorpay(keyId, keySecret))
-        : shared.get('RAZORPAY');
-    if (provider) providers.set('RAZORPAY', provider);
+        : notSetUp(
+            `Razorpay is not set up for this location: its Razorpay key ID and key secret are not saved. ${addKeys}`,
+          ),
+    );
   }
 
   if (location.onlinePaymentOption === 'PAYU') {
-    const [clientId, clientSecret, merchantId] = own(
-      location.payuClientId,
-      openField(location.payuClientSecret),
-      location.payuMerchantId,
-    );
-    const endpoints = { baseUrl: value('PAYU_BASE_URL'), tokenUrl: value('PAYU_TOKEN_URL') };
-    const provider =
-      clientId && clientSecret && merchantId && endpoints.baseUrl && endpoints.tokenUrl
-        ? once(`PAYU:${clientId}:${clientSecret}:${merchantId}`, () =>
-            payu({ ...endpoints, clientId, clientSecret, merchantId }),
-          )
-        : shared.get('PAYU');
-    if (provider) providers.set('PAYU', provider);
+    // PayU is the merchant key and salt PayU gives a business, and nothing else (the user,
+    // 2026-12-09). They are kept in the payuClientId and payuClientSecret columns, named for an
+    // OAuth client PayU refused (401) for Smart. The MID is kept for reference only.
+    const [key, salt] = own(location.payuClientId, openField(location.payuClientSecret));
+    const email = value('PAYU_INVOICE_EMAIL');
+    let provider: PaymentProvider;
+
+    if (!key || !salt) {
+      provider = notSetUp(
+        `PayU is not set up for this location: its PayU key and salt are not saved. ${addKeys}`,
+      );
+    } else if (!email) {
+      provider = notSetUp(
+        "PayU is not set up on this server: it has no email for PayU's links. Ask IT to add it; until then, take the payment another way.",
+      );
+    } else {
+      provider = once(`PAYU:${key}:${salt}`, () =>
+        payuInvoices({
+          email,
+          key,
+          salt,
+          url: value('PAYU_POSTSERVICE_URL') || payuLiveInvoiceUrl,
+        }),
+      );
+    }
+    providers.set('PAYU', provider);
   }
 
   return providers;
@@ -622,38 +639,4 @@ export async function providersAt(
   });
 
   return location ? locationProviders(config, location) : new Map<never, never>();
-}
-
-/** The providers whose keys are all set on the server: the shared accounts. */
-export function paymentProviders(config: ConfigService) {
-  const value = (key: string) => config.get<string>(key)?.trim() || '';
-  const providers = new Map<OnlinePaymentProvider, PaymentProvider>();
-
-  if (value('RAZORPAY_KEY_ID') && value('RAZORPAY_KEY_SECRET')) {
-    providers.set('RAZORPAY', razorpay(value('RAZORPAY_KEY_ID'), value('RAZORPAY_KEY_SECRET')));
-  }
-
-  const payuSettings = {
-    baseUrl: value('PAYU_BASE_URL'),
-    clientId: value('PAYU_CLIENT_ID'),
-    clientSecret: value('PAYU_CLIENT_SECRET'),
-    merchantId: value('PAYU_MERCHANT_ID'),
-    tokenUrl: value('PAYU_TOKEN_URL'),
-  };
-
-  // The merchant key and salt first: they sign each call, with no OAuth sign-in to fail.
-  const payuKeyAndSalt = {
-    email: value('PAYU_INVOICE_EMAIL'),
-    key: value('PAYU_KEY'),
-    salt: value('PAYU_SALT'),
-    url: value('PAYU_POSTSERVICE_URL'),
-  };
-
-  if (Object.values(payuKeyAndSalt).every(Boolean)) {
-    providers.set('PAYU', payuInvoices(payuKeyAndSalt));
-  } else if (Object.values(payuSettings).every(Boolean)) {
-    providers.set('PAYU', payu(payuSettings));
-  }
-
-  return providers;
 }

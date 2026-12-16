@@ -4,8 +4,7 @@
 // It pins today's statuses, messages, shapes and database effects so refactors can be checked.
 //
 // Runs only with DATABASE_URL_TEST. Every record it makes carries `run` in its name (or hangs off
-// one that does), so it never touches seeded data and needs no cleanup. It never reorders
-// categories for real: PUT /item-categories/order renumbers every category in the database.
+// one that does), so it never touches seeded data and needs no cleanup.
 import { randomUUID } from 'node:crypto';
 import { titleCase } from '@aahar/config';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -252,16 +251,6 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
         400,
         'sortBy must be one of the following values: categoryName, createdAt, isActive, sortOrder, updatedAt',
       ]);
-
-      // The order: validation, and an unknown id refused before anything is renumbered.
-      expect(await refused('PUT', '/item-categories/order', { ids: [] })).toEqual([
-        400,
-        'ids must contain at least 1 elements',
-      ]);
-      const missing = randomUUID();
-      expect(
-        await refused('PUT', '/item-categories/order', { ids: [fx.categoryId, missing] }),
-      ).toEqual([404, `Item category not found: ${missing}`]);
     });
 
     it('drops an inactive category from active lookups and refuses it for new mappings', async () => {
@@ -1497,6 +1486,75 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
     });
   });
 
+  describe('menu order', () => {
+    it("each restaurant orders its own categories and items, and its guests' menus follow", async () => {
+      const restaurantId = idOf(
+        await h.ok('POST', '/restaurants', {
+          hospitalId: fx.hospitalId,
+          restaurantName: name('Menu Order'),
+        }),
+      );
+      // Made in this order, so Item Categories put "first" before "second".
+      const first = await category('Order First');
+      const second = await category('Order Second');
+      const at = { restaurantId };
+      const a1 = idOf((await onMenu('Order A1', at, first)).menu);
+      const a2 = idOf((await onMenu('Order A2', at, first)).menu);
+      const b1 = idOf((await onMenu('Order B1', at, second)).menu);
+      const path = `/restaurant-menus/arrangement?restaurantId=${restaurantId}`;
+      const order = (data: Body) =>
+        (data.categories as Body[]).map((entry) => [
+          entry.categoryId,
+          (entry.items as Body[]).map(idOf),
+        ]);
+
+      // Never arranged: Item Categories' order, then the order the items were added in.
+      expect(order(await h.ok('GET', path))).toEqual([
+        [first, [a1, a2]],
+        [second, [b1]],
+      ]);
+
+      // A stale id (another restaurant's) is skipped; an entry left out keeps a place after.
+      const saved = await h.ok('PUT', '/restaurant-menus/arrangement', {
+        categoryIds: [second, first],
+        menuIds: [b1, a2, randomUUID()],
+        restaurantId,
+      });
+      expect(order(saved)).toEqual([
+        [second, [b1]],
+        [first, [a2, a1]],
+      ]);
+      expect(await h.ok('GET', path)).toEqual(saved);
+
+      const { boardToken } = await h.ok('POST', `/restaurants/${restaurantId}/board-link`, {
+        regenerate: false,
+      });
+      const kiosk = await h.ok(
+        'GET',
+        `/kiosk/${restaurantId}/menu?token=${encodeURIComponent(String(boardToken))}`,
+        undefined,
+        '',
+      );
+      expect(list(kiosk).map(idOf)).toEqual([b1, a2, a1]);
+
+      // Another location's user finds no such restaurant, and may not arrange menus.
+      expect(await refused('GET', path, undefined, fx.viewer)).toEqual([
+        404,
+        'Restaurant not found',
+      ]);
+      expect(
+        (
+          await h.api(
+            'PUT',
+            '/restaurant-menus/arrangement',
+            { categoryIds: [], menuIds: [], restaurantId },
+            fx.viewer,
+          )
+        ).status,
+      ).toBe(403);
+    });
+  });
+
   describe('menu import', () => {
     it('dry-runs, then adds a menu item from its item mapping', async () => {
       const it = await item('Imported Idli');
@@ -1634,10 +1692,6 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
             : [403, 'Forbidden resource'],
         );
       }
-      expect(await refused('PUT', '/item-categories/order', { ids: [fx.categoryId] }, as)).toEqual([
-        403,
-        'Forbidden resource',
-      ]);
       expect(
         await refused('POST', '/restaurant-menus/import', { dryRun: true, rows: [{}] }, as),
       ).toEqual([403, 'Forbidden resource']);

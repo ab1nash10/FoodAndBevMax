@@ -72,8 +72,6 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
   };
 
   beforeAll(async () => {
-    // No UPI gateway or card machine: these shifts are cash only.
-    Object.assign(process.env, { PAYU_CLIENT_ID: ' ', RAZORPAY_KEY_ID: ' ' });
     h = await startHarness();
     const kitchen = firstOf(
       items(await h.ok('GET', '/kitchens?limit=1&isActive=true&sortBy=createdAt&sortOrder=asc')),

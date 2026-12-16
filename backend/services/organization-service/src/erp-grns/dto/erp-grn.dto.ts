@@ -1,7 +1,9 @@
 import { GrnEntryStatus } from '@prisma/client';
-import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType, PickType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsEnum,
@@ -17,162 +19,257 @@ import {
 } from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
+/** Blank text ("" or spaces) is the same as a field left out. */
+const blank = (value: unknown) => typeof value === 'string' && value.trim() === '';
+
 /** The ERP writes numbers as text ("9.80"): a numeric string counts as the number. */
 const AsNumber = () =>
   Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))
-      ? Number(value)
-      : value,
+    blank(value)
+      ? undefined
+      : typeof value === 'string' && Number.isFinite(Number(value))
+        ? Number(value)
+        : value,
   );
 
 /** And a code may come as a number (12344): it counts as the text. */
 const AsText = () =>
-  Transform(({ value }: { value: unknown }) => (typeof value === 'number' ? String(value) : value));
+  Transform(({ value }: { value: unknown }) =>
+    blank(value) ? undefined : typeof value === 'number' ? String(value) : value,
+  );
 
 /**
  * One row the ERP sends: one batch of one item of a GRN, in the ERP's own field names. A GRN
  * is every row with its grn_No; the GRN-wide fields repeat on each row. There is no transaction
  * number: AAHAR gives each request its own and returns it in the response.
+ *
+ * Every field may be left out or blank (the user, 2026-12-09); what is sent is still checked.
+ * Stock cannot move without location, part_item_code, transaction_qty and grn_No, so the
+ * service refuses a row missing one of them, naming it. The rest default: flag 0 (goods in),
+ * batch "*", no expiry, date = when it came, item name and HSN code from the Item master.
  */
 export class ErpGrnRowDto {
-  @ApiProperty({
-    description: 'The AAHAR location: its code, or its name. The GRN goes to its Main Store.',
+  @ApiPropertyOptional({
+    description:
+      'The AAHAR location: its code, or its name. The GRN goes to its Main Store. Needed to ' +
+      'move stock.',
     example: 'BLK',
   })
   @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(200)
-  location!: string;
+  location?: string;
 
-  @ApiProperty({ description: 'The AAHAR item code.', example: 'FNB01921' })
+  @ApiPropertyOptional({
+    description: 'The AAHAR item code. Needed to move stock.',
+    example: 'FNB01921',
+  })
   @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(64)
-  part_item_code!: string;
+  part_item_code?: string;
 
-  @ApiProperty({ example: 'Kinley Water - 1000 Ml' })
+  @ApiPropertyOptional({
+    description: 'Left out: the Item master’s name.',
+    example: 'Kinley Water - 1000 Ml',
+  })
+  @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(200)
-  item_name!: string;
+  item_name?: string;
 
-  @ApiProperty({ description: 'Quantity sent, in the item’s unit.', example: '5' })
+  @ApiPropertyOptional({
+    description: 'Quantity sent, in the item’s unit. Needed to move stock.',
+    example: '5',
+  })
   @AsNumber()
+  @IsOptional()
   @IsNumber({ maxDecimalPlaces: 3 })
   @IsPositive()
-  transaction_qty!: number;
+  transaction_qty?: number;
 
-  @ApiProperty({ example: 'No.' })
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(20)
-  UOM!: string;
-
-  @ApiProperty({ example: '998313' })
+  @ApiPropertyOptional({ example: 'No.' })
   @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(20)
-  'HSN No'!: string;
+  UOM?: string;
 
-  @ApiProperty({
-    description: 'When the goods moved. With no time zone it is India time.',
+  @ApiPropertyOptional({ description: 'Left out: the Item master’s HSN code.', example: '998313' })
+  @AsText()
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  'HSN No'?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'When the goods moved. With no time zone it is India time. Left out: when AAHAR received it.',
     example: '2026-10-26 15:50:00',
   })
+  @AsText()
+  @IsOptional()
   @IsDateString()
-  date!: string;
+  date?: string;
 
-  @ApiProperty({ example: '9.80' })
+  @ApiPropertyOptional({ example: '9.80' })
   @AsNumber()
+  @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  'Unit Rate'!: number;
+  'Unit Rate'?: number;
 
-  @ApiProperty({ example: '15' })
+  @ApiPropertyOptional({ example: '15' })
   @AsNumber()
+  @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  MRP!: number;
+  MRP?: number;
 
-  @ApiProperty({ example: 'IGST@18%' })
+  @ApiPropertyOptional({ example: 'IGST@18%' })
+  @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(30)
-  'Tax Rate'!: string;
+  'Tax Rate'?: string;
 
-  @ApiProperty({ example: '0' })
+  @ApiPropertyOptional({ example: '0' })
   @AsNumber()
+  @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
-  'Discount/Extra Charges'!: number;
+  'Discount/Extra Charges'?: number;
 
-  @ApiProperty({ example: '9.257' })
+  @ApiPropertyOptional({ example: '9.257' })
   @AsNumber()
+  @IsOptional()
   @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0)
-  'Total Value'!: number;
+  'Total Value'?: number;
 
-  @ApiProperty({ example: 'M030634' })
+  @ApiPropertyOptional({ example: 'M030634' })
   @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(64)
-  issued_by!: string;
+  issued_by?: string;
 
-  @ApiProperty({ example: '392851' })
+  @ApiPropertyOptional({ example: '392851' })
   @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(64)
-  purchase_order!: string;
+  purchase_order?: string;
 
-  @ApiProperty({ example: '918590' })
+  @ApiPropertyOptional({ example: '918590' })
   @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(64)
-  requisition!: string;
+  requisition?: string;
 
-  @ApiProperty({
-    description: 'The ERP’s GRN number. Sent again, its rows are added to that GRN.',
+  @ApiPropertyOptional({
+    description:
+      'The ERP’s GRN number. Sent again, its rows are added to that GRN. Needed to move stock.',
     example: '12344',
   })
   @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(64)
-  grn_No!: string;
+  grn_No?: string;
 
-  @ApiProperty({ description: 'The vendor code.', example: 'CAGR0008' })
+  @ApiPropertyOptional({ description: 'The vendor code.', example: 'CAGR0008' })
   @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(64)
-  supplier!: string;
+  supplier?: string;
 
-  @ApiProperty({ example: '*' })
+  @ApiPropertyOptional({ description: 'Left out: "*", no batch.', example: '*' })
   @AsText()
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(64)
-  batch!: string;
+  batch?: string;
 
-  @ApiProperty({ example: '2027-10-26 15:50:00' })
+  @ApiPropertyOptional({
+    description: 'Left out: the batch has no expiry.',
+    example: '2027-10-26 15:50:00',
+  })
+  @AsText()
+  @IsOptional()
   @IsDateString()
-  expiry_date!: string;
+  expiry_date?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
       '0 = goods in (adds to the store), 1 = return to vendor (takes what the Main Store holds of ' +
-      'the batch; the rest is owed until the batch comes back).',
+      'the batch; the rest is owed until the batch comes back). Left out: 0.',
     enum: [0, 1],
     example: 0,
   })
   @AsNumber()
+  @IsOptional()
   @IsIn([0, 1])
-  flag!: 0 | 1;
+  flag?: 0 | 1;
 }
+
+/** Without these no stock can move: always needed, whatever the setting says. */
+export const KEY_GRN_FIELDS = ['location', 'part_item_code', 'transaction_qty', 'grn_No'] as const;
+
+/** The fields a Super Admin may make required (ErpGrnSetting), in the ERP sample's order. */
+export const OPTIONAL_GRN_FIELDS = [
+  'item_name',
+  'UOM',
+  'HSN No',
+  'date',
+  'Unit Rate',
+  'MRP',
+  'Tax Rate',
+  'Discount/Extra Charges',
+  'Total Value',
+  'issued_by',
+  'purchase_order',
+  'requisition',
+  'supplier',
+  'batch',
+  'expiry_date',
+  'flag',
+] as const;
+
+export type OptionalGrnField = (typeof OPTIONAL_GRN_FIELDS)[number];
+
+/** Which of the optional fields the ERP must send after all. */
+export class ErpGrnSettingsDto {
+  @ApiProperty({ enum: OPTIONAL_GRN_FIELDS, example: ['batch', 'expiry_date'], isArray: true })
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(OPTIONAL_GRN_FIELDS, { each: true })
+  requiredFields!: OptionalGrnField[];
+}
+
+/**
+ * What the store team fills in on a received GRN row: only what the ERP left blank (the user,
+ * 2026-12-09). Batch and expiry only on goods in not yet scanned; their stock moves with them.
+ */
+export class FillGrnRowDto extends PickType(ErpGrnRowDto, [
+  'UOM',
+  'HSN No',
+  'Unit Rate',
+  'MRP',
+  'Tax Rate',
+  'Discount/Extra Charges',
+  'Total Value',
+  'issued_by',
+  'purchase_order',
+  'requisition',
+  'supplier',
+  'batch',
+  'expiry_date',
+] as const) {}
 
 /** What the barcode gun read off a pack of a goods-in, and the item when the GRN asks which. */
 export class ScanGrnBatchDto {

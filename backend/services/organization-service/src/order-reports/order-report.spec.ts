@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { amendRefusal, reportFacts, type AmendableBill, type ReportSource } from './order-report';
+import {
+  amendRefusal,
+  cancelRefusal,
+  reportFacts,
+  type AmendableBill,
+  type ReportSource,
+} from './order-report';
 
 const at = (time: string) => new Date(`2026-11-05T${time}+05:30`);
 
@@ -183,6 +189,50 @@ describe('amendRefusal', () => {
     expect(amendRefusal(bill, { paymentMode: 'CASH' }, now)).toBe(
       'The bill is already paid by Cash. Choose another payment mode or transaction ID.',
     );
+  });
+});
+
+describe('cancelRefusal', () => {
+  const now = at('20:00:00');
+  const bill: AmendableBill = {
+    erpSent: false,
+    isComplimentary: false,
+    onlinePaid: false,
+    paymentMode: 'CASH',
+    paymentReference: null,
+    placedAt: at('13:59:30'),
+    status: 'COLLECTED',
+  };
+
+  it('cancels a bill paid by hand or online, complimentary or Pay later, within 48 hours', () => {
+    const bills: AmendableBill[] = [
+      bill,
+      { ...bill, onlinePaid: true, paymentMode: 'UPI' },
+      { ...bill, isComplimentary: true, paymentMode: null },
+      { ...bill, paymentMode: 'PAY_LATER' },
+    ];
+    expect(bills.map((each) => cancelRefusal(each, now))).toEqual([null, null, null, null]);
+  });
+
+  it('refuses a cancelled bill, after 48 hours, a day sent to the ERP and an approved shift', () => {
+    expect(cancelRefusal({ ...bill, status: 'CANCELLED' }, now)).toBe(
+      'This bill is already cancelled.',
+    );
+    expect(cancelRefusal(bill, at('13:59:31').valueOf() + 1728e5)).toBe(
+      'A bill can be cancelled here only within 48 hours of billing.',
+    );
+    expect(cancelRefusal({ ...bill, erpSent: true }, now)).toBe(
+      'This bill’s day has been sent to the ERP, so it can no longer be cancelled.',
+    );
+    expect(cancelRefusal({ ...bill, shiftApproved: true }, now)).toBe(
+      'This bill’s shift is approved, so it can no longer be cancelled.',
+    );
+  });
+
+  it('a gateway-paid bill past its ERP send says so, not that only its mode is fixed', () => {
+    expect(
+      amendRefusal({ ...bill, erpSent: true, onlinePaid: true }, { paymentMode: 'CASH' }, now),
+    ).toBe('This bill’s day has been sent to the ERP, so it can no longer be amended.');
   });
 });
 

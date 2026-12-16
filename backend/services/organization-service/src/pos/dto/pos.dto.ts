@@ -427,3 +427,10 @@ export class SetStaffDiscountsDto {
   @ValidateNested({ each: true })
   rates!: StaffDiscountRateDto[];
 }
+
+export class ComplimentaryRequestsQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  hospitalId?: string;
+}

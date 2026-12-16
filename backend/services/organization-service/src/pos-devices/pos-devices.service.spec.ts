@@ -75,24 +75,16 @@ function serviceWith(devices: Device[]) {
       count: ({ where }: { where: { id: { in: string[] } } }) =>
         where.id.in.filter((id) => id in people).length,
     },
-    // Users' rows on the other live devices.
-    posDeviceUser: {
-      findMany: ({
-        where,
-      }: {
-        where: { posDeviceId?: { not: string }; userId: { in: string[] } };
-      }) =>
+    // Other live devices and their computers; the service compares the names itself.
+    posDevice: {
+      findMany: ({ where }: { where: { id?: { not: string } } }) =>
         devices
-          .filter((device) => !device.deletedAt && device.id !== where.posDeviceId?.not)
-          .flatMap((device) =>
-            (device.users ?? [])
-              .filter((row) => where.userId.in.includes(row.userId))
-              .map((row) => ({
-                ...row,
-                posDevice: { name: device.name },
-                user: { name: people[row.userId] },
-              })),
-          ),
+          .filter((entry) => !entry.deletedAt && entry.id !== where.id?.not)
+          .map((entry) => ({
+            hostName: entry.hostName,
+            name: entry.name,
+            users: (entry.users ?? []).map(({ hostName }) => ({ hostName })),
+          })),
     },
     legalEntity: {
       findFirst: ({ where }: { where: { id: string } }) =>
@@ -146,15 +138,6 @@ function serviceWith(devices: Device[]) {
       devices.find(
         (entry) => entry.hospitalId === hospitalId && entry.code === code && entry.id !== excludeId,
       ) ?? null,
-    findByHostName: (hostName: string, excludeId?: string) => {
-      const device = devices.find(
-        (entry) =>
-          !entry.deletedAt &&
-          entry.hostName?.toLowerCase() === hostName.toLowerCase() &&
-          entry.id !== excludeId,
-      );
-      return device ? withRelations(device) : null;
-    },
     // Each restaurant it serves has its counter, named after the device; the first sync makes it.
     findCounters: (ids: string[]) =>
       devices
@@ -248,7 +231,7 @@ test('a till host name is tagged to one POS device only, whatever its case', asy
     (error: unknown) =>
       error instanceof ConflictException &&
       error.message ===
-        'Host name max-skt-pos-01 is already tagged to Cafe (POS device Ground floor till)',
+        'max-skt-pos-01 is already on POS device Ground floor till. A computer can open only one POS device: remove it there first, or use another computer.',
   );
   // A device keeps its own host name on an edit.
   await assert.doesNotReject(service.update('device-1', { hostName: 'MAX-SKT-POS-01' }, actor));
@@ -262,6 +245,64 @@ test('a host name freed by a deleted device can be used again', async () => {
     actor,
   );
   assert.equal(created.hostName, 'MAX-SKT-POS-01');
+});
+
+// The user, 2026-12-07: a POS can be opened from many computers, a computer opens one POS.
+test('a computer opens one POS device only, whoever is listed with it', async () => {
+  const { service } = serviceWith([
+    device({ users: [{ hostName: 'SKT-POS-07', tillKeyHash: null, userId: 'cashier-1' }] }),
+  ]);
+  const taken = (computer: string) => (error: unknown) =>
+    error instanceof ConflictException &&
+    error.message ===
+      `${computer} is already on POS device Ground floor till. A computer can open only one POS device: remove it there first, or use another computer.`;
+
+  // Another user with that computer (any case, with its domain) on a second device.
+  await assert.rejects(
+    service.create(
+      {
+        code: 'POS-02',
+        hospitalId: 'saket',
+        name: 'Second till',
+        users: [{ hostName: 'skt-pos-07.maxhealthcare.com', userId: 'am-1' }],
+      },
+      actor,
+    ),
+    taken('skt-pos-07.maxhealthcare.com'),
+  );
+  // A second device's host name: neither a computer listed on the first nor the first's host name.
+  for (const hostName of ['SKT-POS-07', 'max-skt-pos-01']) {
+    await assert.rejects(
+      service.create({ code: 'POS-02', hospitalId: 'saket', hostName, name: 'Second till' }, actor),
+      taken(hostName),
+    );
+  }
+  // One device: many computers, and users sharing one.
+  await assert.doesNotReject(
+    service.update(
+      'device-1',
+      {
+        hostName: 'MAX-SKT-POS-01',
+        users: [
+          { hostName: 'SKT-POS-07', userId: 'cashier-1' },
+          { hostName: 'SKT-POS-08', userId: 'am-1' },
+        ],
+      },
+      actor,
+    ),
+  );
+  await assert.doesNotReject(
+    service.update(
+      'device-1',
+      {
+        users: [
+          { hostName: 'SKT-POS-07', userId: 'cashier-1' },
+          { hostName: 'skt-pos-07', userId: 'am-1' },
+        ],
+      },
+      actor,
+    ),
+  );
 });
 
 test('a device code is unique within its location', async () => {
@@ -442,7 +483,7 @@ test('a device lists who may open its till, each with their own computer, once a
     ),
     (error: unknown) =>
       error instanceof ConflictException &&
-      /Area Manager already opens POS device Cafe Till/.test(error.message),
+      error.message.startsWith('ho-lap-1651.maxhealthcare.com is already on POS device Cafe Till.'),
   );
 
   // A new computer name loses the old key; a user left off is removed.

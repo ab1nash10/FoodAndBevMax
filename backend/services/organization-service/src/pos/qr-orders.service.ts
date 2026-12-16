@@ -66,6 +66,11 @@ const SWEEP_WINDOW_MS = 24 * 60 * 60_000;
 const STUCK_RETRY_MS = 60 * 60_000;
 /** A cancelled Razorpay order is asked again this long: an open checkout can still be paid. */
 const RECHECK_CANCELLED_MS = 30 * 60_000;
+/**
+ * A cancelled PayU link, then once an hour (STUCK_RETRY_MS) for this long: PayU said "Not Found"
+ * for over half an hour of a link paid at once (Smart, 2026-12-09).
+ */
+const PAYU_RECHECK_MS = 24 * 60 * 60_000;
 const SWEEP_BATCH = 20;
 const paidLate = 'Paid after the order was cancelled.';
 
@@ -120,6 +125,11 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
   private readonly secret: string;
   private sweeper?: NodeJS.Timeout;
   private sweeping = false;
+  /**
+   * Cancelled PayU payments past their first 30 minutes, and when each was last asked.
+   * ponytail: per pod and lost on restart, so each pod asks hourly and a restart asks at once.
+   */
+  private readonly payuAskedAt = new Map<string, number>();
 
   constructor(
     private readonly config: ConfigService,
@@ -354,7 +364,9 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
 
   /**
    * The menu: for a room at the room price, or for pickup at the counter's. A restaurant without
-   * In Room Dining serves pickup only. Dishes off for now or sold out are listed, not available.
+   * In Room Dining serves pickup only. Only what a guest can order now is listed (the user,
+   * 2026-12-12; QR only: the till lists the rest): sold out (a Readymade or MRP item the QR counter
+   * has none of: stock 0), switched off and outside its serving hours are left off.
    */
   async menu(restaurantId: string, token: string | undefined, channel: QrChannel = 'ROOM') {
     const restaurant = await this.restaurant(restaurantId, token);
@@ -376,10 +388,10 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       roomDelivery: restaurant.inRoomDiningEnabled,
       staffDiscount: restaurant.staffDiscountApplicable,
       items: (menu?.items ?? [])
-        // Not sold this way at all (no room price): not on this menu.
-        .filter((item) => item.price !== null)
+        // Not sold this way at all (no room price), not on sale now, or sold out: not on this menu.
+        .filter((item) => item.price !== null && item.isOnSale && item.stock !== 0)
         .map((item) => ({
-          available: item.isOnSale && (item.stock === null || item.stock > 0),
+          available: true,
           category: item.category,
           foodType: item.foodType,
           gstPercent: item.gstPercent,
@@ -664,11 +676,16 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     });
   }
 
-  /** The location's UPI gateway (Razorpay or PayU), if it has one set up. */
+  /**
+   * The location's UPI gateway (Razorpay or PayU), if it has one set up. One picked without its
+   * keys is not offered: a guest is told to pay another way, not what an admin must fix.
+   */
   private async upiProvider(hospitalId: string) {
-    return [...(await providersAt(this.prisma, this.config, hospitalId)).keys()].find(
-      (name) => name !== 'PINELABS',
-    );
+    const gateways = await providersAt(this.prisma, this.config, hospitalId);
+
+    return [...gateways].find(
+      ([name, gateway]) => name !== 'PINELABS' && !gateway.setupMissing,
+    )?.[0];
   }
 
   /** Whether the kiosk takes orders now, and how it can be paid: UPI, the counter's card machine. */
@@ -977,26 +994,45 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
   /**
    * Razorpay has no cancel for an order (nor AAHAR for a PayU link), so a checkout still open on
    * the guest's phone can take a payment after AAHAR let it go. Those cancelled in the last 30
-   * minutes are asked again; one
+   * minutes are asked again each run, and PayU's once an hour for a day after; one
    * found paid is kept for a refund: its order, closed by then, becomes paid but not billed (a
    * till's payment gets its own "refund it" row from OnlinePaymentsService).
    */
   private async recheckCancelled(now: number) {
+    const lately = new Date(now - RECHECK_CANCELLED_MS);
+
+    for (const [id, at] of this.payuAskedAt) {
+      if (now - at >= STUCK_RETRY_MS) this.payuAskedAt.delete(id);
+    }
+
     const payments = await this.prisma.onlinePayment.findMany({
       orderBy: { updatedAt: 'asc' },
-      select: { id: true },
+      select: { id: true, updatedAt: true },
       take: SWEEP_BATCH,
       where: {
         // Neither can be cancelled at the provider: a Razorpay order, a PayU payment link.
-        // case matters: Razorpay's own id prefix, not a search. As lateRecheckable says.
-        OR: [{ provider: 'RAZORPAY', providerRef: { startsWith: 'order_' } }, { provider: 'PAYU' }],
+        OR: [
+          {
+            provider: 'RAZORPAY',
+            // case matters: Razorpay's own id prefix, not a search. As lateRecheckable says.
+            providerRef: { startsWith: 'order_' },
+            updatedAt: { gte: lately },
+          },
+          { provider: 'PAYU', updatedAt: { gte: lately } },
+          // PayU after its first 30 minutes: those not asked in the last hour.
+          {
+            id: { notIn: [...this.payuAskedAt.keys()] },
+            provider: 'PAYU',
+            updatedAt: { gte: new Date(now - PAYU_RECHECK_MS) },
+          },
+        ],
         status: OnlinePaymentStatus.CANCELLED,
-        updatedAt: { gte: new Date(now - RECHECK_CANCELLED_MS) },
       },
     });
 
-    for (const { id } of payments) {
+    for (const { id, updatedAt } of payments) {
       try {
+        if (updatedAt < lately) this.payuAskedAt.set(id, now);
         if (!(await this.onlinePayments.paidAfterCancel(id))) continue;
 
         const order = await this.prisma.qrOrder.findUnique({ where: { onlinePaymentId: id } });
@@ -1031,8 +1067,11 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
           roomNumber: order.roomNumber ?? undefined,
           tableName: order.tableName ?? undefined,
         },
-        // The guest bills it: room orders are theirs to place.
-        { actorId: undefined, permissions: ['POS_ROOM_ORDER'] },
+        // The guest bills it: every kind of order (counter pickup, room, table) is theirs to place.
+        {
+          actorId: undefined,
+          permissions: ['POS_COUNTER_ORDER', 'POS_ROOM_ORDER', 'POS_TABLE_ORDER'],
+        },
       );
 
       await this.markBilled(order.id, bill.id, order.channel);

@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  ComplimentaryRequestStatus,
   CounterShiftStatus,
   EmploymentType,
   InventoryLocationType,
@@ -22,6 +23,7 @@ import {
   QrOrderStatus,
   StockReferenceType,
   StockTransactionType,
+  type ComplimentaryRequest,
 } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { openField } from '../common/field-crypto';
@@ -33,6 +35,7 @@ import type { ActorContext } from '../common/request-context';
 import { lockRow } from '../common/row-lock';
 import { addStock } from '../common/stock-balances';
 import { optionalText, toDateOnly, toNumber } from '../common/values';
+import { inMenuOrder, menuOrderBy } from '../restaurant-menus/menu-order';
 import type {
   CancelPosOrderDto,
   CollectPaymentDto,
@@ -72,6 +75,7 @@ import {
   billFinality,
   countedSelect,
   countersWithTill,
+  type CountedBill,
   lockBill,
   recountFrozen,
   shiftStates,
@@ -99,19 +103,25 @@ interface StockTake {
   batchNumber: string | null;
   /** YYYY-MM-DD, as the till read it off the batch. */
   expiryDate: string | null;
-  /** MRP items sell only from stock the counter holds; kitchen items with no stock kept sell freely. */
-  isMrp: boolean;
+  /** Sells only from stock the counter holds (see `counts`); otherwise, with none kept, freely. */
+  counted: boolean;
   itemId: string;
   name: string;
   quantity: number;
 }
 
 /**
- * How many of an item a counter can sell, from counterStock's sellable stock: null for a kitchen
- * item it keeps no stock of (sold freely); an MRP item sells only from its shelf, so none is 0.
+ * Whether an item sells only from stock the counter holds: every item but a Live (cooked to
+ * order) one, at the till (the user, 2026-12-10) and on guests' QR and kiosk orders (2026-12-15).
+ */
+const counts = (itemType: ItemType | null) => itemType !== ItemType.LIVE;
+
+/**
+ * How many of an item a counter can sell, from counterStock's sellable stock: a counted item
+ * with none kept has 0; a Live one with none kept, null (sold freely).
  */
 const stockOf = (stock: Map<string, number>, itemId: string, itemType: ItemType | null) =>
-  stock.get(itemId) ?? (itemType === ItemType.MRP ? 0 : null);
+  stock.get(itemId) ?? (counts(itemType) ? 0 : null);
 
 /**
  * A bill's lines as stock to take: lines of one item and batch add up. At the till an MRP item
@@ -142,8 +152,8 @@ function stockTakes(
     const key = `${menu.itemId}|${batchNumber?.toLowerCase() ?? ''}|${expiryDate ?? ''}`;
     toTake.set(key, {
       batchNumber,
+      counted: counts(menu.item.itemType),
       expiryDate,
-      isMrp,
       itemId: menu.itemId,
       name: menu.item.itemName,
       quantity: (toTake.get(key)?.quantity ?? 0) + quantity,
@@ -549,17 +559,45 @@ export class PosService {
           where: { deletedAt: null, isActive: true, users: { some: { userId: context.actorId } } },
         })
       : [];
-    const matching = devices.filter(
+    const listed = devices.find(
       (device) => wanted && computerName(device.users[0]?.hostName) === wanted,
     );
+    // Not listed with it: a device at their locations whose default hostname it is opens for
+    // them too (the user, 2026-12-16), unless an admin listed them on it with another computer.
+    // They are added to it with that name, so admins see them on it. One device at most: no
+    // computer is on two (see assertComputersFree).
+    const named =
+      listed || !wanted || !context.actorId
+        ? undefined
+        : (
+            await this.prisma.posDevice.findMany({
+              select: { hostName: true, id: true, tillKeyVersion: true },
+              where: {
+                deletedAt: null,
+                hostName: { mode: 'insensitive', startsWith: wanted },
+                isActive: true,
+                users: { none: { userId: context.actorId } },
+              },
+            })
+          ).find((device) => computerName(device.hostName) === wanted);
     // Never name the expected computer: whoever typed a wrong name learns nothing from it.
-    if (!matching.length) {
+    const device = listed ?? named;
+    if (!device) {
       throw new BadRequestException(
-        'You are not listed with this computer’s name on any POS device at your locations. Check the name (Windows: Settings → System → About → Device name), or ask an admin to add you with it to the POS device under POS & Payment Machines.',
+        'No POS device at your locations opens on this computer’s name for you. Check the name (Windows: Settings → System → About → Device name), or ask an admin to set it as the default hostname of the POS device under POS & Payment Machines.',
       );
     }
-    const device = matching[0]!;
-    const row = device.users[0]!;
+    const row =
+      listed?.users[0] ??
+      (await this.prisma.posDeviceUser.create({
+        data: {
+          createdBy: context.actorId,
+          hostName: named!.hostName!,
+          posDeviceId: named!.id,
+          userId: context.actorId!,
+        },
+        select: { hostName: true, id: true, tillKeyHash: true },
+      }));
 
     // ponytail: one key per device, computer and revoke (not per browser), so users sharing a
     // computer share it and none is pushed out. Revoking stops them all for good: the device's
@@ -858,25 +896,25 @@ export class PosService {
   async menu(query: PosMenuQueryDto) {
     const counter = await this.findCounter(query.counterId);
     const now = new Date();
-    const menus = await this.prisma.restaurantMenu.findMany({
-      include: {
-        category: { select: { categoryName: true, id: true, sortOrder: true } },
-        item: { select: { itemCode: true, itemName: true, itemType: true, type: true } },
-      },
-      // Categories in their set order (Item Categories), then each item's place in the menu.
-      orderBy: [
-        { category: { sortOrder: 'asc' } },
-        { displayOrder: 'asc' },
-        { item: { itemName: 'asc' } },
-      ],
-      where: {
-        deletedAt: null,
-        isActive: true,
-        ...sellableMenu,
-        restaurantId: counter.restaurantId,
-        serveAt: { in: servedOn(query.channel) },
-      },
-    });
+    // In the restaurant's own order (Menu order screen); the QR page lists this menu too.
+    const menus = await inMenuOrder(
+      this.prisma,
+      counter.restaurantId,
+      await this.prisma.restaurantMenu.findMany({
+        include: {
+          category: { select: { categoryName: true, id: true, sortOrder: true } },
+          item: { select: { itemCode: true, itemName: true, itemType: true, type: true } },
+        },
+        orderBy: menuOrderBy,
+        where: {
+          deletedAt: null,
+          isActive: true,
+          ...sellableMenu,
+          restaurantId: counter.restaurantId,
+          serveAt: { in: servedOn(query.channel) },
+        },
+      }),
+    );
     const itemIds = menus.map((menu) => menu.itemId);
     const { batches, held, stock } = await this.counterStock(
       counter.id,
@@ -916,13 +954,14 @@ export class PosService {
   }
 
   /**
-   * Items a counter has none of to sell now (0 on the till's menu): the kiosk leaves them off, so
-   * no guest pays for what the bill would refuse.
+   * What a counter has left to sell of each item, as the till's menu counts it: 0 for none, null
+   * when it keeps no stock of it. The kiosk leaves the 0s off, so no guest pays for what the bill
+   * would refuse, and stops a guest adding more than the rest (the user, 2026-12-09).
    */
-  async soldOut(
+  async stockLeft(
     counter: { hospitalId: string; id: string },
     items: ReadonlyArray<{ itemId: string; itemType: ItemType | null }>,
-  ) {
+  ): Promise<Map<string, number | null>> {
     const itemIds = [...new Set(items.map((item) => item.itemId))];
     const { stock } = await this.counterStock(
       counter.id,
@@ -932,11 +971,7 @@ export class PosService {
       await heldStock(this.prisma, counter.id, new Date()),
     );
 
-    return new Set(
-      items
-        .filter((item) => stockOf(stock, item.itemId, item.itemType) === 0)
-        .map((item) => item.itemId),
-    );
+    return new Map(items.map((item) => [item.itemId, stockOf(stock, item.itemId, item.itemType)]));
   }
 
   /**
@@ -1046,32 +1081,7 @@ export class PosService {
    */
   /** Bills at a counter; `tillId` is the till (POS device) it was billed at. */
   async createOrder(dto: CreatePosOrderDto, context: ActorContext, tillId?: string) {
-    // Operator access, as the previous system's operator master set it per person.
-    // A table order is served at its table: one without it would be lost on the floor.
-    if (dto.channel === OrderChannel.TABLE && !optionalText(dto.tableName)) {
-      throw new BadRequestException('A table order needs its table.');
-    }
-
-    if (dto.channel === OrderChannel.ROOM && !context.permissions?.includes('POS_ROOM_ORDER')) {
-      throw new ForbiddenException('You do not have access to bill room orders.');
-    }
-
-    // Pay later (the user, 2026-11-26): a room order billed now, its payment collected later.
-    if (
-      dto.paymentMode === PaymentMode.PAY_LATER &&
-      (dto.channel !== OrderChannel.ROOM || dto.onlinePaymentId)
-    ) {
-      throw new BadRequestException('Pay later is for room orders only.');
-    }
-
-    if (dto.isComplimentary && !context.permissions?.includes('POS_COMPLIMENTARY_APPROVE')) {
-      throw new ForbiddenException('You cannot approve a complimentary meal.');
-    }
-
-    // Free means no payment: one taken anyway would be money no report or shift check expects.
-    if (dto.isComplimentary && dto.onlinePaymentId) {
-      throw new BadRequestException('A complimentary meal is free: it takes no payment.');
-    }
+    this.assertMayBill(dto, context, true);
 
     const counter = await this.findCounter(dto.counterId);
     const clientOrderId = dto.clientOrderId.trim();
@@ -1099,6 +1109,289 @@ export class PosService {
 
       throw error;
     }
+  }
+
+  /**
+   * Operator access, as the previous system's operator master set it per person, and the rules
+   * every bill keeps. `billing` false: a complimentary meal sent for approval, not billed now.
+   */
+  private assertMayBill(dto: CreatePosOrderDto, context: ActorContext, billing: boolean): void {
+    // A table order is served at its table: one without it would be lost on the floor.
+    if (dto.channel === OrderChannel.TABLE && !optionalText(dto.tableName)) {
+      throw new BadRequestException('A table order needs its table.');
+    }
+
+    // Each kind of order is ticked per operator on their Operators record (2026-12-07).
+    const access = (
+      {
+        [OrderChannel.COUNTER]: ['POS_COUNTER_ORDER', 'counter'],
+        [OrderChannel.ROOM]: ['POS_ROOM_ORDER', 'room'],
+        [OrderChannel.TABLE]: ['POS_TABLE_ORDER', 'table'],
+      } as const
+    )[dto.channel];
+
+    if (access && !context.permissions?.includes(access[0])) {
+      throw new ForbiddenException(`You do not have access to bill ${access[1]} orders.`);
+    }
+
+    // Pay later (the user, 2026-11-26): a room order billed now, its payment collected later.
+    if (
+      dto.paymentMode === PaymentMode.PAY_LATER &&
+      (dto.channel !== OrderChannel.ROOM || dto.onlinePaymentId)
+    ) {
+      throw new BadRequestException('Pay later is for room orders only.');
+    }
+
+    if (
+      billing &&
+      dto.isComplimentary &&
+      !context.permissions?.includes('POS_COMPLIMENTARY_APPROVE')
+    ) {
+      throw new ForbiddenException('You cannot approve a complimentary meal.');
+    }
+
+    // Free means no payment: one taken anyway would be money no report or shift check expects.
+    if (dto.isComplimentary && dto.onlinePaymentId) {
+      throw new BadRequestException('A complimentary meal is free: it takes no payment.');
+    }
+  }
+
+  /**
+   * A complimentary meal from someone who may add one but not approve it (the user, 2026-12-07).
+   * Checked and priced like a bill now, so an approval does not fail on what was wrong from the
+   * start; billed, and so sent to the kitchen, only when an approver approves it. Sending the
+   * same clientOrderId again returns the request already made.
+   */
+  async requestComplimentary(dto: CreatePosOrderDto, context: ActorContext, tillId?: string) {
+    if (!dto.isComplimentary) {
+      throw new BadRequestException('Only a complimentary meal is sent for approval.');
+    }
+
+    this.assertMayBill(dto, context, false);
+
+    const reason = optionalText(dto.complimentaryReason);
+
+    if (!reason || !context.actorId) {
+      throw new BadRequestException('Say why the meal is complimentary.');
+    }
+
+    const counter = await this.findCounter(dto.counterId);
+    const clientOrderId = dto.clientOrderId.trim();
+    const sent = () =>
+      this.prisma.complimentaryRequest.findUnique({
+        where: { counterId_clientOrderId: { clientOrderId, counterId: counter.id } },
+      });
+    const existing = await sent();
+
+    if (existing) {
+      return this.complimentaryView(existing);
+    }
+
+    const { priced } = await this.quote(this.prisma, counter, dto, new Date());
+
+    try {
+      const created = await this.prisma.complimentaryRequest.create({
+        data: {
+          clientOrderId,
+          counterId: counter.id,
+          hospitalId: counter.hospitalId,
+          items: priced.map(({ menu, quantity }) => ({ name: menu.item.itemName, quantity })),
+          order: { ...dto, clientOrderId } as unknown as Prisma.InputJsonValue,
+          reason,
+          requestedBy: context.actorId,
+          tillId: tillId ?? null,
+        },
+      });
+
+      await this.auditLog.record({
+        action: 'CREATE',
+        actorId: context.actorId,
+        entityId: created.id,
+        entityName: 'complimentary_requests',
+        hospitalId: counter.hospitalId,
+        ipAddress: context.ipAddress,
+        newValue: { items: created.items, reason },
+      });
+
+      return await this.complimentaryView(created);
+    } catch (error) {
+      const raced =
+        error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
+          ? await sent()
+          : null;
+
+      if (raced) {
+        return this.complimentaryView(raced);
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * The complimentary meals waiting for approval, and those decided in the last day (so the
+   * sender sees what became of theirs), newest first. An approver sees everyone's at their
+   * locations; anyone else only their own.
+   */
+  async listComplimentaryRequests(hospitalId: string | undefined, context: ActorContext) {
+    const mayApprove = context.permissions?.includes('POS_COMPLIMENTARY_APPROVE');
+    const rows = await this.prisma.complimentaryRequest.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      where: {
+        OR: [
+          { status: ComplimentaryRequestStatus.PENDING },
+          { decidedAt: { gte: new Date(Date.now() - 86_400_000) } },
+        ],
+        ...(hospitalId ? { hospitalId } : {}),
+        ...(mayApprove ? {} : { requestedBy: context.actorId ?? '' }),
+      },
+    });
+
+    return this.complimentaryViews(rows);
+  }
+
+  /** Bills a waiting complimentary meal: the sender's bill, at their counter, in its open shift. */
+  async approveComplimentary(id: string, context: ActorContext) {
+    const request = await this.pendingComplimentary(id);
+    const counter = await this.findCounter(request.counterId);
+    const dto = request.order as unknown as CreatePosOrderDto;
+    const orderId = await this.prisma.$transaction(async (tx) => {
+      await this.decideComplimentary(tx, id, context, {
+        status: ComplimentaryRequestStatus.APPROVED,
+      });
+      // As billed by the sender at their till: the approver only approves it.
+      const billId = await this.billOrder(
+        tx,
+        counter,
+        request.clientOrderId,
+        { ...dto, isComplimentary: true, onlinePaymentId: undefined },
+        { ...context, actorId: request.requestedBy },
+        request.tillId ?? undefined,
+      );
+
+      await tx.complimentaryRequest.update({ data: { orderId: billId }, where: { id } });
+      await this.auditLog.record(
+        {
+          action: 'APPROVE',
+          actorId: context.actorId,
+          entityId: id,
+          entityName: 'complimentary_requests',
+          hospitalId: request.hospitalId,
+          ipAddress: context.ipAddress,
+          newValue: { orderId: billId },
+        },
+        tx,
+      );
+
+      return billId;
+    });
+
+    return this.detail(orderId);
+  }
+
+  async rejectComplimentary(id: string, reason: string, context: ActorContext) {
+    const request = await this.pendingComplimentary(id);
+    const rejectReason = reason.trim();
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.decideComplimentary(tx, id, context, {
+        rejectReason,
+        status: ComplimentaryRequestStatus.REJECTED,
+      });
+      await this.auditLog.record(
+        {
+          action: 'REJECT',
+          actorId: context.actorId,
+          entityId: id,
+          entityName: 'complimentary_requests',
+          hospitalId: request.hospitalId,
+          ipAddress: context.ipAddress,
+          newValue: { rejectReason },
+        },
+        tx,
+      );
+    });
+
+    const [rejected] = await this.complimentaryViews([
+      await this.prisma.complimentaryRequest.findUniqueOrThrow({ where: { id } }),
+    ]);
+
+    return rejected;
+  }
+
+  /** Read through the location scope: another location's request is not found. */
+  private async pendingComplimentary(id: string) {
+    const request = await this.prisma.complimentaryRequest.findFirst({ where: { id } });
+
+    if (!request) {
+      throw new NotFoundException('Complimentary meal not found.');
+    }
+
+    if (request.status !== ComplimentaryRequestStatus.PENDING) {
+      throw new ConflictException('This complimentary meal has already been approved or rejected.');
+    }
+
+    return request;
+  }
+
+  /** Claims the decision: of two approvers deciding at once, only the first gets it. */
+  private async decideComplimentary(
+    tx: Prisma.TransactionClient,
+    id: string,
+    context: ActorContext,
+    data: { rejectReason?: string; status: ComplimentaryRequestStatus },
+  ) {
+    const { count } = await tx.complimentaryRequest.updateMany({
+      data: { ...data, decidedAt: new Date(), decidedBy: context.actorId },
+      where: { id, status: ComplimentaryRequestStatus.PENDING },
+    });
+
+    if (count === 0) {
+      throw new ConflictException('This complimentary meal has already been approved or rejected.');
+    }
+  }
+
+  private async complimentaryView(row: ComplimentaryRequest) {
+    const [view] = await this.complimentaryViews([row]);
+
+    return view;
+  }
+
+  private async complimentaryViews(rows: ComplimentaryRequest[]) {
+    const [names, counters] = await Promise.all([
+      userNames(
+        this.prisma,
+        rows.flatMap((row) => [row.requestedBy, row.decidedBy]),
+      ),
+      this.prisma.counter.findMany({
+        select: { id: true, restaurant: { select: { restaurantName: true } } },
+        where: { id: { in: [...new Set(rows.map((row) => row.counterId))] } },
+      }),
+    ]);
+    const restaurantOf = new Map(
+      counters.map((counter) => [counter.id, counter.restaurant.restaurantName]),
+    );
+
+    return rows.map((row) => {
+      const order = row.order as unknown as Partial<CreatePosOrderDto>;
+
+      return {
+        channel: order.channel ?? OrderChannel.COUNTER,
+        createdAt: row.createdAt,
+        decidedAt: row.decidedAt,
+        decidedBy: row.decidedBy ? (names.get(row.decidedBy) ?? null) : null,
+        id: row.id,
+        items: row.items as Array<{ name: string; quantity: number }>,
+        orderId: row.orderId,
+        reason: row.reason,
+        rejectReason: row.rejectReason,
+        requestedBy: names.get(row.requestedBy) ?? '',
+        restaurantName: restaurantOf.get(row.counterId) ?? '',
+        roomNumber: order.roomNumber ?? null,
+        status: row.status,
+      };
+    });
   }
 
   private findByClientId(counterId: string, clientOrderId: string) {
@@ -1540,8 +1833,8 @@ export class PosService {
   /**
    * What the counter can sell of an entry now, by the rules every bill and every online payment
    * follow: earliest expiry first, skipping expired batches and batches on hold for a return to
-   * the vendor. A line naming a batch (every MRP line billed at the till) is that batch only. An
-   * MRP item sells only from stock the counter holds; a kitchen item the counter keeps no stock
+   * the vendor. A line naming a batch (every MRP line billed at the till) is that batch only. A
+   * counted item sells only from stock the counter holds; any other the counter keeps no stock
    * of (no balance rows at all) sells freely: null. What open payments hold (`forPayments`, by
    * item, whichever batch they take) is not for sale. Short of the quantity, refused; a `guest`
    * is told in their own words.
@@ -1585,7 +1878,7 @@ export class PosService {
       );
     }
 
-    if (balances.length === 0 && !entry.isMrp) {
+    if (balances.length === 0 && !entry.counted) {
       return null;
     }
 
@@ -2328,132 +2621,146 @@ export class PosService {
         );
       }
 
-      const current = order;
-      const refused = tillCancelRefusal(current.status);
+      const refused = tillCancelRefusal(order.status);
 
       if (refused) {
         throw new ConflictException(refused);
       }
 
-      const now = new Date();
-      const sold = await tx.stockLedger.findMany({
-        where: {
-          deletedAt: null,
-          referenceId: id,
-          referenceType: StockReferenceType.ORDER,
-          transactionType: StockTransactionType.SALE_OUT,
-        },
-      });
-
-      for (const entry of sold) {
-        const qty = toNumber(entry.qtyOut);
-        // Back on the row the sale took it from. A sale from before sales kept their row
-        // (2026-11-23) finds it again by batch and expiry, oldest business day first, as sales
-        // take stock.
-        const balanceId =
-          entry.stockBalanceId ??
-          (
-            await tx.stockBalance.findFirst({
-              orderBy: { businessDate: { nulls: 'last', sort: 'asc' } },
-              select: { id: true },
-              where: {
-                batchNumber: entry.batchNumber,
-                deletedAt: null,
-                expiryDate: entry.expiryDate,
-                itemId: entry.itemId,
-                locationId: entry.locationId,
-                locationType: entry.locationType,
-              },
-            })
-          )?.id;
-        const restored = balanceId
-          ? await tx.stockBalance.update({
-              data: {
-                availableQty: { increment: qty },
-                lastUpdatedOn: now,
-                updatedBy: context.actorId,
-              },
-              where: { id: balanceId },
-            })
-          : await addStock(
-              tx,
-              {
-                batchNumber: entry.batchNumber,
-                businessDate: null,
-                expiryDate: entry.expiryDate,
-                hospitalId: entry.hospitalId,
-                itemId: entry.itemId,
-                itemType: entry.itemType,
-                locationId: entry.locationId,
-                locationType: entry.locationType,
-              },
-              qty,
-              context.actorId,
-            );
-
-        await tx.stockLedger.create({
-          data: {
-            balanceAfter: toNumber(restored.availableQty),
-            batchNumber: entry.batchNumber,
-            businessDate: toDateOnly(siteBusinessDate(now)),
-            createdBy: context.actorId,
-            expiryDate: entry.expiryDate,
-            hospitalId: entry.hospitalId,
-            itemId: entry.itemId,
-            itemType: entry.itemType,
-            locationId: entry.locationId,
-            locationType: entry.locationType,
-            qtyIn: qty,
-            qtyOut: 0,
-            referenceId: id,
-            referenceType: StockReferenceType.ORDER,
-            remarks: dto.reason.trim(),
-            transactionDateTime: now,
-            transactionType: StockTransactionType.SALE_CANCEL_IN,
-            updatedBy: context.actorId,
-          },
-        });
-      }
-
-      await tx.restaurantOrder.update({
-        data: {
-          cancelReason: dto.reason.trim(),
-          cancelledAt: now,
-          status: OrderStatus.CANCELLED,
-          // Nothing left to take to the guest: off its steward, and off "couldn't deliver".
-          stewardAssignedAt: null,
-          stewardId: null,
-          stewardMachineId: null,
-          undeliveredAt: null,
-          undeliveredBy: null,
-          undeliveredReason: null,
-          updatedBy: context.actorId,
-        },
-        where: { id },
-      });
-      // Paid online, its payment is owed back to the guest now (worked out from the payment and
-      // this bill: Orders & reports, Refunds). A guest's QR or kiosk order says so on their page.
-      await tx.qrOrder.updateMany({
-        data: { failureReason: billCancelled, status: QrOrderStatus.PAID_NOT_BILLED },
-        where: { billedOrderId: id, status: QrOrderStatus.BILLED },
-      });
-      // Its ended shift's figures, and its closed day's, count it as cancelled now.
-      await recountFrozen(tx, order);
-      await this.auditLog.record(
-        {
-          action: 'CANCEL',
-          actorId: context.actorId,
-          entityId: id,
-          entityName: 'restaurant_orders',
-          hospitalId: order.hospitalId,
-          ipAddress: context.ipAddress,
-          newValue: { reason: dto.reason.trim(), status: OrderStatus.CANCELLED },
-          oldValue: { status: current.status },
-        },
-        tx,
-      );
+      await this.cancelLocked(tx, order, dto.reason.trim(), context);
     });
 
     return this.detail(id);
+  }
+
+  /**
+   * The cancel itself, once a caller has checked who may and when, under lockBill: the stock back
+   * on the counter, the bill cancelled, a guest's QR order told, the frozen figures counted again.
+   * The till's (cancel above) and Order amendments' (order-reports cancel).
+   */
+  async cancelLocked(
+    tx: Prisma.TransactionClient,
+    order: CountedBill,
+    reason: string,
+    context: ActorContext,
+  ) {
+    const { id } = order;
+    const now = new Date();
+    const sold = await tx.stockLedger.findMany({
+      where: {
+        deletedAt: null,
+        referenceId: id,
+        referenceType: StockReferenceType.ORDER,
+        transactionType: StockTransactionType.SALE_OUT,
+      },
+    });
+
+    for (const entry of sold) {
+      const qty = toNumber(entry.qtyOut);
+      // Back on the row the sale took it from. A sale from before sales kept their row
+      // (2026-11-23) finds it again by batch and expiry, oldest business day first, as sales
+      // take stock.
+      const balanceId =
+        entry.stockBalanceId ??
+        (
+          await tx.stockBalance.findFirst({
+            orderBy: { businessDate: { nulls: 'last', sort: 'asc' } },
+            select: { id: true },
+            where: {
+              batchNumber: entry.batchNumber,
+              deletedAt: null,
+              expiryDate: entry.expiryDate,
+              itemId: entry.itemId,
+              locationId: entry.locationId,
+              locationType: entry.locationType,
+            },
+          })
+        )?.id;
+      const restored = balanceId
+        ? await tx.stockBalance.update({
+            data: {
+              availableQty: { increment: qty },
+              lastUpdatedOn: now,
+              updatedBy: context.actorId,
+            },
+            where: { id: balanceId },
+          })
+        : await addStock(
+            tx,
+            {
+              batchNumber: entry.batchNumber,
+              businessDate: null,
+              expiryDate: entry.expiryDate,
+              hospitalId: entry.hospitalId,
+              itemId: entry.itemId,
+              itemType: entry.itemType,
+              locationId: entry.locationId,
+              locationType: entry.locationType,
+            },
+            qty,
+            context.actorId,
+          );
+
+      await tx.stockLedger.create({
+        data: {
+          balanceAfter: toNumber(restored.availableQty),
+          batchNumber: entry.batchNumber,
+          businessDate: toDateOnly(siteBusinessDate(now)),
+          createdBy: context.actorId,
+          expiryDate: entry.expiryDate,
+          hospitalId: entry.hospitalId,
+          itemId: entry.itemId,
+          itemType: entry.itemType,
+          locationId: entry.locationId,
+          locationType: entry.locationType,
+          qtyIn: qty,
+          qtyOut: 0,
+          referenceId: id,
+          referenceType: StockReferenceType.ORDER,
+          remarks: reason,
+          transactionDateTime: now,
+          transactionType: StockTransactionType.SALE_CANCEL_IN,
+          updatedBy: context.actorId,
+        },
+      });
+    }
+
+    await tx.restaurantOrder.update({
+      data: {
+        cancelReason: reason,
+        cancelledAt: now,
+        status: OrderStatus.CANCELLED,
+        // Nothing left to take to the guest: off its steward, and off "couldn't deliver".
+        stewardAssignedAt: null,
+        stewardId: null,
+        stewardMachineId: null,
+        undeliveredAt: null,
+        undeliveredBy: null,
+        undeliveredReason: null,
+        updatedBy: context.actorId,
+      },
+      where: { id },
+    });
+    // Paid online, its payment is owed back to the guest now (worked out from the payment and
+    // this bill: Orders & reports, Refunds). A guest's QR or kiosk order says so on their page.
+    await tx.qrOrder.updateMany({
+      data: { failureReason: billCancelled, status: QrOrderStatus.PAID_NOT_BILLED },
+      where: { billedOrderId: id, status: QrOrderStatus.BILLED },
+    });
+    // Its ended shift's figures, and its closed day's, count it as cancelled now.
+    await recountFrozen(tx, order);
+    await this.auditLog.record(
+      {
+        action: 'CANCEL',
+        actorId: context.actorId,
+        entityId: id,
+        entityName: 'restaurant_orders',
+        hospitalId: order.hospitalId,
+        ipAddress: context.ipAddress,
+        newValue: { reason, status: OrderStatus.CANCELLED },
+        oldValue: { status: order.status },
+      },
+      tx,
+    );
   }
 }

@@ -443,8 +443,10 @@ export class OnlinePaymentsService {
   private async providerFor(payment: OnlinePayment) {
     if (payment.provider !== 'PINELABS') {
       // ponytail: asked on the location's account as it is now; keys changed while a payment is
-      // pending make it unreadable there (the till then expires it).
-      return (await this.providersAt(payment.hospitalId)).get(payment.provider);
+      // pending make it unreadable there (the till then expires it). Keys removed: none to ask,
+      // so the till can still let it go.
+      const gateway = (await this.providersAt(payment.hospitalId)).get(payment.provider);
+      return gateway?.setupMissing ? undefined : gateway;
     }
 
     const machine =

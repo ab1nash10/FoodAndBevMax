@@ -68,16 +68,6 @@ function toPosDeviceResponse(posDevice: PosDeviceWithRelations, counters: Device
   };
 }
 
-function describeHostNameOwner(posDevice: PosDeviceWithRelations): string {
-  const restaurantNames = posDevice.restaurants.map((mapping) => mapping.restaurant.restaurantName);
-
-  if (restaurantNames.length > 0) {
-    return `${restaurantNames.join(', ')} (POS device ${posDevice.name})`;
-  }
-
-  return `POS device ${posDevice.name}`;
-}
-
 @Injectable()
 export class PosDevicesService {
   constructor(
@@ -163,8 +153,8 @@ export class PosDevicesService {
         await this.assertActiveHospital(dto.hospitalId, tx);
         await this.assertRestaurantsBelongToHospital(restaurantIds, dto.hospitalId, tx);
         await this.assertUniqueCode(dto.hospitalId, dto.code, undefined, tx);
-        await this.assertUniqueHostName(dto.hostName, undefined, tx);
-        await this.assertUsers(dto.users, undefined, tx);
+        await this.assertUsers(dto.users, tx);
+        await this.assertComputersFree(dto, undefined, tx);
 
         if (dto.legalEntityId) {
           await assertActiveLegalEntity(tx, dto.legalEntityId);
@@ -251,15 +241,12 @@ export class PosDevicesService {
           await this.assertUniqueCode(hospitalId, code, id, tx);
         }
 
-        if (dto.hostName !== undefined) {
-          await this.assertUniqueHostName(dto.hostName, id, tx);
-        }
-
         if (shouldSyncRestaurants) {
           await this.assertRestaurantsBelongToHospital(restaurantIds, hospitalId, tx);
         }
 
-        await this.assertUsers(dto.users, id, tx);
+        await this.assertUsers(dto.users, tx);
+        await this.assertComputersFree(dto, id, tx);
 
         if (dto.code !== undefined) {
           data.code = dto.code;
@@ -468,32 +455,56 @@ export class PosDevicesService {
     }
   }
 
-  private async assertUniqueHostName(
-    hostName: string | undefined,
-    excludeId: string | undefined,
+  /**
+   * A computer opens one POS device only (the user, 2026-12-07), whichever field names it: the
+   * device's host name or a user's computer. One device may have many, and its users may share
+   * one. Compared as the till compares them: without the domain, in any case.
+   */
+  private async assertComputersFree(
+    dto: { hostName?: string; users?: Array<{ hostName: string }> },
+    posDeviceId: string | undefined,
     client: PosDeviceClient,
   ): Promise<void> {
-    const normalizedHostName = hostName?.trim();
-
-    if (!normalizedHostName) {
-      return;
-    }
-
-    const posDevice = await this.posDevices.findByHostName(normalizedHostName, excludeId, client);
-
-    if (!posDevice) {
-      return;
-    }
-
-    throw new ConflictException(
-      `Host name ${normalizedHostName} is already tagged to ${describeHostNameOwner(posDevice)}`,
+    const typed = new Map(
+      [dto.hostName, ...(dto.users ?? []).map((user) => user.hostName)]
+        .map((name) => name?.trim() ?? '')
+        .filter((name) => computerName(name))
+        .map((name) => [computerName(name), name]),
     );
+    if (!typed.size) return;
+
+    // Narrowed by the name's start here (a domain may follow it), compared exactly below.
+    // ponytail: checked, not constrained: two admins saving one computer onto two devices at the
+    // same instant could both pass. A computers table with a unique key would close that.
+    const starts = [...typed.keys()].map((name) => ({
+      mode: 'insensitive' as const,
+      startsWith: name,
+    }));
+    const others = await client.posDevice.findMany({
+      select: { hostName: true, name: true, users: { select: { hostName: true } } },
+      where: {
+        deletedAt: null,
+        ...(posDeviceId ? { id: { not: posDeviceId } } : {}),
+        OR: starts.flatMap((hostName) => [{ hostName }, { users: { some: { hostName } } }]),
+      },
+    });
+
+    for (const other of others) {
+      const theirs = [other.hostName, ...other.users.map((user) => user.hostName)].map(
+        computerName,
+      );
+      const clash = [...typed].find(([name]) => theirs.includes(name));
+      if (clash) {
+        throw new ConflictException(
+          `${clash[1]} is already on POS device ${other.name}. A computer can open only one POS device: remove it there first, or use another computer.`,
+        );
+      }
+    }
   }
 
-  /** The users a device may list: each once, active, and not on another device with the same computer. */
+  /** The users a device may list: each once, and active. */
   private async assertUsers(
     users: Array<{ hostName: string; userId: string }> | undefined,
-    posDeviceId: string | undefined,
     client: PosDeviceClient,
   ): Promise<void> {
     if (!users?.length) return;
@@ -509,33 +520,6 @@ export class PosDevicesService {
     });
     if (found !== ids.length) {
       throw new BadRequestException('One or more users were not found or are inactive.');
-    }
-
-    // A user's computer opens one POS device: otherwise typing its name could not say which.
-    const elsewhere = await client.posDeviceUser.findMany({
-      select: {
-        hostName: true,
-        posDevice: { select: { name: true } },
-        user: { select: { name: true } },
-        userId: true,
-      },
-      where: {
-        posDevice: { deletedAt: null },
-        userId: { in: ids },
-        ...(posDeviceId ? { posDeviceId: { not: posDeviceId } } : {}),
-      },
-    });
-    for (const user of users) {
-      const clash = elsewhere.find(
-        (entry) =>
-          entry.userId === user.userId &&
-          computerName(entry.hostName) === computerName(user.hostName),
-      );
-      if (clash) {
-        throw new ConflictException(
-          `${clash.user.name} already opens POS device ${clash.posDevice.name} on computer ${clash.hostName}. Remove them there first, or use another computer.`,
-        );
-      }
     }
   }
 

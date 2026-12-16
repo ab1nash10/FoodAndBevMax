@@ -43,7 +43,6 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
     h.api('PATCH', `/pos/shifts/${id}/end-without-till`, body, token);
 
   beforeAll(async () => {
-    Object.assign(process.env, { PAYU_CLIENT_ID: ' ', RAZORPAY_KEY_ID: ' ' });
     h = await startHarness();
     const kitchen = firstOf(
       items(await h.ok('GET', '/kitchens?limit=1&isActive=true&sortBy=createdAt&sortOrder=asc')),

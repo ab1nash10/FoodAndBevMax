@@ -76,8 +76,8 @@ function serviceWith(
   options: {
     gstApplicable?: boolean;
     payment?: { open: boolean; payWith: string[] };
-    /** Items the kiosk counter has none of to sell. */
-    soldOut?: string[];
+    /** What the kiosk counter has left to sell, by item; an item absent: it keeps no stock of it. */
+    stock?: Record<string, number>;
   } = {},
 ) {
   const restaurant = {
@@ -94,6 +94,8 @@ function serviceWith(
       findFirst: ({ where }: { where: { boardToken: string; id: string } }) =>
         where.boardToken === 'board-secret' && where.id === restaurant.id ? restaurant : null,
     },
+    // Never arranged on the Menu order screen: Item Categories' order.
+    restaurantCategoryOrder: { findMany: () => Promise.resolve([]) },
     restaurantMenu: {
       findMany: ({ where }: { where: { price?: unknown; serveAt?: { in: string[] } } }) =>
         menus.filter(
@@ -112,8 +114,15 @@ function serviceWith(
     { kioskPayment: () => Promise.resolve(payment) } as unknown as QrOrdersService,
     // What the counter's stock lets it sell is the till's rule.
     {
-      soldOut: (counter: { id: string }) =>
-        Promise.resolve(new Set(counter.id === 'counter-1' ? (options.soldOut ?? []) : [])),
+      stockLeft: (counter: { id: string }, items: Array<{ itemId: string }>) =>
+        Promise.resolve(
+          new Map(
+            items.map(({ itemId }) => [
+              itemId,
+              counter.id === 'counter-1' ? (options.stock?.[itemId] ?? null) : null,
+            ]),
+          ),
+        ),
     } as unknown as PosService,
   );
 }
@@ -153,6 +162,7 @@ test('the kiosk menu lists what the counter sells now, featured items marked', a
     itemName: 'Samosa',
     preparationTimeMinutes: 5,
     price: 60,
+    stock: null,
   });
   assert.equal(shown.items[1]!.isFeatured, false);
 });
@@ -171,10 +181,24 @@ test('a location without GST shows no GST; a closed kiosk counter takes no order
 // A kiosk guest paid for chai the counter had none of (2026-12-05): what its stock cannot sell
 // is not on the kiosk. An order holding it loses it with a note (the kiosk screen's own rule).
 test('the kiosk leaves off what its counter has none of to sell', async () => {
-  const shown = await serviceWith({ soldOut: ['item-chai'] }).menu('restaurant-1', token);
+  const shown = await serviceWith({ stock: { 'item-chai': 0 } }).menu('restaurant-1', token);
 
   assert.deepEqual(
     shown.items.map((item) => item.id),
     ['samosa', 'lunch'],
+  );
+});
+
+// The user, 2026-12-09: a guest adds no more than the counter has, told while adding.
+test('the kiosk menu says how many of each item its counter has left', async () => {
+  const shown = await serviceWith({ stock: { 'item-samosa': 2 } }).menu('restaurant-1', token);
+
+  assert.deepEqual(
+    shown.items.map((item) => [item.id, item.stock]),
+    [
+      ['samosa', 2],
+      ['chai', null],
+      ['lunch', null],
+    ],
   );
 });

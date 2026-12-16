@@ -106,14 +106,37 @@ export function billRefusal(bill: AmendableBill, now: Date | number): string | n
   if (now.valueOf() - bill.placedAt.valueOf() > AMEND_WINDOW_MS) {
     return 'A bill can be amended only within 48 hours of billing.';
   }
-  if (bill.onlinePaid) {
-    return 'This bill was paid through the payment gateway or card machine, so its payment mode cannot be changed.';
-  }
   if (bill.erpSent)
     return 'This bill’s day has been sent to the ERP, so it can no longer be amended.';
   if (bill.shiftApproved) {
     return 'This bill’s shift is approved, so its payment mode can no longer be changed.';
   }
+  // Last: such a bill can still be cancelled (cancelRefusal), so this is all that stops it.
+  if (bill.onlinePaid) {
+    return 'This bill was paid through the payment gateway or card machine, so its payment mode cannot be changed.';
+  }
+
+  return null;
+}
+
+/**
+ * Why a bill cannot be cancelled from Order amendments, or null when it can: paid by hand or
+ * through a gateway or card machine alike (the user, 2026-12-12; money taken online is then owed
+ * back, under Refunds). Unlike the till, a closed day does not stop it: as an amendment, its
+ * takings are counted again.
+ */
+export function cancelRefusal(
+  bill: Pick<AmendableBill, 'erpSent' | 'placedAt' | 'shiftApproved' | 'status'>,
+  now: Date | number,
+): string | null {
+  if (bill.status === 'CANCELLED') return 'This bill is already cancelled.';
+  if (now.valueOf() - bill.placedAt.valueOf() > AMEND_WINDOW_MS) {
+    return 'A bill can be cancelled here only within 48 hours of billing.';
+  }
+  if (bill.erpSent) {
+    return 'This bill’s day has been sent to the ERP, so it can no longer be cancelled.';
+  }
+  if (bill.shiftApproved) return 'This bill’s shift is approved, so it can no longer be cancelled.';
 
   return null;
 }

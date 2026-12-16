@@ -17,9 +17,11 @@ import type { PosService } from './pos.service';
 import { siteBusinessDate } from './pos-pricing';
 import { QrOrdersService } from './qr-orders.service';
 
-// The location has Razorpay set up: UPI on the phone works.
+// The location has Razorpay set up: UPI on the phone works (a test may swap the gateways).
+const ready = new Map<string, object>([['RAZORPAY', { publicKey: 'rzp_test_pub' }]]);
+const gateways = vi.hoisted(() => ({ at: null as Map<string, object> | null }));
 vi.mock('./online-payment-providers', () => ({
-  providersAt: () => Promise.resolve(new Map([['RAZORPAY', { publicKey: 'rzp_test_pub' }]])),
+  providersAt: () => Promise.resolve(gateways.at ?? ready),
 }));
 
 /**
@@ -411,7 +413,10 @@ test('a room QR lists only the restaurants that deliver to rooms, with the locat
   assert.equal(room.roomName, 'PG-ECO-06 (EWS)');
 });
 
-test('dishes off for now or sold out are on the menu as not available', async () => {
+// Only what a guest can order now is listed (the user, 2026-12-12; QR only, the till lists the
+// rest): sold out (a Readymade or MRP item the QR counter has none of), switched off and outside
+// its serving hours are left off, not shown as not available.
+test('a sold-out dish, one switched off or out of its hours, is left off the menu', async () => {
   const dish = {
     category: null,
     foodType: 'VEG',
@@ -432,11 +437,7 @@ test('dishes off for now or sold out are on the menu as not available', async ()
 
   assert.deepEqual(
     menu.items.map((item) => [item.id, item.available]),
-    [
-      ['on', true],
-      ['off', false],
-      ['sold-out', false],
-    ],
+    [['on', true]],
   );
 });
 
@@ -643,6 +644,41 @@ test("a phone order on Razorpay is paid in Razorpay's checkout on the page, the 
   assert.equal(linked.paymentUrl, 'https://pay.example/1');
 });
 
+test('a location that picked a gateway without saving its keys takes no UPI from guests', async () => {
+  // The till tells staff what is missing; a guest is only told to pay another way (2026-12-16).
+  gateways.at = new Map([
+    [
+      'RAZORPAY',
+      { setupMissing: 'Razorpay is not set up for this location: its keys are not saved.' },
+    ],
+  ]);
+  try {
+    const { payments, service } = setUp({ kioskCounterId: 'counter-1' });
+
+    await assert.rejects(
+      service.createOrder('restaurant-1', 'token', { ...order, channel: 'COUNTER' }),
+      (error) =>
+        error instanceof ConflictException &&
+        error.message ===
+          'This restaurant cannot take UPI payments on the phone yet. Please order at the counter.',
+    );
+    await assert.rejects(
+      service.createKioskOrder('restaurant-1', 'token', {
+        clientOrderId: 'kiosk-no-keys',
+        guestToken: order.guestToken,
+        lines: [{ menuId: 'menu-1', quantity: 1 }],
+        method: 'UPI',
+      }),
+      (error) =>
+        error instanceof ConflictException &&
+        error.message === 'This kiosk cannot take UPI right now. Please pay by card.',
+    );
+    assert.equal(payments.length, 0);
+  } finally {
+    gateways.at = null;
+  }
+});
+
 test("a kiosk order needs the guest signed in for it; an employee's mobile gets their discount", async () => {
   const { payments, service } = setUp({
     kioskCounterId: 'counter-1',
@@ -726,8 +762,11 @@ function settling(
     matches?: number;
     /** Payments cancelled lately that the gateway now says are paid. */
     paidLate?: string[];
+    /** The cancelled payments the late check finds, and how long ago each was cancelled. */
+    cancelled?: Array<{ id: string; minutesAgo: number }>;
   } = {},
 ) {
+  const askedLate: string[] = [];
   const asked: string[] = [];
   const audits: string[] = [];
   const bills: string[] = [];
@@ -744,7 +783,14 @@ function settling(
     onlinePayment: {
       findMany: (args: unknown) => {
         queries.push({ cancelled: args });
-        return Promise.resolve((options.paidLate ?? []).map((id) => ({ id })));
+        const found =
+          options.cancelled ?? (options.paidLate ?? []).map((id) => ({ id, minutesAgo: 0 }));
+        return Promise.resolve(
+          found.map(({ id, minutesAgo }) => ({
+            id,
+            updatedAt: new Date(Date.now() - minutesAgo * 60_000),
+          })),
+        );
       },
       findUnique: () => Promise.resolve({ orderId: options.billedWith ?? null }),
     },
@@ -789,7 +835,10 @@ function settling(
       return Promise.resolve();
     },
     check: ask('check'),
-    paidAfterCancel: (id: string) => Promise.resolve(options.paidLate?.includes(id) ?? false),
+    paidAfterCancel: (id: string) => {
+      askedLate.push(id);
+      return Promise.resolve(options.paidLate?.includes(id) ?? false);
+    },
   };
   const pos = {
     createOrder: (dto: { clientOrderId: string }) => {
@@ -815,7 +864,7 @@ function settling(
     auditLog as unknown as AuditLogService,
   );
 
-  return { abandoned, asked, audits, bills, codes, queries, service, writes };
+  return { abandoned, asked, askedLate, audits, bills, codes, queries, service, writes };
 }
 
 const keyOf = (id: string) =>
@@ -969,17 +1018,23 @@ test('a Razorpay order paid after it was let go is flagged for a refund; nothing
   const after = Date.now();
 
   // Payments whose provider cannot cancel (Razorpay orders, PayU links) cancelled in the last 30
-  // minutes are asked again.
+  // minutes are asked again; PayU's for a day.
   const { where } = queries.find((query) => query.cancelled)?.cancelled as {
-    where: { OR: unknown[]; status: string; updatedAt: { gte: Date } };
+    where: { OR: Array<{ updatedAt: { gte: Date } }>; status: string };
   };
   assert.equal(where.status, 'CANCELLED');
-  assert.deepEqual(where.OR, [
-    { provider: 'RAZORPAY', providerRef: { startsWith: 'order_' } },
-    { provider: 'PAYU' },
-  ]);
-  const since = where.updatedAt.gte.valueOf() + 30 * 60_000;
-  assert.ok(since >= before && since <= after);
+  assert.deepEqual(
+    where.OR.map(({ updatedAt: _since, ...match }) => match),
+    [
+      { provider: 'RAZORPAY', providerRef: { startsWith: 'order_' } },
+      { provider: 'PAYU' },
+      { id: { notIn: [] }, provider: 'PAYU' },
+    ],
+  );
+  const back = (at: Date, ms: number) => at.valueOf() + ms >= before && at.valueOf() + ms <= after;
+  assert.ok(back(where.OR[0]!.updatedAt.gte, 30 * 60_000));
+  assert.ok(back(where.OR[1]!.updatedAt.gte, 30 * 60_000));
+  assert.ok(back(where.OR[2]!.updatedAt.gte, 24 * 60 * 60_000));
   assert.deepEqual(bills, []);
   assert.deepEqual(writes, [
     {
@@ -988,4 +1043,42 @@ test('a Razorpay order paid after it was let go is flagged for a refund; nothing
     },
   ]);
   assert.deepEqual(audits, ['QR order paid but not billed: refund it']);
+});
+
+test('a cancelled PayU link is asked again every run for 30 minutes, then once an hour for a day', async () => {
+  // Smart, 2026-12-09: PayU said "Not Found" for over half an hour of a link paid at once, so the
+  // order closed with the guest's money taken and nothing flagged it.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const { askedLate, queries, service } = settling(
+      [],
+      {},
+      {
+        cancelled: [
+          { id: 'payment-fresh', minutesAgo: 5 },
+          { id: 'payment-stale', minutesAgo: 45 },
+        ],
+      },
+    );
+    const notIn = () =>
+      (
+        queries.filter((query) => query.cancelled).at(-1)!.cancelled as {
+          where: { OR: Array<{ id?: { notIn: string[] } }> };
+        }
+      ).where.OR[2]!.id!.notIn;
+
+    await service.sweep();
+    assert.deepEqual(askedLate, ['payment-fresh', 'payment-stale']);
+    assert.deepEqual(notIn(), []);
+
+    // Asked past its first 30 minutes: left out of the next hour's runs.
+    await service.sweep();
+    assert.deepEqual(notIn(), ['payment-stale']);
+
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    await service.sweep();
+    assert.deepEqual(notIn(), []);
+  } finally {
+    vi.useRealTimers();
+  }
 });

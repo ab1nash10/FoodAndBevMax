@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { hospitalScopeStorage } from '@aahar/auth';
 import { Prisma } from '@prisma/client';
 import { test } from 'vitest';
@@ -88,8 +88,6 @@ const category = (
 });
 const isSimilar = (error: unknown) =>
   error instanceof ConflictException && error.message === 'Similar category already exists';
-const orderOf = (categories: StoredCategory[]) =>
-  [...categories].sort((a, b) => a.sortOrder - b.sortOrder).map((c) => c.id);
 
 test('category names clash when they differ only in case, spaces or punctuation', async () => {
   const { service } = serviceWith();
@@ -143,31 +141,7 @@ test('a database clash on the normalised name reads as a similar category', asyn
   );
 });
 
-test('reordering puts the listed categories first and the rest after, in their old order', async () => {
-  const categories = [category('a', 1), category('b', 2), category('c', 3), category('d', 4)];
-  const { service, written } = serviceWith(categories);
-
-  await service.reorder({ ids: ['c', 'a'] }, actor);
-
-  assert.deepEqual(orderOf(categories), ['c', 'a', 'b', 'd']);
-  // Only the categories whose place changed are written: d stays 4th.
-  assert.deepEqual(written, ['c', 'a', 'b']);
-});
-
-test('a reorder naming an unknown or deleted category changes nothing', async () => {
-  const categories = [category('a', 1), category('b', 2), category('gone', 3, new Date())];
-  const { service, written } = serviceWith(categories);
-
-  await assert.rejects(
-    service.reorder({ ids: ['b', 'gone'] }, actor),
-    (error: unknown) =>
-      error instanceof NotFoundException && error.message === 'Item category not found: gone',
-  );
-  assert.deepEqual(written, []);
-  assert.deepEqual(orderOf(categories.slice(0, 2)), ['a', 'b']);
-});
-
-test('only a user who reaches every location may add, change or reorder categories', async () => {
+test('only a user who reaches every location may add or change categories', async () => {
   const categories = [category('a', 1), category('b', 2)];
   const { service, written } = serviceWith(categories);
   const isRefused = (error: unknown) =>
@@ -178,13 +152,12 @@ test('only a user who reaches every location may add, change or reorder categori
   await hospitalScopeStorage.run({ allowedHospitalIds: ['hospital-a'] }, async () => {
     await assert.rejects(service.create({ categoryName: 'Snacks' }, actor), isRefused);
     await assert.rejects(service.update('a', { isActive: false }, actor), isRefused);
-    await assert.rejects(service.reorder({ ids: ['b', 'a'] }, actor), isRefused);
   });
   assert.deepEqual(written, []);
   assert.equal(categories.length, 2);
 
   await hospitalScopeStorage.run({ allowedHospitalIds: null }, async () => {
-    await assert.doesNotReject(service.reorder({ ids: ['b', 'a'] }, actor));
+    await assert.doesNotReject(service.update('a', { isActive: false }, actor));
     await assert.doesNotReject(service.create({ categoryName: 'Snacks' }, actor));
   });
 });

@@ -73,6 +73,23 @@ export class CreatePaymentMachineDto {
   @MaxLength(150)
   pinelabMerchantStorePosCode?: string;
 
+  @ApiPropertyOptional({
+    description: 'The terminal Pine Labs pushes bills to, so no PTRN is typed.',
+    example: '4296453',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(alphanumericPattern, { message: alphanumericMessage })
+  @MaxLength(100)
+  pinelabClientId?: string;
+
+  @ApiPropertyOptional({ example: '1501344' })
+  @IsOptional()
+  @IsString()
+  @Matches(alphanumericPattern, { message: alphanumericMessage })
+  @MaxLength(100)
+  pinelabStoreId?: string;
+
   @ApiPropertyOptional({ enum: PrimaryUpiProvider })
   @IsEnum(PrimaryUpiProvider)
   @IsOptional()

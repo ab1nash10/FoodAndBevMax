@@ -3,6 +3,7 @@ import type { JwtRequestUser } from '@aahar/auth';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { getActorId, getIpAddress, type RequestContextLike } from '../common/request-context';
+import { CancelPosOrderDto } from '../pos/dto/pos.dto';
 import {
   CreateAmendmentDto,
   FindAmendableQueryDto,
@@ -62,6 +63,25 @@ export class OrderReportsController {
     return ok({ refunded: true }, 'Marked refunded');
   }
 
+  @Post('refunds/:id/refund')
+  @Permissions('ORDER_AMEND')
+  @ApiOperation({
+    summary: 'Refund an online payment owed back through its gateway (PayU, Razorpay), and mark it',
+  })
+  @ApiOkResponse({ description: 'Refunded.' })
+  async refund(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    await this.reports.markRefunded(
+      id,
+      { actorId: getActorId(user), ipAddress: getIpAddress(request) },
+      { send: true },
+    );
+    return ok({ refunded: true }, 'Refunded');
+  }
+
   @Get('amendments')
   @Permissions('ORDER_REPORT_VIEW')
   @ApiOperation({ summary: 'Amendments made to bills, newest first' })
@@ -102,6 +122,27 @@ export class OrderReportsController {
         ipAddress: getIpAddress(request),
       }),
       'Bill amended',
+    );
+  }
+
+  @Post(':id/cancel')
+  @Permissions('ORDER_AMEND')
+  @ApiOperation({
+    summary: 'Cancel a bill, paid by hand or online, with a reason (within 48 hours)',
+  })
+  @ApiOkResponse({ description: 'Bill cancelled.' })
+  async cancel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: CancelPosOrderDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return ok(
+      await this.reports.cancel(id, body, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      'Bill cancelled',
     );
   }
 }

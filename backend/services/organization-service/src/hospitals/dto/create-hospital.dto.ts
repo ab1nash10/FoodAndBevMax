@@ -110,21 +110,22 @@ export class CreateHospitalDto {
   @IsOptional()
   onlinePaymentOption?: OnlinePaymentOption;
 
-  // The location's own gateway account. Unset, it uses the shared server keys. A secret left out
+  // The location's own gateway account; there is no shared one, so without it the picked gateway
+  // refuses every payment and says what is missing (2026-12-16). A secret left out
   // of an edit stays as it is; sent blank, it is cleared. Secrets are only ever returned masked.
-  @ApiPropertyOptional({ description: 'PayU payment-links client id.' })
+  @ApiPropertyOptional({ description: 'PayU merchant key (signs each PayU call with the salt).' })
   @IsOptional()
   @IsString()
   @MaxLength(200)
   payuClientId?: string;
 
-  @ApiPropertyOptional({ description: 'PayU payment-links client secret (write-only).' })
+  @ApiPropertyOptional({ description: 'PayU merchant salt (write-only).' })
   @IsOptional()
   @IsString()
   @MaxLength(500)
   payuClientSecret?: string;
 
-  @ApiPropertyOptional({ description: 'PayU merchant id.' })
+  @ApiPropertyOptional({ description: 'PayU merchant ID (MID), kept for reference.' })
   @IsOptional()
   @IsString()
   @MaxLength(100)
