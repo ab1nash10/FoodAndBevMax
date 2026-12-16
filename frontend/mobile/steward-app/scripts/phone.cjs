@@ -1,4 +1,5 @@
 // npm run phone: the app on an Android phone over USB, against the dev stack on this PC.
+// npm run apk: the same, with the built APK (dist/fandb-deliveries.apk) in place of Expo Go.
 // adb reverse makes the phone's localhost:8081 (Metro), :4001 (sign-in) and :4003 (orders) this
 // PC's, so it works on any network. Then Expo starts and opens the app on the phone (installing
 // Expo Go there if it is missing).
@@ -42,6 +43,23 @@ if (unauthorised) {
     'The phone is asking "Allow USB debugging?": tap Allow, then run npm run phone again.',
   );
   process.exit(1);
+}
+
+// The APK: installed (or updated), its two links set, and opened. Replugged, run it again.
+if (process.argv.includes('--apk')) {
+  const apk = path.join(__dirname, '..', 'dist', 'fandb-deliveries.apk');
+  if (!fs.existsSync(apk)) {
+    console.error(`No APK at ${apk}: build it first (scripts/windows-native-build.gradle).`);
+    process.exit(1);
+  }
+  console.log('Installing F&B Deliveries on the phone...');
+  run('install', '-r', apk);
+  for (const port of [4001, 4003]) run('reverse', `tcp:${port}`, `tcp:${port}`);
+  run('shell', 'am', 'start', '-n', 'com.maxhealthcare.fandb.deliveries/.MainActivity');
+  console.log(
+    `Phone ${phones[0][0]}: F&B Deliveries is open; its localhost 4001 and 4003 reach this PC.`,
+  );
+  process.exit(0);
 }
 
 // Expo would download Expo Go from GitHub, which the office network times out on: ask for the

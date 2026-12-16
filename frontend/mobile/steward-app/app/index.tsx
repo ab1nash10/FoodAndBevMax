@@ -18,37 +18,39 @@ import { rupees } from '../lib/collect';
 import { agoText, itemCount, minutesSince, roomOf } from '../lib/format';
 import { useSession } from '../lib/session';
 import type { Delivery } from '../lib/types';
-import { Button, colors, Icon, Pill, Screen, styles as ui } from '../lib/ui';
+import { Button, colors, Icon, IconTile, Pill, Screen, shadow, styles as ui } from '../lib/ui';
 
 function ReadyCard({ now, order }: { now: number; order: Delivery }) {
   const { markDelivered } = useDeliveries();
   const waited = minutesSince(order.readyAt, now);
+  // Waiting a while: amber, so the oldest is taken first.
+  const tone = waited >= 5 ? colors.pending : colors.ok;
 
   return (
     <View style={ui.card}>
+      <View style={styles.cardTop}>
+        <IconTile name="bed-outline" />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.roomText}>{roomOf(order)}</Text>
+          <Text numberOfLines={1} style={ui.muted}>{`Pick up at ${order.restaurantName}`}</Text>
+        </View>
+      </View>
       <View style={styles.row}>
-        <Link
-          accessibilityLabel={`Open order #${order.orderNumber}`}
-          href={{ params: { id: order.id }, pathname: '/order/[id]' }}
-          style={styles.number}
-        >
-          #{order.orderNumber}
-        </Link>
-        {/* Waiting a while: amber, so the oldest is taken first. */}
         <Pill tone={waited >= 5 ? 'pending' : 'ok'}>
-          <Icon color={waited >= 5 ? colors.pending : colors.ok} name="time-outline" size={14} />
-          <Text style={[ui.pillText, { color: waited >= 5 ? colors.pending : colors.ok }]}>
-            {agoText('Ready', order.readyAt, now)}
-          </Text>
+          <Icon color={tone} name="time-outline" size={14} />
+          <Text style={[ui.pillText, { color: tone }]}>{agoText('Ready', order.readyAt, now)}</Text>
         </Pill>
-      </View>
-      <View style={styles.room}>
-        <Icon color={colors.link} name="bed-outline" size={22} />
-        <Text style={styles.roomText}>{roomOf(order)}</Text>
-      </View>
-      <View style={styles.room}>
-        <Icon color={colors.muted} name="restaurant-outline" size={16} />
-        <Text style={ui.muted}>{`Pick up at ${order.restaurantName}`}</Text>
+        <Link asChild href={{ params: { id: order.id }, pathname: '/order/[id]' }}>
+          <Pressable
+            accessibilityLabel={`Open order #${order.orderNumber}`}
+            accessibilityRole="link"
+            hitSlop={8}
+            style={styles.number}
+          >
+            <Text style={styles.numberText}>#{order.orderNumber}</Text>
+            <Icon color={colors.muted} name="chevron-forward" size={15} />
+          </Pressable>
+        </Link>
       </View>
       <View style={styles.divider} />
       <Items order={order} />
@@ -72,8 +74,8 @@ function ReadyCard({ now, order }: { now: number; order: Delivery }) {
 
 function Section({ count, title }: { count: number; title: string }) {
   return (
-    <View style={[styles.row, { paddingHorizontal: 4 }]}>
-      <Text accessibilityRole="header" style={styles.section}>
+    <View style={styles.section}>
+      <Text accessibilityRole="header" style={styles.sectionTitle}>
         {title}
       </Text>
       <View style={styles.count}>
@@ -90,13 +92,23 @@ export default function MyDeliveriesScreen() {
   if (!current.steward) {
     return (
       <Screen subtitle={current.name} title="My deliveries">
-        <View style={{ gap: 16, padding: 20 }}>
-          <Text style={styles.empty}>This app is for delivery staff</Text>
-          <Text style={ui.muted}>
-            Your account is not a Delivery Operator. Ask your admin, or sign in with a delivery
-            account.
-          </Text>
-          <Button label="Sign out" onPress={() => void signOut()} variant="outline" />
+        <View style={{ padding: 16 }}>
+          <View style={[ui.card, styles.emptyCard]}>
+            <IconTile
+              color={colors.pending}
+              name="person-outline"
+              size={56}
+              tint={colors.pendingSoft}
+            />
+            <Text style={styles.empty}>This app is for delivery staff</Text>
+            <Text style={[ui.muted, { textAlign: 'center' }]}>
+              Your account is not a Delivery Operator. Ask your admin, or sign in with a delivery
+              account.
+            </Text>
+            <View style={{ alignSelf: 'stretch', marginTop: 4 }}>
+              <Button label="Sign out" onPress={() => void signOut()} variant="outline" />
+            </View>
+          </View>
         </View>
       </Screen>
     );
@@ -117,7 +129,7 @@ function DeliveriesList({ name }: { name: string | null }) {
   return (
     <Screen subtitle={name} title="My deliveries">
       <ScrollView
-        contentContainerStyle={[styles.page, held && { paddingBottom: 96 }]}
+        contentContainerStyle={[styles.page, held && { paddingBottom: 104 }]}
         refreshControl={
           // The list is checked every few seconds; a pull just shows it is current.
           <RefreshControl
@@ -127,6 +139,7 @@ function DeliveriesList({ name }: { name: string | null }) {
               setTimeout(() => setPulling(false), 600);
             }}
             refreshing={pulling}
+            tintColor={colors.primary}
           />
         }
       >
@@ -139,8 +152,10 @@ function DeliveriesList({ name }: { name: string | null }) {
         {loading ? (
           <ActivityIndicator color={colors.primary} size="large" style={{ marginTop: 40 }} />
         ) : ready.length + coming.length === 0 ? (
-          <View style={[ui.card, { alignItems: 'center', paddingVertical: 32 }]}>
-            <Icon color={colors.primary} name="notifications-outline" size={34} />
+          <View style={[ui.card, styles.emptyCard]}>
+            <View style={styles.emptyHalo}>
+              <IconTile name="notifications-outline" size={60} />
+            </View>
             <Text style={styles.empty}>No deliveries for you right now</Text>
             <Text style={[ui.muted, { textAlign: 'center' }]}>
               When a cashier or the kitchen gives you a room order, this phone rings.
@@ -149,7 +164,7 @@ function DeliveriesList({ name }: { name: string | null }) {
         ) : null}
 
         {ready.length ? (
-          <View style={{ gap: 10 }}>
+          <View style={{ gap: 12 }}>
             <Section count={ready.length} title="Ready to take" />
             {ready.map((order) => (
               <ReadyCard key={order.id} now={now} order={order} />
@@ -170,9 +185,21 @@ function DeliveriesList({ name }: { name: string | null }) {
                   accessibilityLabel={`Open order #${order.orderNumber}`}
                   style={styles.coming}
                 >
-                  <Text style={styles.comingNumber}>#{order.orderNumber}</Text>
-                  <Text style={styles.comingRoom}>{roomOf(order)}</Text>
-                  <Text style={[ui.muted, { marginLeft: 'auto' }]}>{itemCount(order)}</Text>
+                  <IconTile
+                    color={colors.pending}
+                    name="flame-outline"
+                    size={40}
+                    tint={colors.pendingSoft}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={styles.comingRoom}>
+                      {roomOf(order)}
+                    </Text>
+                    <Text style={styles.comingMeta}>
+                      {`#${order.orderNumber} · ${itemCount(order)}`}
+                    </Text>
+                  </View>
+                  <Icon color={colors.muted} name="chevron-forward" size={18} />
                 </Pressable>
               </Link>
             ))}
@@ -181,55 +208,70 @@ function DeliveriesList({ name }: { name: string | null }) {
 
         <Link asChild href="/done">
           <Pressable accessibilityRole="link" style={styles.doneLink}>
+            <IconTile color={colors.ok} name="checkmark-done" size={40} tint={colors.okSoft} />
             <Text style={styles.doneText}>Delivered today</Text>
-            <Text style={[styles.doneText, { color: colors.ok }]}>{deliveredToday}</Text>
+            <Text style={styles.doneCount}>{deliveredToday}</Text>
+            <Icon color={colors.muted} name="chevron-forward" size={18} />
           </Pressable>
         </Link>
-        <Button label="Sign out" onPress={() => void signOut()} size="medium" variant="ghost" />
+        <Button
+          icon="log-out-outline"
+          label="Sign out"
+          onPress={() => void signOut()}
+          size="medium"
+          variant="ghost"
+        />
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  cardTop: { alignItems: 'center', flexDirection: 'row', gap: 12 },
   coming: {
     alignItems: 'center',
     backgroundColor: colors.surface,
-    borderColor: colors.primaryBorder,
-    borderRadius: 16,
-    borderStyle: 'dashed',
-    borderWidth: 1,
+    borderRadius: 18,
     flexDirection: 'row',
-    gap: 10,
-    minHeight: 52,
-    paddingHorizontal: 14,
+    gap: 12,
+    minHeight: 64,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    ...shadow.card,
   },
-  comingNumber: { color: colors.text, fontSize: 16, fontWeight: '800' },
-  comingRoom: { color: colors.text, fontSize: 15 },
+  comingMeta: { color: colors.muted, fontSize: 13, marginTop: 1 },
+  comingRoom: { color: colors.text, fontSize: 16, fontWeight: '700' },
   count: {
     alignItems: 'center',
-    backgroundColor: colors.border,
+    backgroundColor: colors.primary,
     borderRadius: 999,
-    minWidth: 26,
+    minWidth: 24,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
-  countText: { color: colors.muted, fontSize: 13, fontWeight: '700' },
-  divider: { backgroundColor: colors.border, height: 1 },
+  countText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  divider: { backgroundColor: colors.border, height: StyleSheet.hairlineWidth },
+  doneCount: { color: colors.ok, fontSize: 20, fontWeight: '800', marginLeft: 'auto' },
   doneLink: {
     alignItems: 'center',
     backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderRadius: 14,
-    borderWidth: 1,
+    borderRadius: 18,
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 8,
-    minHeight: 52,
-    paddingHorizontal: 16,
+    gap: 12,
+    marginTop: 4,
+    minHeight: 64,
+    paddingHorizontal: 12,
+    ...shadow.card,
   },
-  doneText: { color: colors.text, fontSize: 15, fontWeight: '700' },
-  empty: { color: colors.text, fontSize: 17, fontWeight: '700', textAlign: 'center' },
+  doneText: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  empty: { color: colors.text, fontSize: 18, fontWeight: '800', textAlign: 'center' },
+  emptyCard: { alignItems: 'center', gap: 10, paddingVertical: 32 },
+  emptyHalo: {
+    backgroundColor: colors.primarySoft,
+    borderRadius: 32,
+    marginBottom: 6,
+    padding: 10,
+  },
   error: {
     alignItems: 'center',
     backgroundColor: colors.badSoft,
@@ -239,10 +281,20 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   errorText: { color: colors.bad, flex: 1, fontSize: 14 },
-  number: { color: colors.text, fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
-  page: { gap: 16, padding: 14 },
-  room: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  roomText: { color: colors.link, flex: 1, fontSize: 21, fontWeight: '800' },
+  number: {
+    alignItems: 'center',
+    backgroundColor: colors.page,
+    borderRadius: 999,
+    flexDirection: 'row',
+    gap: 2,
+    minHeight: 34,
+    paddingLeft: 12,
+    paddingRight: 8,
+  },
+  numberText: { color: colors.text, fontSize: 15, fontWeight: '800', letterSpacing: 0.2 },
+  page: { gap: 22, padding: 16, paddingBottom: 28 },
+  roomText: { color: colors.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4 },
   row: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
-  section: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  section: { alignItems: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 4 },
+  sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '800', letterSpacing: -0.2 },
 });

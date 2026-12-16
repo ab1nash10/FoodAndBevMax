@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The consent screen is checked to be Google Play services' own before it is opened. -->
+  <queries>
+    <package android:name="com.google.android.gms" />
+  </queries>
+</manifest>

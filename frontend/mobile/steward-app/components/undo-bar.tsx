@@ -2,7 +2,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDeliveries } from '../lib/deliveries';
-import { Icon } from '../lib/ui';
+import { colors, Icon, shadow } from '../lib/ui';
 
 export function UndoBar() {
   const { held, undo } = useDeliveries();
@@ -16,9 +16,15 @@ export function UndoBar() {
       accessibilityRole="alert"
       style={[styles.bar, { bottom: Math.max(insets.bottom, 12) + 8 }]}
     >
-      <Icon color="#7AD3AE" name="checkmark" size={22} />
+      <View style={styles.tick}>
+        <Icon color={colors.navy} name="checkmark" size={18} />
+      </View>
       <Text style={styles.text}>#{held.orderNumber} delivered</Text>
-      <Pressable accessibilityRole="button" onPress={undo} style={styles.undo}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={undo}
+        style={({ pressed }) => [styles.undo, pressed && { opacity: 0.8 }]}
+      >
         <Icon color="#FFFFFF" name="arrow-undo" size={16} />
         <Text style={styles.undoText}>Undo</Text>
       </Pressable>
@@ -29,27 +35,35 @@ export function UndoBar() {
 const styles = StyleSheet.create({
   bar: {
     alignItems: 'center',
-    backgroundColor: '#0E1A2B',
-    borderRadius: 16,
-    elevation: 8,
+    backgroundColor: colors.navy,
+    borderRadius: 18,
     flexDirection: 'row',
-    gap: 10,
-    left: 14,
-    paddingLeft: 16,
+    gap: 12,
+    left: 16,
+    paddingLeft: 12,
     paddingRight: 8,
     paddingVertical: 8,
     position: 'absolute',
-    right: 14,
+    right: 16,
+    ...shadow.raised,
   },
-  text: { color: '#FFFFFF', flex: 1, fontSize: 15 },
+  text: { color: '#FFFFFF', flex: 1, fontSize: 15, fontWeight: '600' },
+  tick: {
+    alignItems: 'center',
+    backgroundColor: colors.accent,
+    borderRadius: 999,
+    height: 30,
+    justifyContent: 'center',
+    width: 30,
+  },
   undo: {
     alignItems: 'center',
     backgroundColor: 'rgba(255,255,255,0.12)',
-    borderRadius: 10,
+    borderRadius: 12,
     flexDirection: 'row',
     gap: 6,
     height: 44,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
   },
-  undoText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+  undoText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
 });

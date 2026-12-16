@@ -7,7 +7,7 @@ import { UndoBar } from '../components/undo-bar';
 import { restoreSession } from '../lib/api';
 import { DeliveriesProvider } from '../lib/deliveries';
 import { useSession } from '../lib/session';
-import { colors } from '../lib/ui';
+import { colors, MaxLogo } from '../lib/ui';
 
 export default function RootLayout() {
   const current = useSession();
@@ -21,12 +21,14 @@ export default function RootLayout() {
       <View
         style={{
           alignItems: 'center',
-          backgroundColor: colors.page,
+          backgroundColor: colors.surface,
           flex: 1,
+          gap: 28,
           justifyContent: 'center',
         }}
       >
-        <ActivityIndicator color={colors.primary} size="large" />
+        <MaxLogo height={44} />
+        <ActivityIndicator color={colors.primary} />
       </View>
     );
   }

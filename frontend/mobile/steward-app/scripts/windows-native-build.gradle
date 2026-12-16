@@ -1,0 +1,21 @@
+// Gradle init script for building the release APK on a Windows PC (16 GB, Windows' 260-character
+// path limit). Generate android/ with `npx expo prebuild -p android --no-install` (then put back
+// the package.json scripts it rewrites), copy the app to a short path (D:\fbapk; `subst` does not
+// help, Node resolves it back), and from its android/ folder run:
+//   gradlew.bat assembleRelease --no-daemon --max-workers=2 -I ..\scripts\windows-native-build.gradle
+//     -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+// with JAVA_HOME = a JDK 17 and ANDROID_HOME = %LOCALAPPDATA%\Android\Sdk.
+//
+// At most 3 C++ compiles per native module: 12 cores x 2 modules of clang ran the PC out of memory.
+// The app module also hashes long object paths: CMake skips that when cross-compiling for Android,
+// and it only shortens when the object folder (~150 characters here) is under the limit.
+allprojects {
+  plugins.withId('com.android.library') {
+    android.defaultConfig.externalNativeBuild.cmake.arguments(
+      '-DCMAKE_JOB_POOLS=compile=3', '-DCMAKE_JOB_POOL_COMPILE=compile')
+  }
+  plugins.withId('com.android.application') {
+    android.defaultConfig.externalNativeBuild.cmake.arguments(
+      '-DCMAKE_JOB_POOLS=compile=3', '-DCMAKE_JOB_POOL_COMPILE=compile', '-DCMAKE_OBJECT_PATH_MAX=240')
+  }
+}

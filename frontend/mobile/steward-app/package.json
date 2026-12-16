@@ -35,7 +35,8 @@
     "test": "node --test lib/*.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
-    "phone": "node scripts/phone.cjs"
+    "phone": "node scripts/phone.cjs",
+    "apk": "node scripts/phone.cjs --apk"
   },
   "private": true
 }
