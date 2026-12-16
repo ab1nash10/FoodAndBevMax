@@ -74,6 +74,9 @@ describe("a bed's QR page", () => {
     expect(where).toHaveTextContent('PG-ECO-06 (EWS)');
     expect(where).toHaveTextContent('Max Hospital, Patparganj, New Delhi');
     expect(api.getQrRoom).toHaveBeenCalledWith('bed-1');
+    expect(
+      within(screen.getByRole('banner')).getByRole('img', { name: 'Max Healthcare' }),
+    ).toBeInTheDocument();
   });
 
   it('opens an open restaurant’s menu with the bed filled in', async () => {

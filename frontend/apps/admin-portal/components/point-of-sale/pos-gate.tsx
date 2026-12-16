@@ -112,8 +112,8 @@ function TillSetup({ again = false }: Readonly<{ again?: boolean }>) {
         </Button>
       </div>
       <p className="mt-1 text-xs text-ds-muted" id="till-computer-name-hint">
-        Windows: Settings → System → About → Device name. An admin must have added you with this
-        name to a POS device at your locations.
+        Windows: Settings → System → About → Device name. It must be the default hostname of a POS
+        device at your locations, or the computer an admin added you with on one.
       </p>
       {enroll.isError ? (
         <p className="mt-2 text-sm text-ds-status-bad-fg" role="alert">

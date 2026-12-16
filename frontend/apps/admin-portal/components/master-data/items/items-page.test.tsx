@@ -254,22 +254,22 @@ describe('Items', () => {
     expect(organizationApi.getItem).toHaveBeenCalledWith('i-gone');
   });
 
-  it('saves an edited item, clearing a blanked HSN code', async () => {
+  it('saves an edited item, clearing a blanked HSN code; the name cannot be changed', async () => {
     const { user } = renderScreen(<ItemsPageClient />);
 
     await user.click(await screen.findByRole('button', { name: 'Edit Veg Thali' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Edit Veg Thali' }));
     expect(dialog.getByRole('radio', { name: 'Veg' })).toBeChecked();
+    expect(dialog.getByLabelText(/^Item name/)).toBeDisabled();
+    expect(dialog.getByLabelText(/^Item name/)).toHaveValue('Veg Thali');
     await user.clear(dialog.getByLabelText('HSN code'));
-    await user.clear(dialog.getByLabelText(/^Item name/));
-    await user.type(dialog.getByLabelText(/^Item name/), 'Deluxe Veg Thali');
     await user.click(dialog.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(organizationApi.updateItem).toHaveBeenCalledWith('i-thali', {
         hsnCode: null,
         isActive: true,
-        itemName: 'Deluxe Veg Thali',
+        itemName: 'Veg Thali',
         preparationTimeMinutes: 15,
         type: 'VEG',
       }),
@@ -289,21 +289,6 @@ describe('Items', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Edit Veg Thali' }));
     expect(await dialog.findByText('An item with this name already exists')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Item was not updated');
-  });
-
-  it('rejects a name with no letter or number', async () => {
-    const { user } = renderScreen(<ItemsPageClient />);
-
-    await user.click(await screen.findByRole('button', { name: 'Edit Veg Thali' }));
-    const dialog = within(screen.getByRole('dialog', { name: 'Edit Veg Thali' }));
-    await user.clear(dialog.getByLabelText(/^Item name/));
-    await user.type(dialog.getByLabelText(/^Item name/), '***');
-    await user.click(dialog.getByRole('button', { name: 'Save changes' }));
-
-    expect(
-      await dialog.findByText('Item name must include at least one letter or number.'),
-    ).toBeInTheDocument();
-    expect(organizationApi.updateItem).not.toHaveBeenCalled();
   });
 
   it('activates an inactive item once confirmed', async () => {
@@ -339,5 +324,20 @@ describe('Items', () => {
       ['ITM0001', 'Veg Thali', 'Veg', '2106', 15, 'Active'],
       ['ITM0002', 'Egg Omelette', 'Egg', '', '', 'Inactive'],
     ]);
+  });
+
+  it('exports only the ticked items when some are ticked', async () => {
+    const { user } = renderScreen(<ItemsPageClient />);
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Egg Omelette' }));
+    await user.click(screen.getByRole('button', { name: 'Export 1 selected' }));
+
+    await waitFor(() => expect(downloadCsv).toHaveBeenCalled());
+    expect(vi.mocked(downloadCsv).mock.calls[0]![1]).toEqual([
+      ['Item code', 'Item name', 'Food type', 'HSN code', 'Prep time (min)', 'Status'],
+      ['ITM0002', 'Egg Omelette', 'Egg', '', '', 'Inactive'],
+    ]);
+    // The ticked rows are already on screen: no fetch of every page.
+    expect(lastListQuery()).not.toMatchObject({ limit: 100 });
   });
 });

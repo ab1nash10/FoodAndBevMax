@@ -29,6 +29,7 @@ type Client = typeof ApiModule.organizationApi;
 // The API calls the screen makes, each a typed stand-in.
 const api = vi.hoisted(() => ({
   amendBill: vi.fn<Client['amendBill']>(),
+  cancelOrderReportBill: vi.fn<Client['cancelOrderReportBill']>(),
   findAmendableBills: vi.fn<Client['findAmendableBills']>(),
   getOrderReportBill: vi.fn<Client['getOrderReportBill']>(),
   listOrderAmendments: vi.fn<Client['listOrderAmendments']>(),
@@ -36,6 +37,7 @@ const api = vi.hoisted(() => ({
   listOrderReports: vi.fn<Client['listOrderReports']>(),
   listRefunds: vi.fn<Client['listRefunds']>(),
   markPaymentRefunded: vi.fn<Client['markPaymentRefunded']>(),
+  refundPayment: vi.fn<Client['refundPayment']>(),
   listPosDevices: vi.fn<Client['listPosDevices']>(),
   listRestaurants: vi.fn<Client['listRestaurants']>(),
 }));
@@ -106,6 +108,7 @@ const row = (patch: Partial<OrderReportRow> = {}): OrderReportRow => ({
 
 const amendable = (patch: Partial<AmendableBill> = {}): AmendableBill => ({
   ...row({ online: false, paymentMode: 'CASH', paymentReference: null }),
+  cancelRefusal: null,
   refusal: null,
   ...patch,
 });
@@ -387,6 +390,86 @@ describe('Orders & reports', () => {
     await screen.findByText('Marked refunded.');
     expect(screen.queryByText('Paneer sold out')).toBeNull();
   });
+
+  // The user, 2026-12-09: Refund sends it back through PayU or Razorpay itself.
+  it('refunds a PayU or Razorpay payment through its gateway, once confirmed', async () => {
+    signedIn(['ORDER_AMEND']);
+    const owed = (id: string, provider: RefundOwed['provider'], reason: string): RefundOwed => ({
+      amount: 210,
+      billNumber: null,
+      channel: 'ROOM',
+      createdAt: '2026-11-19T05:00:00.000Z',
+      id,
+      paidAt: '2026-11-19T05:01:00.000Z',
+      paymentReference: `ref-${id}`,
+      provider,
+      reason,
+      restaurantName: 'Cafe Max',
+      roomNumber: '412',
+    });
+    let items = [owed('q1', 'RAZORPAY', 'Paneer sold out'), owed('m1', 'PINELABS', 'Wrong bed')];
+    api.listRefunds.mockImplementation(() => reply({ items }));
+    api.refundPayment.mockImplementation(() => {
+      items = items.filter((item) => item.id !== 'q1');
+      return reply({ refunded: true });
+    });
+    const { user } = renderScreen(<OrdersReportsPageClient />);
+
+    const row = (await screen.findByText('Paneer sold out')).closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Refund' }));
+    const prompt = await screen.findByRole('dialog', { name: 'Refund ₹210.00 to the guest?' });
+    expect(prompt).toHaveTextContent('Razorpay sends ₹210.00 back to how the guest paid');
+    await user.click(within(prompt).getByRole('button', { name: 'Refund' }));
+
+    expect(api.refundPayment).toHaveBeenCalledWith('q1');
+    await screen.findByText('Refunded through Razorpay.');
+    expect(screen.queryByText('Paneer sold out')).toBeNull();
+    // The user, 2026-12-10: a Pine Labs payment is given back in cash, then marked by hand.
+    const machine = screen.getByText('Wrong bed').closest('tr')!;
+    expect(within(machine).queryByRole('button', { name: 'Refund' })).toBeNull();
+    await user.click(within(machine).getByRole('button', { name: 'Mark refunded' }));
+    expect(
+      within(await screen.findByRole('dialog', { name: 'Mark ₹210.00 refunded?' })).getByText(
+        'Only once ₹210.00 is given back to the guest in cash. It leaves this list.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('says why a gateway refused the refund, and keeps the payment on the list', async () => {
+    signedIn(['ORDER_AMEND']);
+    api.listRefunds.mockImplementation(() =>
+      reply({
+        items: [
+          {
+            amount: 58,
+            billNumber: 'PPG/2026/0042',
+            channel: 'COUNTER',
+            createdAt: '2026-11-19T06:00:00.000Z',
+            id: 'p2',
+            paidAt: '2026-11-19T06:01:00.000Z',
+            paymentReference: '403993715',
+            provider: 'PAYU',
+            reason: 'Bill PPG/2026/0042 was cancelled: Wrong order',
+            restaurantName: 'Cafe Max',
+            roomNumber: null,
+          },
+        ],
+      }),
+    );
+    api.refundPayment.mockRejectedValue(
+      new Error('PayU refused it: token already used or request pending'),
+    );
+    const { user } = renderScreen(<OrdersReportsPageClient />);
+
+    const row = (await screen.findByText(/Wrong order/)).closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Refund' }));
+    const prompt = await screen.findByRole('dialog', { name: 'Refund ₹58.00 to the guest?' });
+    await user.click(within(prompt).getByRole('button', { name: 'Refund' }));
+
+    await screen.findByText('PayU refused it: token already used or request pending');
+    expect(screen.getByText('Not refunded')).toBeInTheDocument();
+    expect(screen.getByText(/Wrong order/)).toBeInTheDocument();
+  });
 });
 
 describe('order amendments', () => {
@@ -433,7 +516,7 @@ describe('order amendments', () => {
     const found = within(await within(panel).findByRole('list', { name: 'Bills found' }));
     expect(found.getByText('PPG/2026/0042 · Order 0042')).toBeInTheDocument();
     expect(api.findAmendableBills).toHaveBeenCalledWith('0042', ppg.id);
-    await user.click(found.getByRole('button', { name: 'Amend this bill' }));
+    await user.click(found.getByRole('button', { name: 'Change payment' }));
 
     // A cash bill is most likely being moved to UPI.
     expect(within(panel).getByLabelText(/New payment mode/)).toHaveValue('UPI');
@@ -469,7 +552,7 @@ describe('order amendments', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New amendment' }));
     await user.type(screen.getByLabelText('Order Number / Bill Number'), '0042{Enter}');
-    await user.click(await screen.findByRole('button', { name: 'Amend this bill' }));
+    await user.click(await screen.findByRole('button', { name: 'Change payment' }));
     expect(screen.getByLabelText(/New payment mode/)).toHaveValue('CASH');
     expect(screen.queryByLabelText(/Transaction ID/)).not.toBeInTheDocument();
     await user.type(screen.getByLabelText(/Remarks/), 'Paid in cash after all');
@@ -482,18 +565,98 @@ describe('order amendments', () => {
     });
   });
 
-  it('says why a bill cannot be amended, with nothing to press', async () => {
+  it('says why a bill cannot be amended or cancelled, with nothing to press', async () => {
     signedIn(['ORDER_AMEND']);
     api.findAmendableBills.mockImplementation(() =>
-      reply({ items: [amendable({ refusal: 'Billed more than 48 hours ago.' })] }),
+      reply({
+        items: [
+          amendable({
+            cancelRefusal: 'This bill’s shift is approved, so it can no longer be cancelled.',
+            refusal: 'This bill’s shift is approved, so its payment mode can no longer be changed.',
+          }),
+        ],
+      }),
     );
     const { user } = renderScreen(<OrdersReportsPageClient />);
 
     await user.click(await screen.findByRole('button', { name: 'New amendment' }));
     await user.type(screen.getByLabelText('Order Number / Bill Number'), '0042{Enter}');
 
-    expect(await screen.findByText('Billed more than 48 hours ago.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Amend this bill' })).not.toBeInTheDocument();
+    expect(
+      await screen.findByText('This bill’s shift is approved, so it can no longer be cancelled.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Change payment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel bill' })).not.toBeInTheDocument();
+  });
+
+  it('cancels a bill paid by hand, with a reason', async () => {
+    signedIn(['ORDER_AMEND']);
+    api.findAmendableBills.mockImplementation(() => reply({ items: [amendable()] }));
+    api.cancelOrderReportBill.mockImplementation(() => reply({} as never));
+    const { user } = renderScreen(<OrdersReportsPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'New amendment' }));
+    await user.type(screen.getByLabelText('Order Number / Bill Number'), '0042{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Cancel bill' }));
+    const panel = screen.getByRole('dialog', { name: 'New amendment' });
+    expect(within(panel).getByText('PPG/2026/0042 · Order 0042')).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: 'Cancel bill' }));
+    expect(within(panel).getByRole('alert')).toHaveTextContent(
+      'Enter a reason: why the bill is cancelled.',
+    );
+    await user.type(within(panel).getByLabelText(/Reason/), ' Wrong bill ');
+    await user.click(within(panel).getByRole('button', { name: 'Cancel bill' }));
+
+    expect(api.cancelOrderReportBill).toHaveBeenCalledWith('o1', 'Wrong bill');
+    expect(await screen.findByText('Bill cancelled')).toBeInTheDocument();
+    expect(screen.getByText('PPG/2026/0042 is cancelled.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'New amendment' })).not.toBeInTheDocument();
+  });
+
+  it('a bill paid online can only be cancelled; its money is then owed back, under Refunds', async () => {
+    signedIn(['ORDER_AMEND']);
+    const paidOnline =
+      'This bill was paid through the payment gateway or card machine, so its payment mode cannot be changed.';
+    api.findAmendableBills.mockImplementation(() =>
+      reply({ items: [amendable({ online: true, paymentMode: 'UPI', refusal: paidOnline })] }),
+    );
+    api.cancelOrderReportBill.mockImplementation(() => reply({} as never));
+    const { user } = renderScreen(<OrdersReportsPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'New amendment' }));
+    await user.type(screen.getByLabelText('Order Number / Bill Number'), '0042{Enter}');
+    expect(await screen.findByText(paidOnline)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Change payment' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel bill' }));
+    expect(
+      screen.getByText('Paid online: once cancelled, its money shows under Refunds to send back.'),
+    ).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Reason/), 'Guest left');
+    await user.click(screen.getByRole('button', { name: 'Cancel bill' }));
+
+    expect(api.cancelOrderReportBill).toHaveBeenCalledWith('o1', 'Guest left');
+    expect(
+      await screen.findByText('PPG/2026/0042 is cancelled. Refund its payment under Refunds.'),
+    ).toBeInTheDocument();
+  });
+
+  it('lists a cancel among the amendments', async () => {
+    api.listOrderAmendments.mockImplementation(() =>
+      page([
+        {
+          ...amendment,
+          remarks: 'Wrong bill',
+          toPaymentMode: null,
+          toPaymentReference: null,
+          type: 'CANCEL',
+        },
+      ]),
+    );
+    renderScreen(<OrdersReportsPageClient />);
+
+    const line = (await screen.findByText('Wrong bill')).closest('tr')!;
+    expect(line).toHaveTextContent('0042PPG/2026/0042Cancelled');
+    expect(line).not.toHaveTextContent('→');
   });
 
   it('says when no recent bill has that number', async () => {
@@ -517,7 +680,7 @@ describe('order amendments', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New amendment' }));
     await user.type(screen.getByLabelText('Order Number / Bill Number'), '0042{Enter}');
-    await user.click(await screen.findByRole('button', { name: 'Amend this bill' }));
+    await user.click(await screen.findByRole('button', { name: 'Change payment' }));
     await user.type(screen.getByLabelText(/Transaction ID/), 'UTR9');
     await user.type(screen.getByLabelText(/Remarks/), 'Guest paid by UPI');
     await user.click(screen.getByRole('button', { name: 'Save amendment' }));

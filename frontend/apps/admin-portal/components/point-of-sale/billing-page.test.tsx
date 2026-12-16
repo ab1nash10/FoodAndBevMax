@@ -35,6 +35,8 @@ vi.mock('qrcode', () => ({
   default: { toDataURL: vi.fn(() => Promise.resolve('data:image/png;base64,QR')) },
 }));
 type Client = typeof ApiModule.organizationApi;
+// An operator with the usual ticks: counter orders and both prints (Operators screen, 2026-12-07).
+const tillAccess = ['POS_SHIFT_MANAGE', 'POS_COUNTER_ORDER', 'POS_PRINT_BILL', 'POS_PRINT_KOT'];
 
 // The API calls the screen makes, each a typed stand-in.
 const api = vi.hoisted(() => ({
@@ -51,6 +53,7 @@ const api = vi.hoisted(() => ({
   openPosShift: vi.fn<Client['openPosShift']>(),
   posWhoAmI: vi.fn<Client['posWhoAmI']>(),
   sendStaffDiscountOtp: vi.fn<Client['sendStaffDiscountOtp']>(),
+  requestComplimentary: vi.fn<Client['requestComplimentary']>(),
   startOnlinePayment: vi.fn<Client['startOnlinePayment']>(),
   verifyStaffDiscountOtp: vi.fn<Client['verifyStaffDiscountOtp']>(),
 }));
@@ -167,7 +170,7 @@ const savedBill = (patch: Partial<PosBill> = {}) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
-  signedIn(['POS_SHIFT_MANAGE']);
+  signedIn([...tillAccess]);
   api.listPosCounters.mockImplementation(() => reply([counter()]));
   api.getPosMenu.mockImplementation(() =>
     reply({ counter: counter(), items: [sandwich, chai, omelette, thali] }),
@@ -293,19 +296,40 @@ describe('the till menu', () => {
 
     const tile = screen.getByText('Masala Chai').closest('li')!;
     expect(tile).toHaveTextContent('On hold for return');
-    expect(within(tile).getByRole('button', { name: 'Add Masala Chai' })).toBeDisabled();
+    await user.click(within(tile).getByRole('button', { name: 'Add Masala Chai' }));
+    expect(await screen.findByText('Masala Chai is out of stock.')).toBeInTheDocument();
+    expect(
+      within(tile).queryByRole('button', { name: /Type how many Masala Chai/ }),
+    ).not.toBeInTheDocument();
   });
 
-  it('stops at the stock the counter has', async () => {
+  it('stops at the stock the counter has, and says so when one more is tapped', async () => {
     const { user } = renderScreen(<BillingPageClient />);
     await openAllItems(user);
 
-    await user.click(screen.getByRole('button', { name: 'Add Masala Chai' }));
-    await user.click(screen.getByRole('button', { name: 'Add Masala Chai' }));
-
     const tile = screen.getByText('Masala Chai').closest('li')!;
+    // What is left, in a bubble on the card's top left corner.
+    expect(tile.firstElementChild).toHaveTextContent('2 left');
+    await user.click(screen.getByRole('button', { name: 'Add Masala Chai' }));
+    expect(tile.firstElementChild).toHaveTextContent('1 left');
+    await user.click(screen.getByRole('button', { name: 'Add Masala Chai' }));
+    expect(tile.firstElementChild).toHaveTextContent('0 left');
     expect(tile).toHaveTextContent('Out of stock');
-    expect(within(tile).getByRole('button', { name: 'Add Masala Chai' })).toBeDisabled();
+
+    await user.click(within(tile).getByRole('button', { name: 'Add Masala Chai' }));
+    expect(
+      await screen.findByText("Only 2 Masala Chai available. You can't add more."),
+    ).toBeInTheDocument();
+    expect(
+      within(tile).getByRole('button', { name: 'Type how many Masala Chai (now 2)' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows no stock bubble on an item the counter keeps no stock of', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
+    await openAllItems(user);
+
+    expect(screen.getByText('Veg Sandwich').closest('li')).not.toHaveTextContent(/\d+ left/);
   });
 
   it('hides a food type switched off', async () => {
@@ -448,7 +472,7 @@ describe('MRP items sell by the batch scanned off the pack', () => {
   });
 
   it('lists the expired batches, with the way to return them to the store', async () => {
-    signedIn(['POS_SHIFT_MANAGE', 'RESTAURANT_TRANSFER_SEND']);
+    signedIn([...tillAccess, 'RESTAURANT_TRANSFER_SEND']);
     renderScreen(<BillingPageClient />);
 
     const expired = await screen.findByRole('region', { name: 'Expired at this counter' });
@@ -874,7 +898,7 @@ describe('what the till offers by the cashier’s rights', () => {
   });
 
   it('bills a room order to a bed searched from the location’s beds, priced from the room menu', async () => {
-    signedIn(['POS_SHIFT_MANAGE', 'POS_ROOM_ORDER']);
+    signedIn([...tillAccess, 'POS_ROOM_ORDER']);
     api.listPosBeds.mockImplementation(() =>
       reply([
         { id: 'b1', roomName: 'SMT-ICU-1-6' },
@@ -916,7 +940,7 @@ describe('what the till offers by the cashier’s rights', () => {
   });
 
   it('bills a room order Pay later: nothing taken now, collected later from Bill history', async () => {
-    signedIn(['POS_SHIFT_MANAGE', 'POS_ROOM_ORDER']);
+    signedIn([...tillAccess, 'POS_ROOM_ORDER']);
     api.listPosBeds.mockImplementation(() => reply([{ id: 'b3', roomName: '1635-D' }]));
     api.createPosBill.mockImplementation(() =>
       reply(savedBill({ paymentMode: 'PAY_LATER', roomNumber: '1635-D' })),
@@ -944,7 +968,7 @@ describe('what the till offers by the cashier’s rights', () => {
   });
 
   it('takes a typed bed only when it is on the list: Enter picks the first match', async () => {
-    signedIn(['POS_SHIFT_MANAGE', 'POS_ROOM_ORDER']);
+    signedIn([...tillAccess, 'POS_ROOM_ORDER']);
     api.listPosBeds.mockImplementation(() => reply([{ id: 'b3', roomName: '1635-D' }]));
     const { user } = renderScreen(<BillingPageClient />);
     await screen.findByRole('list', { name: 'Categories' });
@@ -963,7 +987,7 @@ describe('what the till offers by the cashier’s rights', () => {
   });
 
   it('offers Room only where the restaurant has In-room dining on', async () => {
-    signedIn(['POS_SHIFT_MANAGE', 'POS_ROOM_ORDER']);
+    signedIn([...tillAccess, 'POS_ROOM_ORDER']);
     api.listPosCounters.mockImplementation(() =>
       reply([
         counter({
@@ -981,7 +1005,7 @@ describe('what the till offers by the cashier’s rights', () => {
   });
 
   it('makes a complimentary bill only with a reason, and with no payment', async () => {
-    signedIn(['POS_SHIFT_MANAGE', 'POS_COMPLIMENTARY_APPROVE']);
+    signedIn([...tillAccess, 'POS_COMPLIMENTARY_APPROVE']);
     api.createPosBill.mockImplementation(() =>
       reply(savedBill({ isComplimentary: true, paymentMode: null })),
     );
@@ -1008,6 +1032,88 @@ describe('what the till offers by the cashier’s rights', () => {
     );
     expect(await screen.findByRole('dialog', { name: 'Bill completed' })).toHaveTextContent(
       'Complimentary',
+    );
+  });
+});
+
+describe('the operator’s access ticks', () => {
+  it('offers only the kinds of order ticked: rooms only, no Counter/Room switch', async () => {
+    signedIn(['POS_SHIFT_MANAGE', 'POS_ROOM_ORDER']);
+    renderScreen(<BillingPageClient />);
+    await screen.findByRole('list', { name: 'Categories' });
+
+    expect(api.getPosMenu).toHaveBeenLastCalledWith('counter-1', 'ROOM');
+    expect(screen.queryByRole('group', { name: 'Order type' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Bed number' })).toBeInTheDocument();
+  });
+
+  it('says so when no kind of order is ticked', async () => {
+    signedIn(['POS_SHIFT_MANAGE']);
+    renderScreen(<BillingPageClient />);
+
+    expect(
+      await screen.findByText(/You cannot bill orders here: no kind of order is ticked/),
+    ).toBeInTheDocument();
+  });
+
+  it('sends a complimentary meal for approval when the operator may add but not approve one', async () => {
+    signedIn([...tillAccess, 'POS_COMPLIMENTARY_ADD']);
+    api.requestComplimentary.mockImplementation(() =>
+      reply({
+        channel: 'COUNTER',
+        createdAt: '2026-12-07T10:00:00Z',
+        decidedAt: null,
+        decidedBy: null,
+        id: 'cr-1',
+        items: [{ name: 'Veg Sandwich', quantity: 2 }],
+        orderId: null,
+        reason: 'Duty doctor',
+        rejectReason: null,
+        requestedBy: 'Asha',
+        restaurantName: 'Cafe Max',
+        roomNumber: null,
+        status: 'PENDING',
+      }),
+    );
+    const { user } = renderScreen(<BillingPageClient />);
+    await addTwoSandwiches(user);
+
+    await user.click(
+      within(screen.getByText('Complimentary meal').parentElement!).getByRole('switch'),
+    );
+    await user.type(screen.getByLabelText(/Reason/), 'Duty doctor');
+    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+
+    expect(api.requestComplimentary).toHaveBeenCalledWith(
+      expect.objectContaining({ complimentaryReason: 'Duty doctor', isComplimentary: true }),
+    );
+    expect(api.createPosBill).not.toHaveBeenCalled();
+    expect(await screen.findByText('Sent for approval')).toBeInTheDocument();
+    expect(screen.getByText('No items yet. Tap ADD on the menu.')).toBeInTheDocument();
+  });
+
+  it('prints only what is ticked: no print buttons, nothing printed by itself', async () => {
+    signedIn(['POS_SHIFT_MANAGE', 'POS_COUNTER_ORDER']);
+    api.posWhoAmI.mockImplementation(() =>
+      reply({
+        allowed: true,
+        hospitalIds: ['h-ppg'],
+        printInvoice: true,
+        printKot: true,
+        restaurants: ['Cafe Max'],
+        till: 'PPG Till 1',
+      }),
+    );
+    const { user } = renderScreen(<BillingPageClient />);
+    await addTwoSandwiches(user);
+    await complete(user);
+
+    const done = await screen.findByRole('dialog', { name: 'Bill completed' });
+    expect(within(done).queryByRole('button', { name: 'Print bill' })).not.toBeInTheDocument();
+    expect(within(done).queryByRole('button', { name: 'Print KOT' })).not.toBeInTheDocument();
+    expect(printWhenPaid).toHaveBeenCalledWith(
+      savedBill(),
+      expect.objectContaining({ printInvoice: false, printKot: false }),
     );
   });
 });

@@ -126,7 +126,8 @@ const list = (items: PosBillSummary[], meta: Record<string, unknown> = {}) =>
 beforeEach(() => {
   vi.clearAllMocks();
   at('/pos/history');
-  signedIn([]);
+  // The usual operator ticks: both prints (2026-12-07).
+  signedIn(['POS_PRINT_BILL', 'POS_PRINT_KOT']);
   api.listPosCounters.mockImplementation(() => reply([]));
   api.listPosBills.mockImplementation((query) =>
     query?.limit === 0
@@ -147,7 +148,7 @@ describe('Pay later room bills in bill history', () => {
     });
 
   it('shows a due one as due, with Collect payment at the till', async () => {
-    signedIn(['POS_ORDER_CREATE']);
+    signedIn(['POS_ORDER_CREATE', 'POS_PRINT_BILL', 'POS_PRINT_KOT']);
     api.listPosBills.mockImplementation((query) =>
       query?.limit === 0 ? list([], { total: 1 }) : list([later()]),
     );
@@ -163,7 +164,7 @@ describe('Pay later room bills in bill history', () => {
   });
 
   it('shows a collected one with how it was paid, and nothing more to collect', async () => {
-    signedIn(['POS_ORDER_CREATE']);
+    signedIn(['POS_ORDER_CREATE', 'POS_PRINT_BILL', 'POS_PRINT_KOT']);
     api.listPosBills.mockImplementation((query) =>
       query?.limit === 0
         ? list([], { total: 1 })
@@ -303,7 +304,7 @@ describe('a bill’s panel', () => {
   });
 
   it('cancels a bill with a reason, for someone allowed to', async () => {
-    signedIn(['POS_ORDER_CANCEL']);
+    signedIn(['POS_ORDER_CANCEL', 'POS_PRINT_BILL', 'POS_PRINT_KOT']);
     at('/pos/history', 'id=bill-1');
     api.cancelPosBill.mockImplementation(() => reply(bill({ status: 'CANCELLED' })));
     const { user } = renderScreen(<BillHistoryPageClient />);
@@ -320,7 +321,7 @@ describe('a bill’s panel', () => {
   });
 
   it('shows why a bill could not be cancelled', async () => {
-    signedIn(['POS_ORDER_CANCEL']);
+    signedIn(['POS_ORDER_CANCEL', 'POS_PRINT_BILL', 'POS_PRINT_KOT']);
     at('/pos/history', 'id=bill-1');
     api.cancelPosBill.mockRejectedValue(new ApiClientError(409, 'The day is closed.'));
     const { user } = renderScreen(<BillHistoryPageClient />);
@@ -334,7 +335,7 @@ describe('a bill’s panel', () => {
   });
 
   it('offers no cancel on a bill already cancelled', async () => {
-    signedIn(['POS_ORDER_CANCEL']);
+    signedIn(['POS_ORDER_CANCEL', 'POS_PRINT_BILL', 'POS_PRINT_KOT']);
     at('/pos/history', 'id=bill-1');
     api.getPosBill.mockImplementation(() =>
       reply(

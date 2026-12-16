@@ -18,6 +18,7 @@ import {
 import { DayShiftsPanel } from '@/components/point-of-sale/day-shifts-panel';
 import { Input, Panel } from '@/components/ui';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
+import { useAuth } from '@/components/auth-provider';
 import { escapeHtml, printHtml } from '@/lib/print';
 import { queryKeys } from '@/lib/query-keys';
 import { RefreshButton } from '@/components/list-toolbar';
@@ -57,6 +58,7 @@ ${row('Cancelled', summary.cancelled.count, summary.cancelled.amount)}
 
 /** One counter's takings for a business day: what the till hands over at close. */
 export function DaySummaryPageClient() {
+  const { hasPermission } = useAuth();
   const { counter, counters, query: countersQuery, setCounterId } = usePosCounter();
   const today = todayInIndia();
   const [date, setDate] = useUrlParam('date', today);
@@ -174,14 +176,17 @@ export function DaySummaryPageClient() {
           </div>
           {summary ? <DayShiftsPanel counterId={counter.id} date={date} summary={summary} /> : null}
           <div className="flex flex-wrap gap-3">
-            <Button
-              disabled={!summary}
-              onClick={() => summary && printSummary(summary)}
-              type="button"
-            >
-              <Printer className="h-4 w-4" />
-              Print summary
-            </Button>
+            {/* The collection report, ticked per operator (2026-12-07). */}
+            {hasPermission('POS_PRINT_COLLECTION') ? (
+              <Button
+                disabled={!summary}
+                onClick={() => summary && printSummary(summary)}
+                type="button"
+              >
+                <Printer className="h-4 w-4" />
+                Print summary
+              </Button>
+            ) : null}
             <Button asChild variant="outline">
               <Link href={`/pos/history?counter=${counter.id}&from=${date}&to=${date}`}>
                 <ListOrdered className="h-4 w-4" />

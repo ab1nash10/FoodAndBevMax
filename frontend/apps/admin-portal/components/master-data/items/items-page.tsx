@@ -374,6 +374,7 @@ export function ItemsPageClient() {
               filename="items"
               noun="items"
               onImported={() => invalidateItemQueries(queryClient)}
+              selected={checkedOnPage}
             />
             <ImportButton definition={itemImport} />
             <IfCanOpen href="/masters/items/new">
@@ -684,7 +685,7 @@ export function ItemsPageClient() {
                 void handleSubmit(event);
               }}
             >
-              <ItemFormFields form={form} />
+              <ItemFormFields editing form={form} />
               <div className="flex justify-end gap-3 border-t border-ds-divider pt-4">
                 <Button onClick={() => setIsEditing(false)} type="button" variant="outline">
                   Cancel

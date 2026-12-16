@@ -52,7 +52,8 @@ const order = (orderNumber: string, patch: Partial<RestaurantOrder> = {}) =>
 beforeEach(() => {
   vi.clearAllMocks();
   at('/pos/orders');
-  signedIn([]);
+  // Every kind of order ticked (Operators screen, 2026-12-07).
+  signedIn(['POS_COUNTER_ORDER', 'POS_ROOM_ORDER', 'POS_TABLE_ORDER', 'POS_ONLINE_ORDER']);
   api.listPosCounters.mockImplementation(() => reply([counter]));
   api.listRestaurantOrders.mockImplementation(() =>
     reply([
@@ -148,5 +149,20 @@ describe('the till’s open orders', () => {
     renderScreen(<PosOrdersPageClient />);
 
     expect(await screen.findByText('Orders are unavailable.')).toBeInTheDocument();
+  });
+});
+
+describe('the kinds of order ticked on the operator', () => {
+  it('shows only those: a counter-only operator sees counter orders, and no room deliveries', async () => {
+    signedIn(['POS_COUNTER_ORDER']);
+    renderScreen(<PosOrdersPageClient />);
+
+    expect(await screen.findByText('A-1')).toBeInTheDocument();
+    expect(screen.queryByText('A-2')).not.toBeInTheDocument();
+    expect(screen.queryByText('A-3')).not.toBeInTheDocument();
+    const tabs = within(screen.getByRole('group', { name: 'Order source' }));
+    expect(tabs.getByRole('button', { name: /All/ })).toHaveTextContent('1');
+    expect(tabs.queryByRole('button', { name: /Room/ })).not.toBeInTheDocument();
+    expect(tabs.queryByRole('button', { name: /Online & kiosk/ })).not.toBeInTheDocument();
   });
 });

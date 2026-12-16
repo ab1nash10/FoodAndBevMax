@@ -16,6 +16,7 @@ import type {
 import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { CollectPaymentDialog } from '@/components/point-of-sale/collect-payment-dialog';
+import { ComplimentaryRequests } from '@/components/point-of-sale/complimentary-requests';
 import { useToast } from '@/components/toast-provider';
 import {
   AppPageHeader,
@@ -81,6 +82,26 @@ const businessDay = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', time
 const formatBusinessDay = (day: string) => businessDay.format(new Date(`${day}T00:00:00Z`));
 
 /** Bill history, or (with `complimentary`) only the complimentary bills, for admins to review. */
+/**
+ * POS → Complimentary: the meals sent for approval, then (with Order history ticked) the
+ * complimentary bills. Without Order history, only the meals sent for approval.
+ */
+export function ComplimentaryPageClient() {
+  const { hasPermission } = useAuth();
+
+  if (hasPermission('POS_ORDER_HISTORY')) return <BillHistoryPageClient complimentary />;
+
+  return (
+    <section className="space-y-4">
+      <AppPageHeader
+        description="Complimentary meals sent for approval, and what became of them in the last day."
+        title="Complimentary"
+      />
+      <ComplimentaryRequests />
+    </section>
+  );
+}
+
 export function BillHistoryPageClient({ complimentary = false }: { complimentary?: boolean }) {
   const { isLoadingLocations, scopedHospitalId } = useLocationContext();
   const { counters } = usePosCounter();
@@ -215,6 +236,7 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
         }
         title={complimentary ? 'Complimentary' : 'Bill history'}
       />
+      {complimentary ? <ComplimentaryRequests /> : null}
       <Panel className="overflow-hidden">
         <ListToolbar>
           <FilterSearch
@@ -535,13 +557,15 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
               key: 'status',
             },
             {
-              cell: (bill) => (
-                <RowAction
-                  icon={Printer}
-                  label={`Print bill ${bill.billNumber}`}
-                  onClick={() => void printFromRow(bill.id)}
-                />
-              ),
+              // Printing is ticked per operator (2026-12-07).
+              cell: (bill) =>
+                hasPermission('POS_PRINT_BILL') ? (
+                  <RowAction
+                    icon={Printer}
+                    label={`Print bill ${bill.billNumber}`}
+                    onClick={() => void printFromRow(bill.id)}
+                  />
+                ) : null,
               className: 'w-12',
               header: 'Actions',
               hideHeader: true,

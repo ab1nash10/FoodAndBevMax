@@ -774,14 +774,19 @@ export function PosBillPanel({
             </form>
           ) : (
             <div className="flex flex-wrap gap-3">
-              <Button onClick={() => void printBill(bill)} type="button">
-                <Printer className="h-4 w-4" />
-                Print bill
-              </Button>
-              <Button onClick={() => printKot(bill)} type="button" variant="outline">
-                <Printer className="h-4 w-4" />
-                Print KOT
-              </Button>
+              {/* Each print is ticked per operator (2026-12-07). */}
+              {hasPermission('POS_PRINT_BILL') ? (
+                <Button onClick={() => void printBill(bill)} type="button">
+                  <Printer className="h-4 w-4" />
+                  Print bill
+                </Button>
+              ) : null}
+              {hasPermission('POS_PRINT_KOT') ? (
+                <Button onClick={() => printKot(bill)} type="button" variant="outline">
+                  <Printer className="h-4 w-4" />
+                  Print KOT
+                </Button>
+              ) : null}
               {canCancel ? (
                 <Button
                   className={cn('ml-auto text-ds-status-bad-fg')}

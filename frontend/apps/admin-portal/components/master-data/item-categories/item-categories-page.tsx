@@ -2,7 +2,7 @@
 
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpDown, Loader2, Pencil, Plus } from 'lucide-react';
+import { Loader2, Pencil, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -50,7 +50,6 @@ import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { IfCanOpen } from '@/components/record-link';
 import { useUrlNumberParam, useUrlParam, useUrlSearchParam } from '@/lib/use-url-state';
 import { invalidateItemCategoryQueries } from '@/lib/query-invalidation';
-import { ArrangeCategories } from '@/components/master-data/item-categories/arrange-categories';
 import {
   CategoryFormFields,
   categorySchema,
@@ -155,7 +154,6 @@ export function ItemCategoriesPageClient() {
   const [sortBy, setSortBy] = useState('sortOrder');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
   const [editingCategory, setEditingCategory] = useState<ItemCategory | null>(null);
-  const [isArranging, setIsArranging] = useState(false);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const { hasPermission } = useAuth();
@@ -328,12 +326,6 @@ export function ItemCategoriesPageClient() {
               onImported={() => invalidateItemCategoryQueries(queryClient)}
               startImport={hasPermission('ITEM_CATEGORY_CREATE') ? startCategoryImport : undefined}
             />
-            {hasPermission('ITEM_CATEGORY_UPDATE') ? (
-              <Button onClick={() => setIsArranging(true)} type="button" variant="outline">
-                <ArrowUpDown className="h-4 w-4" />
-                Arrange order
-              </Button>
-            ) : null}
             <IfCanOpen href="/masters/item-categories/new">
               <Button asChild>
                 <Link href="/masters/item-categories/new">
@@ -376,8 +368,6 @@ export function ItemCategoriesPageClient() {
           <CategoryFormFields form={form} />
         </form>
       </Modal>
-
-      <ArrangeCategories onClose={() => setIsArranging(false)} open={isArranging} />
 
       <Panel aria-label="Item category list" className="overflow-hidden" role="region">
         <ListToolbar>

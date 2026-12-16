@@ -58,7 +58,10 @@ export const foodTypeFormLabels: Record<(typeof foodTypeValues)[number], string>
   VEG: 'Veg',
 };
 
-export function ItemFormFields({ form }: Readonly<{ form: UseFormReturn<ItemFormValues> }>) {
+export function ItemFormFields({
+  editing = false,
+  form,
+}: Readonly<{ editing?: boolean; form: UseFormReturn<ItemFormValues> }>) {
   // At most two columns, so the same fields fit the create page and the side panel.
   return (
     <>
@@ -69,8 +72,13 @@ export function ItemFormFields({ form }: Readonly<{ form: UseFormReturn<ItemForm
           name="item-name"
           required
         >
-          {/* A name field: the shared Input applies the naming convention (lib/names.ts). */}
-          <Input id="item-name" placeholder="e.g. Veg Thali" {...form.register('itemName')} />
+          {/* An item's name is fixed once it exists (2026-12-09); only a new item takes one.
+              A name field: the shared Input applies the naming convention (lib/names.ts). */}
+          {editing ? (
+            <Input disabled id="item-name" readOnly value={form.watch('itemName')} />
+          ) : (
+            <Input id="item-name" placeholder="e.g. Veg Thali" {...form.register('itemName')} />
+          )}
         </Field>
         <Field label="Item code" name="item-code">
           <Input

@@ -54,7 +54,8 @@ const summary = {
 beforeEach(() => {
   vi.clearAllMocks();
   at('/pos/day', 'date=2026-11-18');
-  signedIn([]);
+  // The collection report's print is ticked per operator (2026-12-07).
+  signedIn(['POS_PRINT_COLLECTION']);
   api.listPosCounters.mockImplementation(() => reply([counter]));
   api.getPosDaySummary.mockImplementation(() => reply(summary));
 });
@@ -89,6 +90,14 @@ describe('the day summary', () => {
       '/pos/history?counter=counter-1&from=2026-11-18&to=2026-11-18',
     );
     expect(screen.getByRole('button', { name: 'Print summary' })).toBeEnabled();
+  });
+
+  it('offers no print without the collection report tick', async () => {
+    signedIn([]);
+    renderScreen(<DaySummaryPageClient />);
+
+    await screen.findByRole('link', { name: 'View bills' });
+    expect(screen.queryByRole('button', { name: 'Print summary' })).not.toBeInTheDocument();
   });
 
   it('prints the summary on the till’s printer', async () => {

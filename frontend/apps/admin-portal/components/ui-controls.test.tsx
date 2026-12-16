@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -53,6 +53,35 @@ describe('the modal', () => {
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Close dialog' }));
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it('stays open when Esc only closes a list inside it', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <Modal onClose={onClose} open title="Edit item">
+        <TimeSelect aria-label="From" onChange={() => {}} value="07:00" />
+      </Modal>,
+    );
+    // In the app React listens on the document, beside the dialog, so a handled Esc still
+    // reaches it; what keeps it open is the handled mark, checked here directly.
+    const handled = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    handled.preventDefault();
+    document.dispatchEvent(handled);
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('combobox', { name: 'From' }));
+    const escape = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' });
+    act(() => {
+      screen.getByRole('combobox', { name: 'From' }).dispatchEvent(escape);
+    });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('shows nothing while closed', () => {
@@ -458,6 +487,15 @@ describe('choosers', () => {
     expect(screen.getByRole('button', { name: 'Every day' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+
+    // The user, 2026-12-14: every dropdown can be searched.
+    await user.click(screen.getByRole('button', { name: 'Every day' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Search options' }), 'tue');
+    expect(screen.getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual(
+      ['Tuesday'],
+    );
+    await user.type(screen.getByRole('searchbox', { name: 'Search options' }), 'x');
+    expect(screen.getByText('No matches')).toBeInTheDocument();
   });
 });
 

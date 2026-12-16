@@ -1,9 +1,9 @@
 'use client';
 
-import type { AmendableBill, OrderReportRow, PaymentMode } from '@aahar/api-client';
+import type { AmendableBill, OrderReportRow, PaymentMode, RefundOwed } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleCheck, CircleX, Loader2, Plus, Printer } from 'lucide-react';
+import { Ban, CircleCheck, CircleX, Loader2, Plus, Printer, Undo2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { useConfirm } from '@/components/confirm-provider';
@@ -96,7 +96,9 @@ const paidAt = new Intl.DateTimeFormat('en-GB', {
 /**
  * Online payments owed back to the guest, worked out by the server: no bill took the money (a QR
  * or kiosk order that could not be placed, a till payment given up) or its bill was cancelled
- * since. Each is refunded through its provider by hand. Shown only while there are any.
+ * since. Refund sends a PayU or Razorpay payment back through its gateway; a Pine Labs one is
+ * given back in cash (the user, 2026-12-10), anything else by hand, then marked. Shown only while
+ * there are any.
  */
 function RefundsOwed() {
   const { scopedHospitalId } = useLocationContext();
@@ -117,6 +119,19 @@ function RefundsOwed() {
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
     onSuccess: () => showToast({ title: 'Marked refunded.', variant: 'success' }),
   });
+  const sent = useMutation({
+    mutationFn: (item: RefundOwed) => organizationApi.refundPayment(item.id),
+    onError: (error) =>
+      showToast({
+        description: getApiErrorMessage(error),
+        title: 'Not refunded',
+        variant: 'error',
+      }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+    onSuccess: (_, item) =>
+      showToast({ title: `Refunded through ${providerLabel(item)}.`, variant: 'success' }),
+  });
+  const busy = refunded.isPending || sent.isPending;
   const items = query.data ?? [];
 
   if (items.length === 0) return null;
@@ -128,8 +143,9 @@ function RefundsOwed() {
           Owed back: {items.length} online {items.length === 1 ? 'payment' : 'payments'} to refund
         </h2>
         <p className="text-xs">
-          The guest paid online, but no bill took the money or its bill was cancelled. Refund each
-          through the payment gateway, using its payment reference.
+          The guest paid online, but no bill took the money or its bill was cancelled. Refund sends
+          a PayU or Razorpay payment back to the guest. Give a Pine Labs payment back in cash, then
+          mark it refunded.
         </p>
       </div>
       <DataTable
@@ -159,8 +175,7 @@ function RefundsOwed() {
             sortValue: (item) => item.amount,
           },
           {
-            cell: (item) =>
-              `${providerLabels[item.provider] ?? item.provider} · ${item.paymentReference ?? '–'}`,
+            cell: (item) => `${providerLabel(item)} · ${item.paymentReference ?? '–'}`,
             cellClassName: 'font-mono text-[12px]',
             header: 'Payment reference',
             key: 'reference',
@@ -170,25 +185,48 @@ function RefundsOwed() {
             ? [
                 {
                   cell: (item: (typeof items)[number]) => (
-                    <Button
-                      disabled={refunded.isPending}
-                      onClick={() =>
-                        void confirm({
-                          confirmLabel: 'Mark refunded',
-                          description:
-                            'Only once the gateway has refunded it, using its payment reference. It leaves this list.',
-                          title: `Mark ${formatMoney(item.amount)} refunded?`,
-                        }).then((ok) => {
-                          if (ok) refunded.mutate(item.id);
-                        })
-                      }
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      <CircleCheck className="h-3.5 w-3.5" />
-                      Mark refunded
-                    </Button>
+                    <div className="flex gap-2 whitespace-nowrap">
+                      {sendsRefunds(item) ? (
+                        <Button
+                          disabled={busy}
+                          onClick={() =>
+                            void confirm({
+                              confirmLabel: 'Refund',
+                              description: `${providerLabel(item)} sends ${formatMoney(item.amount)} back to how the guest paid (payment ${item.paymentReference ?? ''}). It leaves this list.`,
+                              title: `Refund ${formatMoney(item.amount)} to the guest?`,
+                            }).then((ok) => {
+                              if (ok) sent.mutate(item);
+                            })
+                          }
+                          size="sm"
+                          type="button"
+                        >
+                          <Undo2 className="h-3.5 w-3.5" />
+                          Refund
+                        </Button>
+                      ) : null}
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          void confirm({
+                            confirmLabel: 'Mark refunded',
+                            description:
+                              item.provider === 'PINELABS'
+                                ? `Only once ${formatMoney(item.amount)} is given back to the guest in cash. It leaves this list.`
+                                : 'Only once the gateway has refunded it, using its payment reference. It leaves this list.',
+                            title: `Mark ${formatMoney(item.amount)} refunded?`,
+                          }).then((ok) => {
+                            if (ok) refunded.mutate(item.id);
+                          })
+                        }
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <CircleCheck className="h-3.5 w-3.5" />
+                        Mark refunded
+                      </Button>
+                    </div>
                   ),
                   header: 'Actions',
                   key: 'actions',
@@ -202,6 +240,12 @@ function RefundsOwed() {
     </Panel>
   );
 }
+
+const providerLabel = (item: RefundOwed) => providerLabels[item.provider] ?? item.provider;
+
+/** PayU and Razorpay refund from here; a Pine Labs payment is given back in cash, by hand. */
+const sendsRefunds = (item: RefundOwed) =>
+  (item.provider === 'PAYU' || item.provider === 'RAZORPAY') && Boolean(item.paymentReference);
 
 function YesNo({ label, yes }: Readonly<{ label: string; yes: boolean }>) {
   return yes ? (
@@ -677,16 +721,23 @@ function AmendmentsTab() {
             header: 'Invoice number',
             key: 'bill',
           },
-          { cell: () => 'Payment mode', className: 'w-32', header: 'Type', key: 'type' },
+          {
+            cell: (row) => (row.type === 'CANCEL' ? 'Cancelled' : 'Payment mode'),
+            className: 'w-32',
+            header: 'Type',
+            key: 'type',
+          },
           {
             cell: (row) => (
               <>
                 <p className="font-semibold text-ds-text">{row.remarks}</p>
-                <p className="text-[12px] text-ds-muted">
-                  {row.fromPaymentMode ? paymentModeNames[row.fromPaymentMode] : '–'} →{' '}
-                  {row.toPaymentMode ? paymentModeNames[row.toPaymentMode] : '–'}
-                  {row.toPaymentReference ? ` · ${row.toPaymentReference}` : ''}
-                </p>
+                {row.type === 'CANCEL' ? null : (
+                  <p className="text-[12px] text-ds-muted">
+                    {row.fromPaymentMode ? paymentModeNames[row.fromPaymentMode] : '–'} →{' '}
+                    {row.toPaymentMode ? paymentModeNames[row.toPaymentMode] : '–'}
+                    {row.toPaymentReference ? ` · ${row.toPaymentReference}` : ''}
+                  </p>
+                )}
               </>
             ),
             header: 'Remarks',
@@ -710,7 +761,7 @@ function AmendmentsTab() {
           <QueryState
             colSpan={colSpan}
             error={amendmentsQuery.error}
-            hint="An admin amends a bill's payment mode with New amendment, within 48 hours of billing."
+            hint="Change a bill's payment mode, or cancel it, with New amendment, within 48 hours of billing."
             isError={amendmentsQuery.isError}
             isLoading={amendmentsQuery.isLoading}
             label="amendments"
@@ -738,7 +789,10 @@ function AmendmentsTab() {
 
 const paymentModes: PaymentMode[] = ['CASH', 'UPI', 'CARD', 'OTHER'];
 
-/** Find a bill of the last 48 hours by order or bill number, then change its payment mode. */
+/**
+ * Find a bill of the last 48 hours by order or bill number, then change its payment mode (paid by
+ * hand only) or cancel it (paid by hand or online: the user, 2026-12-12).
+ */
 function NewAmendmentPanel({ onClose }: Readonly<{ onClose: () => void }>) {
   const { scopedHospitalId } = useLocationContext();
   const { showToast } = useToast();
@@ -746,6 +800,7 @@ function NewAmendmentPanel({ onClose }: Readonly<{ onClose: () => void }>) {
   const [number, setNumber] = useState('');
   const [searched, setSearched] = useState('');
   const [chosen, setChosen] = useState<AmendableBill | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
   const [paymentReference, setPaymentReference] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -779,9 +834,30 @@ function NewAmendmentPanel({ onClose }: Readonly<{ onClose: () => void }>) {
     },
     onError: (failure) => setError(getApiErrorMessage(failure)),
   });
+  const cancel = useMutation({
+    mutationFn: (bill: AmendableBill) =>
+      organizationApi.cancelOrderReportBill(bill.id, remarks.trim()),
+    onSuccess: async (_, bill) => {
+      showToast({
+        description: bill.online
+          ? `${bill.billNumber} is cancelled. Refund its payment under Refunds.`
+          : `${bill.billNumber} is cancelled.`,
+        title: 'Bill cancelled',
+        variant: 'success',
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.orderAmendments() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.orderReports() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.posBills() }),
+      ]);
+      onClose();
+    },
+    onError: (failure) => setError(getApiErrorMessage(failure)),
+  });
 
-  function choose(bill: AmendableBill) {
+  function choose(bill: AmendableBill, toCancel = false) {
     setChosen(bill);
+    setCancelling(toCancel);
     setError('');
     setPaymentMode(bill.paymentMode === 'CASH' ? 'UPI' : 'CASH');
     setPaymentReference('');
@@ -803,6 +879,16 @@ function NewAmendmentPanel({ onClose }: Readonly<{ onClose: () => void }>) {
     amend.mutate(chosen);
   }
 
+  function confirmCancel() {
+    if (!chosen) return;
+    if (!remarks.trim()) {
+      setError('Enter a reason: why the bill is cancelled.');
+      return;
+    }
+    setError('');
+    cancel.mutate(chosen);
+  }
+
   const results = findQuery.data ?? [];
 
   return (
@@ -813,10 +899,26 @@ function NewAmendmentPanel({ onClose }: Readonly<{ onClose: () => void }>) {
             <Button onClick={() => setChosen(null)} type="button" variant="outline">
               Back
             </Button>
-            <Button disabled={amend.isPending} onClick={save} type="button">
-              {amend.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Save amendment
-            </Button>
+            {cancelling ? (
+              <Button
+                className="bg-ds-status-bad-fg hover:bg-ds-status-bad-fg/90"
+                disabled={cancel.isPending}
+                onClick={confirmCancel}
+                type="button"
+              >
+                {cancel.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Ban className="h-4 w-4" />
+                )}
+                Cancel bill
+              </Button>
+            ) : (
+              <Button disabled={amend.isPending} onClick={save} type="button">
+                {amend.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Save amendment
+              </Button>
+            )}
           </div>
         ) : undefined
       }
@@ -825,7 +927,34 @@ function NewAmendmentPanel({ onClose }: Readonly<{ onClose: () => void }>) {
       side
       title="New amendment"
     >
-      {chosen ? (
+      {chosen && cancelling ? (
+        <div className="space-y-4">
+          <BillFacts bill={chosen} />
+          {chosen.online ? (
+            <p className="text-[13px] text-ds-text-2">
+              Paid online: once cancelled, its money shows under Refunds to send back.
+            </p>
+          ) : null}
+          <div>
+            <Label htmlFor="cancel-reason">
+              Reason <span className="text-ds-status-bad-fg">*</span>
+            </Label>
+            <textarea
+              className="mt-1 min-h-20 w-full rounded-control border border-ds-input bg-ds-surface px-3 py-2 text-sm text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary"
+              id="cancel-reason"
+              maxLength={200}
+              onChange={(event) => setRemarks(event.target.value)}
+              placeholder="e.g. Billed twice by mistake"
+              value={remarks}
+            />
+          </div>
+          {error ? (
+            <p className="text-sm font-semibold text-ds-status-bad-fg" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      ) : chosen ? (
         <div className="space-y-4">
           <BillFacts bill={chosen} />
           <Field label="New payment mode" name="amend-mode" required>
@@ -910,20 +1039,39 @@ function NewAmendmentPanel({ onClose }: Readonly<{ onClose: () => void }>) {
               {results.map((bill) => (
                 <li className="rounded-card border border-ds-border p-3" key={bill.id}>
                   <BillFacts bill={bill} />
-                  {bill.refusal ? (
+                  {bill.cancelRefusal ? (
                     <p className="mt-2 text-[12.5px] font-semibold text-ds-status-bad-fg">
-                      {bill.refusal}
+                      {bill.cancelRefusal}
                     </p>
                   ) : (
-                    <Button
-                      className="mt-2"
-                      onClick={() => choose(bill)}
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      Amend this bill
-                    </Button>
+                    <>
+                      {/* Paid online, complimentary or Pay later: its mode stays, it can be cancelled. */}
+                      {bill.refusal ? (
+                        <p className="mt-2 text-[12.5px] text-ds-text-2">{bill.refusal}</p>
+                      ) : null}
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {bill.refusal ? null : (
+                          <Button
+                            onClick={() => choose(bill)}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            Change payment
+                          </Button>
+                        )}
+                        <Button
+                          className="text-ds-status-bad-fg"
+                          onClick={() => choose(bill, true)}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <Ban className="h-4 w-4" />
+                          Cancel bill
+                        </Button>
+                      </div>
+                    </>
                   )}
                 </li>
               ))}

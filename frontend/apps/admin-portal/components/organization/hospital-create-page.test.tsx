@@ -72,7 +72,13 @@ describe('Add location', () => {
     await user.selectOptions(screen.getByLabelText(/City/), 'Saket');
     await user.type(screen.getByLabelText('Postal code'), '110017');
     await user.click(screen.getByRole('radio', { name: 'Razorpay' }));
-    // The location's own gateway account; the secret is a password box.
+    // The location's own gateway account; the secret is a password box. No shared account stands
+    // in for missing keys (2026-12-16): the screen says so.
+    expect(
+      screen.getByText(
+        'Both are needed. Without them this location refuses Razorpay payments, saying the keys are missing.',
+      ),
+    ).toBeInTheDocument();
     await user.type(screen.getByLabelText('Key ID'), 'rzp_live_1');
     await user.type(screen.getByLabelText('Key secret'), 'secret-1');
     await user.click(screen.getByRole('button', { name: 'Create location' }));

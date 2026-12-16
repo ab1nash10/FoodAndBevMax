@@ -28,7 +28,6 @@ type OrganizationApi = typeof ApiModule.organizationApi;
 const organizationApi = vi.hoisted(() => ({
   createItemCategory: vi.fn<OrganizationApi['createItemCategory']>(),
   listItemCategories: vi.fn<OrganizationApi['listItemCategories']>(),
-  reorderItemCategories: vi.fn<OrganizationApi['reorderItemCategories']>(),
   updateItemCategory: vi.fn<OrganizationApi['updateItemCategory']>(),
 }));
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -165,7 +164,6 @@ describe('Item categories', () => {
     await screen.findByText('Snacks');
 
     expect(screen.queryByRole('link', { name: 'New category' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Arrange order' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Import' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit Snacks' })).not.toBeInTheDocument();
     // The server refuses a status change without ITEM_CATEGORY_UPDATE.

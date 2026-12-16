@@ -71,10 +71,12 @@ const paymentMachineSchema = z.object({
   isActive: z.boolean(),
   isDefault: z.boolean(),
   name: z.string().trim().min(1, 'Name is required.').max(150),
+  pinelabClientId: alphanumericText(100),
   pinelabImei: alphanumericText(100),
   pinelabMerchantId: numericText(150),
   pinelabMerchantStorePosCode: numericText(150),
   pinelabSecurityToken: optionalText(500),
+  pinelabStoreId: alphanumericText(100),
   posDeviceId: z.string().uuid('Select a POS device.'),
   primaryUpi: z.custom<PrimaryUpiProvider | ''>(
     (value) => value === '' || primaryUpiValues.includes(value as PrimaryUpiProvider),
@@ -125,10 +127,12 @@ function PaymentMachineForm({
       isActive: true,
       isDefault: false,
       name: '',
+      pinelabClientId: '',
       pinelabImei: '',
       pinelabMerchantId: '',
       pinelabMerchantStorePosCode: '',
       pinelabSecurityToken: '',
+      pinelabStoreId: '',
       posDeviceId: '',
       primaryUpi: '',
       serialNumber: '',
@@ -154,10 +158,12 @@ function PaymentMachineForm({
         isActive: editingMachine.isActive,
         isDefault: editingMachine.isDefault,
         name: editingMachine.name,
+        pinelabClientId: editingMachine.pinelabClientId ?? '',
         pinelabImei: editingMachine.pinelabImei ?? '',
         pinelabMerchantId: editingMachine.pinelabMerchantId ?? '',
         pinelabMerchantStorePosCode: editingMachine.pinelabMerchantStorePosCode ?? '',
         pinelabSecurityToken: '',
+        pinelabStoreId: editingMachine.pinelabStoreId ?? '',
         posDeviceId: editingMachine.posDeviceId,
         primaryUpi: editingMachine.primaryUpi ?? '',
         serialNumber: editingMachine.serialNumber ?? '',
@@ -168,10 +174,12 @@ function PaymentMachineForm({
         isActive: true,
         isDefault: false,
         name: '',
+        pinelabClientId: '',
         pinelabImei: '',
         pinelabMerchantId: '',
         pinelabMerchantStorePosCode: '',
         pinelabSecurityToken: '',
+        pinelabStoreId: '',
         posDeviceId: '',
         primaryUpi: '',
         serialNumber: '',
@@ -219,11 +227,13 @@ function PaymentMachineForm({
       isActive: parsed.data.isActive,
       isDefault: parsed.data.isDefault,
       name: parsed.data.name,
+      pinelabClientId: clearable(parsed.data.pinelabClientId),
       pinelabImei: clearable(parsed.data.pinelabImei),
       pinelabMerchantId: clearable(parsed.data.pinelabMerchantId),
       pinelabMerchantStorePosCode: clearable(parsed.data.pinelabMerchantStorePosCode),
       // Blank keeps the saved token: it is never sent back to be shown.
       pinelabSecurityToken: optionalValue(parsed.data.pinelabSecurityToken),
+      pinelabStoreId: clearable(parsed.data.pinelabStoreId),
       posDeviceId: parsed.data.posDeviceId,
       primaryUpi: parsed.data.primaryUpi || (editingMachine ? null : undefined),
       serialNumber: clearable(parsed.data.serialNumber),
@@ -353,14 +363,14 @@ function PaymentMachineForm({
         </Field>
         <Field
           error={form.formState.errors.pinelabImei?.message}
-          label="Pinelab IMEI"
+          label="Pine Labs IMEI"
           name="payment-imei"
         >
           <Input id="payment-imei" placeholder="Optional" {...form.register('pinelabImei')} />
         </Field>
         <Field
           error={form.formState.errors.pinelabMerchantStorePosCode?.message}
-          label="Pinelab Merchant Store POS Code"
+          label="Pine Labs merchant store POS code"
           name="payment-store-pos-code"
         >
           <Input
@@ -368,6 +378,29 @@ function PaymentMachineForm({
             inputMode="numeric"
             placeholder="Optional"
             {...form.register('pinelabMerchantStorePosCode')}
+          />
+        </Field>
+        {/* Pine Labs pushes the bill to this terminal: without it the cashier types the PTRN. */}
+        <Field
+          error={form.formState.errors.pinelabClientId?.message}
+          label="Pine Labs client ID"
+          name="payment-client-id"
+        >
+          <Input
+            id="payment-client-id"
+            placeholder="Shows the bill on the machine by itself"
+            {...form.register('pinelabClientId')}
+          />
+        </Field>
+        <Field
+          error={form.formState.errors.pinelabStoreId?.message}
+          label="Pine Labs store ID"
+          name="payment-store-id"
+        >
+          <Input
+            id="payment-store-id"
+            placeholder="Optional"
+            {...form.register('pinelabStoreId')}
           />
         </Field>
         <Field

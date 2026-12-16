@@ -4,6 +4,7 @@ import type { QrRoom } from '@aahar/api-client';
 import { useQuery } from '@tanstack/react-query';
 import { BedDouble, ChevronRight, ConciergeBell, Loader2, ReceiptText } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { MaxHealthcareMark } from '@/components/design-system';
 import { getApiErrorMessage, publicOrganizationApi } from '@/lib/api';
 import { withBasePath } from '@/lib/base-path';
 import {
@@ -63,9 +64,7 @@ export function RoomQr({ roomId }: Readonly<{ roomId: string }>) {
     <QrScreen>
       <header className="flex flex-col gap-3.5 bg-ds-brand-panel px-5 pb-[72px] pt-[max(20px,env(safe-area-inset-top))] text-white">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-[13px] font-semibold uppercase tracking-wider text-white/75">
-            Max Healthcare
-          </p>
+          <MaxHealthcareMark />
           <button
             className="flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/12 px-3.5 text-[15px] font-semibold focus-visible:outline-2 focus-visible:outline-white"
             onClick={() => setOrders('all')}

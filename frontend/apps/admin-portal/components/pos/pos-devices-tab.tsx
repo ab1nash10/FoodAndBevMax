@@ -18,7 +18,6 @@ import { Badge, Field, FieldError, Input, Panel, Select, Skeleton } from '@/comp
 import { EndStuckShiftDialog } from '@/components/pos/end-stuck-shift-dialog';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { useUrlNumberParam, useUrlParam, useUrlSearchParam } from '@/lib/use-url-state';
-import { OrderKeyButton } from '@/components/order-key-button';
 import { RestaurantAccessibilityModal } from '@/components/pos/restaurant-accessibility-modal';
 import {
   FilterBar,
@@ -437,10 +436,15 @@ function PosDeviceForm({
             {...form.register('legalEntityId')}
           />
         </Field>
-        <Field error={form.formState.errors.hostName?.message} label="Host name" name="pos-host">
+        <Field
+          error={form.formState.errors.hostName?.message}
+          label="Default hostname"
+          name="pos-host"
+        >
           <Input
+            aria-describedby="pos-host-hint"
             id="pos-host"
-            placeholder="Optional, for reference"
+            placeholder="e.g. HO-LAP-1778"
             {...form.register('hostName', {
               validate: (value) => {
                 const result = hostNameText.safeParse(value);
@@ -451,12 +455,16 @@ function PosDeviceForm({
               },
             })}
           />
+          <p className="mt-1 text-xs text-ds-muted" id="pos-host-hint">
+            The computer this POS runs on. Anyone at its locations who uses the POS opens it there;
+            each user you add starts with it.
+          </p>
         </Field>
         <Field error={form.formState.errors.users?.message} label="Users" name="pos-users">
           <div aria-label="Users" className="grid gap-2" role="group">
             <p className="text-xs text-ds-muted">
-              Only these users can open this POS, each on their own computer. Its name is in
-              Windows: Settings → System → About → Device name.
+              Only these users can open this POS, each on their own computer. A computer opens one
+              POS only. Its name is in Windows: Settings → System → About → Device name.
             </p>
             {userRows.fields.map((row, index) => {
               const errors = form.formState.errors.users?.[index];
@@ -516,7 +524,9 @@ function PosDeviceForm({
             <Button
               className="justify-self-start"
               disabled={!selectedHospitalId}
-              onClick={() => userRows.append({ hostName: '', userId: '' })}
+              onClick={() =>
+                userRows.append({ hostName: form.getValues('hostName').trim(), userId: '' })
+              }
               type="button"
               variant="outline"
             >
@@ -607,25 +617,6 @@ export function PosDevicesTab() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.paymentMachinePosDeviceOptions() });
     },
   });
-  const revokeTillMutation = useMutation({
-    mutationFn: (posDeviceId: string) => organizationApi.revokeTill(posDeviceId),
-    onError(error) {
-      showToast({
-        description: getApiErrorMessage(error),
-        title: 'Browser till access was not revoked',
-        variant: 'error',
-      });
-    },
-    onSuccess(_result, posDeviceId) {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.posDevices() });
-      showToast({
-        recordId: posDeviceId,
-        title: 'Browser till access revoked',
-        variant: 'success',
-      });
-    },
-  });
-
   async function toggleDeviceStatus(device: PosDevice) {
     const isActive = !device.isActive;
     const confirmed = await confirmStatusChange(confirm, { activate: isActive, name: device.name });
@@ -642,18 +633,6 @@ export function PosDevicesTab() {
           }),
       },
     );
-  }
-
-  async function revokeTill(device: PosDevice) {
-    const confirmed = await confirm({
-      confirmLabel: 'Revoke access',
-      description: `Every computer set up as ${device.name} loses POS access at once. Its listed users can type their computer’s name to open it again; to keep someone out, remove them from the device’s users.`,
-      icon: KeyRound,
-      title: `Revoke browser access for ${device.name}?`,
-      tone: 'danger',
-    });
-
-    if (confirmed) revokeTillMutation.mutate(device.id);
   }
 
   const openCreateForm = () => {
@@ -709,8 +688,7 @@ export function PosDevicesTab() {
           searchLabel="Search POS devices"
           searchPlaceholder="Code, name, hostname or restaurant"
         />
-        {/* The switches and the order key's confirm and pop-up have their own clicks: they do
-            not open the device. */}
+        {/* The switches have their own clicks: they do not open the device. */}
         <DataTable
           className="phone-cards min-w-250 table-fixed [&_thead]:whitespace-nowrap"
           columns={[
@@ -777,7 +755,7 @@ export function PosDevicesTab() {
               ),
               cellClassName: 'truncate text-ds-text-2',
               className: 'w-[11%]',
-              header: 'Hostname',
+              header: 'Default hostname',
               key: 'hostname',
             },
             {
@@ -844,20 +822,6 @@ export function PosDevicesTab() {
                       icon={Pencil}
                       label={`Edit ${device.name}`}
                       onClick={() => openEditForm(device)}
-                    />
-                    {device.hasActiveTillKey ? (
-                      <RowAction
-                        icon={KeyRound}
-                        label={`Revoke browser till access for ${device.name}`}
-                        onClick={() => void revokeTill(device)}
-                      />
-                    ) : null}
-                    <OrderKeyButton
-                      issue={async () =>
-                        (await organizationApi.issuePosDeviceKey(device.id)).data.apiKey
-                      }
-                      name={device.name}
-                      usage="lets this POS send orders to the kitchen screen and TV board"
                     />
                   </span>
                 ) : null,

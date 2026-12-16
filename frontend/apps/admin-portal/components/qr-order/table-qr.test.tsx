@@ -56,6 +56,7 @@ describe("a table's QR page", () => {
       'This QR code is not working' +
         'Cafe Max does not take orders at the table. Please order at the counter.',
     );
+    expect(screen.getByRole('img', { name: 'Max Healthcare' })).toBeInTheDocument();
     expect(router.replace).not.toHaveBeenCalled();
   });
 });

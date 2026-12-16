@@ -40,7 +40,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { FoodTypeMarker } from '@/components/design-system';
+import { FoodTypeMarker, MaxHealthcareMark } from '@/components/design-system';
+import { useToast } from '@/components/toast-provider';
 import { getApiErrorMessage, publicOrganizationApi } from '@/lib/api';
 import { withBasePath } from '@/lib/base-path';
 import {
@@ -49,6 +50,7 @@ import {
   quantityOf,
   reconcile,
   setQuantity,
+  stockLimit,
   type KioskCartLine,
 } from '@/lib/kiosk';
 import {
@@ -101,7 +103,10 @@ export function QrScreen({ children }: Readonly<{ children: ReactNode }>) {
   );
 }
 
-/** The bar on top: back, the screen's title (and a line under it), the orders from this phone. */
+/**
+ * The bar on top: back, the screen's title (and a line under it), the Max Healthcare logo (on
+ * every QR ordering screen: restaurant, bed and table, 2026-12-12), the orders from this phone.
+ */
 export function TopBar({
   back,
   onOrders,
@@ -135,6 +140,7 @@ export function TopBar({
         <h1 className="truncate text-[17px] font-bold leading-tight">{title}</h1>
         {subtitle ? <div className="mt-0.5 text-[13px] font-semibold">{subtitle}</div> : null}
       </div>
+      <MaxHealthcareMark className="px-1.5" />
       {onOrders ? (
         <button aria-label="My orders" className={round} onClick={onOrders} type="button">
           <ReceiptText className="h-5 w-5" />
@@ -290,10 +296,9 @@ export function Notice({
 
 function Stepper({
   label,
-  max,
   onChange,
   quantity,
-}: Readonly<{ label: string; max: number; onChange: (next: number) => void; quantity: number }>) {
+}: Readonly<{ label: string; onChange: (next: number) => void; quantity: number }>) {
   const side =
     'grid h-11 w-10 place-items-center focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white disabled:opacity-40';
 
@@ -313,7 +318,7 @@ function Stepper({
       <button
         aria-label={`One more ${label}`}
         className={cn(side, 'rounded-r-xl')}
-        disabled={quantity >= max}
+        disabled={quantity >= MAX_PER_ITEM}
         onClick={() => onChange(quantity + 1)}
         type="button"
       >
@@ -330,9 +335,6 @@ function PrepTime({ minutes }: Readonly<{ minutes: number | null }>) {
     </p>
   ) : null;
 }
-
-const maxFor = (item: KioskMenuItem & { stock?: number | null }) =>
-  Math.min(MAX_PER_ITEM, item.stock ?? MAX_PER_ITEM);
 
 type MenuItem = QrMenuItem & { isFeatured: boolean };
 
@@ -358,6 +360,7 @@ function Ordering({
   token: string;
 }>) {
   const [cart, setCart] = useState<KioskCartLine[]>([]);
+  const { showToast } = useToast();
   const [step, setStep] = useState<'checkout' | 'menu'>('menu');
   const [dropped, setDropped] = useState<string[]>([]);
   // A bed's QR delivers to that bed, a table's is served at that table; the restaurant's own QR
@@ -422,8 +425,11 @@ function Ordering({
     );
   }
 
-  const change = (item: KioskMenuItem, quantity: number) =>
-    setCart((current) => setQuantity(current, item, quantity));
+  const change = (item: KioskMenuItem, quantity: number) => {
+    const limit = stockLimit(item, quantityOf(cart, item.id), quantity);
+    if (limit) showToast({ duration: 3000, title: limit, variant: 'error' });
+    else setCart((current) => setQuantity(current, item, quantity));
+  };
 
   return step === 'menu' ? (
     <MenuStep
@@ -735,7 +741,7 @@ function DishRow({
           Not available now
         </span>
       ) : quantity ? (
-        <Stepper label={item.itemName} max={maxFor(item)} onChange={onChange} quantity={quantity} />
+        <Stepper label={item.itemName} onChange={onChange} quantity={quantity} />
       ) : (
         <button
           aria-label={`Add ${item.itemName}`}
@@ -1036,7 +1042,6 @@ function CheckoutStep({
                 </div>
                 <Stepper
                   label={item.itemName}
-                  max={maxFor(item)}
                   onChange={(next) => onChange(item, next)}
                   quantity={quantity}
                 />

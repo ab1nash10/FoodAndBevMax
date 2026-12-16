@@ -155,6 +155,21 @@ describe('the QR menu', () => {
     expect(screen.getByText('15 min')).toBeInTheDocument();
   });
 
+  it('shows the Max Healthcare logo on top of the menu, the order and My orders', async () => {
+    const { user } = renderScreen(<QrOrder restaurantId="r1" token="t" />);
+    const logo = () =>
+      within(screen.getByRole('banner')).getByRole('img', { name: 'Max Healthcare' });
+
+    await screen.findByRole('heading', { name: 'Cafe Max' });
+    expect(logo()).toBeInTheDocument();
+    await toCheckout(user);
+    expect(logo()).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'My orders' }));
+    await screen.findByRole('heading', { name: 'My orders' });
+    expect(logo()).toBeInTheDocument();
+  });
+
   it('lists a sold-out dish as not available now, with nothing to add', async () => {
     renderScreen(<QrOrder restaurantId="r1" token="t" />);
 
@@ -225,7 +240,13 @@ describe('the QR menu', () => {
     expect(screen.getByRole('button', { name: /View order/ })).toHaveTextContent('1 item · ₹105');
     await user.click(screen.getByRole('button', { name: 'One more Paneer Tikka' }));
     expect(screen.getByRole('button', { name: /View order/ })).toHaveTextContent('2 items · ₹210');
-    expect(screen.getByRole('button', { name: 'One more Paneer Tikka' })).toBeDisabled();
+
+    // A third: refused the moment it is tapped, and the guest is told why.
+    await user.click(screen.getByRole('button', { name: 'One more Paneer Tikka' }));
+    expect(
+      await screen.findByText("Only 2 Paneer Tikka available. You can't add more."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /View order/ })).toHaveTextContent('2 items · ₹210');
   });
 
   it('tells the guest when a dish in their order went off the menu', async () => {

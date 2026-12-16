@@ -3,6 +3,7 @@
 // Interactive primitives live apart from ui.tsx so server-rendered pages can keep importing the
 // static pieces (Panel, Field, Badge...) without being pulled into the client bundle.
 import { SlideIndicator, useSlidingIndicator } from '@/components/swiss-motion';
+import { matches } from '@/components/select-search';
 import { Input } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { usePathname, useRouter } from 'next/navigation';
@@ -216,6 +217,8 @@ export function TimeSelect({
             event.preventDefault();
             pick(cursor === null && typed ? typed : options[active]);
           } else if (event.key === 'Escape' && isOpen) {
+            // Handled: the dialog around it stays open (see Modal).
+            event.preventDefault();
             event.stopPropagation();
             close();
           }
@@ -513,8 +516,10 @@ export function MultiSelectDropdown<TValue extends string>({
   value: TValue[];
 }>) {
   const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   const picked = options.filter((option) => value.includes(option.value));
+  const shown = options.filter((option) => matches(option.label, query));
 
   useEffect(() => {
     if (!isOpen) {
@@ -537,6 +542,8 @@ export function MultiSelectDropdown<TValue extends string>({
       className="relative"
       onKeyDown={(event) => {
         if (event.key === 'Escape' && isOpen) {
+          // Handled: the dialog around it stays open (see Modal).
+          event.preventDefault();
           event.stopPropagation();
           setIsOpen(false);
         }
@@ -548,7 +555,10 @@ export function MultiSelectDropdown<TValue extends string>({
         aria-expanded={isOpen}
         className="flex h-control w-full items-center gap-2 rounded-control border border-ds-input bg-ds-surface px-3 text-left text-sm text-ds-text outline-hidden transition focus:border-ds-primary focus:ring-2 focus:ring-ds-primary/15 dark:focus:border-ds-link dark:focus:ring-ds-link/20"
         id={id}
-        onClick={() => setIsOpen((current) => !current)}
+        onClick={() => {
+          setQuery('');
+          setIsOpen((current) => !current);
+        }}
         type="button"
       >
         <span className={cn('min-w-0 flex-1 truncate', picked.length === 0 && 'text-ds-muted')}>
@@ -563,7 +573,22 @@ export function MultiSelectDropdown<TValue extends string>({
           role="group"
         >
           {options.length ? (
-            options.map((option) => (
+            // The user, 2026-12-14: every dropdown can be searched.
+            <Input
+              aria-label="Search options"
+              autoComplete="off"
+              className="mb-1 h-9"
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search"
+              type="search"
+              value={query}
+            />
+          ) : null}
+          {options.length && !shown.length ? (
+            <p className="px-2.5 py-2 text-sm text-ds-muted">No matches</p>
+          ) : null}
+          {options.length ? (
+            shown.map((option) => (
               <label
                 className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-control px-2.5 text-sm text-ds-text hover:bg-ds-subtle"
                 key={option.value}
@@ -637,7 +662,13 @@ export function Modal({
       // unsent bills) must not take the one underneath with it. It is the last in the page.
       const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
 
-      if (event.key === 'Escape' && dialogs[dialogs.length - 1] === dialogRef.current) {
+      // An Escape a control inside already used (closing its list) is not for the dialog: React
+      // listens on the document too, so stopPropagation alone does not keep it from here.
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        dialogs[dialogs.length - 1] === dialogRef.current
+      ) {
         onClose();
       }
     };

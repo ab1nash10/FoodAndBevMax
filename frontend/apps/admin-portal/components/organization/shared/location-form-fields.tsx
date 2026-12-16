@@ -16,14 +16,22 @@ type GatewayField =
 
 const gatewayFields: Record<
   'PAYU' | 'RAZORPAY',
-  { fields: Array<{ label: string; name: GatewayField; secret?: boolean }>; title: string }
+  {
+    fields: Array<{ label: string; name: GatewayField; secret?: boolean }>;
+    /** What happens without the keys: no shared account stands in (2026-12-16). */
+    needed: string;
+    title: string;
+  }
 > = {
   PAYU: {
     fields: [
-      { label: 'PayU Client ID', name: 'payuClientId' },
-      { label: 'PayU Merchant ID', name: 'payuMerchantId' },
-      { label: 'PayU Client Secret', name: 'payuClientSecret', secret: true },
+      // The merchant key and salt PayU gives a business; the boxes keep their first names.
+      { label: 'PayU key', name: 'payuClientId' },
+      { label: 'PayU salt', name: 'payuClientSecret', secret: true },
+      { label: 'PayU merchant ID (MID)', name: 'payuMerchantId' },
     ],
+    needed:
+      'The key and salt are needed. Without them this location refuses PayU payments, saying they are missing.',
     title: 'PayU Details',
   },
   RAZORPAY: {
@@ -31,6 +39,8 @@ const gatewayFields: Record<
       { label: 'Key ID', name: 'razorpayKeyId' },
       { label: 'Key secret', name: 'razorpayKeySecret', secret: true },
     ],
+    needed:
+      'Both are needed. Without them this location refuses Razorpay payments, saying the keys are missing.',
     title: 'RazorPay Details',
   },
 };
@@ -85,10 +95,7 @@ function GatewayDetails({
           </Field>
         );
       })}
-      <p className="text-xs text-ds-muted">
-        Left empty, this location uses the shared {gateway.title.replace(' Details', '')} account
-        set up on the server.
-      </p>
+      <p className="text-xs text-ds-muted">{gateway.needed}</p>
     </div>
   );
 }

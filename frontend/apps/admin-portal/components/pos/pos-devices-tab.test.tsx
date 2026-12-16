@@ -27,7 +27,6 @@ const api = vi.hoisted(() => ({
   listPosDevices: vi.fn<Client['listPosDevices']>(),
   listPosDeviceUserOptions: vi.fn<Client['listPosDeviceUserOptions']>(),
   listRestaurants: vi.fn<Client['listRestaurants']>(),
-  revokeTill: vi.fn<Client['revokeTill']>(),
   updatePosDevice: vi.fn<Client['updatePosDevice']>(),
 }));
 
@@ -157,7 +156,7 @@ describe('the POS Devices tab', () => {
     ).toBeInTheDocument();
   });
 
-  it('lists devices with their restaurants, entity, host name, users and print switches', async () => {
+  it('lists devices with their restaurants, entity, default hostname, users and print switches', async () => {
     api.listPosDevices.mockImplementation(() => page([device()]));
     renderScreen(<PosDevicesTab />);
 
@@ -168,6 +167,8 @@ describe('the POS Devices tab', () => {
     expect(await within(row).findByText('MSSH PPG')).toBeInTheDocument();
     expect(within(row).getByText('MAX-PPG-POS-01')).toBeInTheDocument();
     expect(within(row).getByText('1 user')).toBeInTheDocument();
+    // No revoke or order key: the Active switch stops a till, and our own tills need no key.
+    expect(within(row).queryByRole('button', { name: /Revoke|Order key/ })).not.toBeInTheDocument();
     expect(within(row).getByRole('switch', { name: 'KOT print for Front Till' })).toBeChecked();
     expect(
       within(row).getByRole('switch', { name: 'Invoice print for Front Till' }),
@@ -228,13 +229,13 @@ describe('the POS Devices tab', () => {
     expect(api.createPosDevice).not.toHaveBeenCalled();
   });
 
-  it('rejects a host name with spaces or underscores as soon as the field is left', async () => {
+  it('rejects a default hostname with spaces or underscores as soon as the field is left', async () => {
     api.listPosDevices.mockImplementation(() => page([]));
     const { user } = renderScreen(<PosDevicesTab />);
 
     await user.click(await screen.findByRole('button', { name: /New POS device/ }));
     const dialog = screen.getByRole('dialog', { name: 'New POS device' });
-    await user.type(within(dialog).getByLabelText('Host name'), 'max_pos 01');
+    await user.type(within(dialog).getByLabelText('Default hostname'), 'max_pos 01');
     // Leaving the field (a click elsewhere: the dialog keeps Tab to itself, and jsdom has no
     // layout for it to find the next field by).
     await user.click(within(dialog).getByLabelText(/Code/));
@@ -252,11 +253,17 @@ describe('the POS Devices tab', () => {
     await user.type(within(dialog).getByLabelText(/Name/, { selector: '#pos-name' }), 'Back Till');
     await user.type(within(dialog).getByLabelText(/Code/), 'POS-02');
     await user.click(await within(dialog).findByRole('checkbox', { name: 'Cafe Max' }));
+    // The POS's computer, known before its cashiers: each user added starts on it (2026-12-16).
+    expect(
+      within(dialog).getByText(
+        'The computer this POS runs on. Anyone at its locations who uses the POS opens it there; each user you add starts with it.',
+      ),
+    ).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Default hostname'), 'PPG-DESK-7');
     await user.click(within(dialog).getByRole('button', { name: /Add user/ }));
     await within(dialog).findByRole('option', { name: 'Asha Verma (E100)' });
     await user.selectOptions(within(dialog).getByRole('combobox', { name: 'User 1' }), asha.id);
-    await user.type(
-      within(dialog).getByRole('textbox', { name: 'User 1’s computer name' }),
+    expect(within(dialog).getByRole('textbox', { name: 'User 1’s computer name' })).toHaveValue(
       'PPG-DESK-7',
     );
     await user.click(within(dialog).getByRole('switch', { name: 'KOT print' }));
@@ -266,7 +273,7 @@ describe('the POS Devices tab', () => {
       expect(api.createPosDevice).toHaveBeenCalledWith({
         code: 'POS-02',
         hospitalId: patparganj.id,
-        hostName: '',
+        hostName: 'PPG-DESK-7',
         isActive: true,
         isInvoicePrintEnabled: false,
         isKotPrintEnabled: true,
@@ -311,19 +318,6 @@ describe('the POS Devices tab', () => {
       expect(api.updatePosDevice).toHaveBeenCalledWith('pd-1', { isKotPrintEnabled: false }),
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('POS device is inactive');
-  });
-
-  it("revokes the device's browser till access once confirmed", async () => {
-    api.listPosDevices.mockImplementation(() => page([device()]));
-    api.revokeTill.mockImplementation(() => reply({}) as never);
-    const { user } = renderScreen(<PosDevicesTab />);
-
-    await user.click(
-      await screen.findByRole('button', { name: 'Revoke browser till access for Front Till' }),
-    );
-    await user.click(screen.getByRole('button', { name: 'Revoke access' }));
-
-    await waitFor(() => expect(api.revokeTill).toHaveBeenCalledWith('pd-1'));
   });
 
   it("opens the device's restaurant mapping", async () => {

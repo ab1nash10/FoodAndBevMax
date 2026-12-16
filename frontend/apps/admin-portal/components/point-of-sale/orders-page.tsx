@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { RestaurantOrder } from '@aahar/api-client';
+import { useAuth } from '@/components/auth-provider';
 import { AppPageHeader, EmptyState } from '@/components/design-system';
 import { OrderBoard, useRestaurantOrders } from '@/components/organization/restaurant-orders-page';
 import { Panel, Skeleton } from '@/components/ui';
@@ -21,6 +22,14 @@ function viewOf(order: RestaurantOrder): Exclude<OrderView, 'all'> {
   return order.source === 'COUNTER' ? 'counter' : 'online';
 }
 
+/** Each kind of order is ticked per operator on their Operators record (2026-12-07). */
+const kindPermission: Record<Exclude<OrderView, 'all'>, string> = {
+  counter: 'POS_COUNTER_ORDER',
+  online: 'POS_ONLINE_ORDER',
+  room: 'POS_ROOM_ORDER',
+  table: 'POS_TABLE_ORDER',
+};
+
 /**
  * The live orders of the counter's restaurant, as the kitchen works them: billed at a counter,
  * for a room, at a dine-in table, or sent in by kiosks, QR and other apps.
@@ -29,8 +38,10 @@ export function PosOrdersPageClient() {
   const { counter, counters, query: countersQuery, setCounterId } = usePosCounter();
   const [view, setView] = useUrlParam<OrderView>('view', 'all', views);
   const [search, setSearch] = useState('');
+  const { hasPermission } = useAuth();
   const ordersQuery = useRestaurantOrders(counter?.restaurantId);
-  const orders = ordersQuery.data ?? [];
+  const handles = (kind: Exclude<OrderView, 'all'>) => hasPermission(kindPermission[kind]);
+  const orders = (ordersQuery.data ?? []).filter((order) => handles(viewOf(order)));
   const term = search.trim().toLowerCase();
   const shown = orders.filter(
     (order) =>
@@ -45,7 +56,7 @@ export function PosOrdersPageClient() {
     orders.filter((order) => viewOf(order) === which).length;
 
   // Room deliveries sit beside the orders only where the restaurant delivers to rooms.
-  const rooms = Boolean(counter?.restaurant.inRoomDiningEnabled);
+  const rooms = Boolean(counter?.restaurant.inRoomDiningEnabled) && handles('room');
 
   if (!counter) {
     return (
@@ -69,11 +80,15 @@ export function PosOrdersPageClient() {
           label="Order source"
           onChange={setView}
           options={[
-            { count: orders.length, label: 'All', value: 'all' },
-            { count: count('counter'), label: 'Counter', value: 'counter' },
-            { count: count('room'), label: 'Room', value: 'room' },
-            { count: count('table'), label: 'Table', value: 'table' },
-            { count: count('online'), label: 'Online & kiosk', value: 'online' },
+            { count: orders.length, label: 'All', value: 'all' as const },
+            ...(
+              [
+                { count: count('counter'), label: 'Counter', value: 'counter' },
+                { count: count('room'), label: 'Room', value: 'room' },
+                { count: count('table'), label: 'Table', value: 'table' },
+                { count: count('online'), label: 'Online & kiosk', value: 'online' },
+              ] as const
+            ).filter((option) => handles(option.value)),
           ]}
           value={view}
         />

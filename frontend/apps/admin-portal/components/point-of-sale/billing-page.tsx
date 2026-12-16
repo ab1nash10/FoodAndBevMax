@@ -44,6 +44,7 @@ import { Input, Label, Panel, Skeleton } from '@/components/ui';
 import { Modal, Toggle } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { parseGs1, readScan } from '@/lib/gs1';
+import { stockLimitText } from '@/lib/kiosk';
 import { canOpenPath } from '@/lib/navigation';
 import { newClientId as newClientOrderId } from '@/lib/client-id';
 import { changeHeldPayments, readHeldPayments, type HeldPayment } from '@/lib/pos-held-payments';
@@ -126,6 +127,10 @@ const employmentTypeLabels: Record<EmploymentType, string> = {
 };
 const mobilePattern = /^[6-9]\d{9}$/;
 
+/** Reasons that are the counter's stock: + stays tappable and says so (the user, 2026-12-09). */
+const isStockReason = (reason: string | null) =>
+  reason === 'Out of stock' || reason === 'On hold for return';
+
 /** Why an item cannot be added right now, or null when it can. */
 function unavailableReason(item: PosMenuItem, inCart: number): string | null {
   if (item.price === null) return 'No price';
@@ -166,7 +171,7 @@ function QuantityDialog({
         : limit && wanted > limit.max
           ? limit.text
           : reason === 'Out of stock'
-            ? `Only ${item.stock} left.`
+            ? stockLimitText(item.itemName, item.stock ?? 0)
             : reason === 'On hold for return'
               ? `Only ${item.stock} left; ${item.held} more on hold for a return to the vendor.`
               : reason;
@@ -232,16 +237,25 @@ export function BillingPageClient() {
   // Its print switches: what this till prints by itself once a bill is paid.
   const till = usePosTill();
   const { currentUser, hasPermission } = useAuth();
-  // Operator access: without these the till bills counter orders only, never complimentary.
-  // Rooms also need the restaurant to deliver to them (In-room dining on).
+  // Operator access, ticked per person on their Operators record (2026-12-07): the kinds of
+  // order they bill, complimentary meals (added for an approver, or approved and billed at once)
+  // and what they may print. Rooms also need the restaurant to deliver to them.
   const canBillRooms =
     hasPermission('POS_ROOM_ORDER') && Boolean(counter?.restaurant.inRoomDiningEnabled);
+  const channels = [
+    ...(hasPermission('POS_COUNTER_ORDER') ? (['COUNTER'] as const) : []),
+    ...(canBillRooms ? (['ROOM'] as const) : []),
+  ];
   const canApproveComplimentary = hasPermission('POS_COMPLIMENTARY_APPROVE');
+  const canAddComplimentary = canApproveComplimentary || hasPermission('POS_COMPLIMENTARY_ADD');
+  const canPrintBill = hasPermission('POS_PRINT_BILL');
+  const canPrintKot = hasPermission('POS_PRINT_KOT');
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const [chosenChannel, setChannel] = useState<PosChannel>('COUNTER');
-  // A counter whose restaurant takes no room orders bills counter orders, whatever was chosen.
-  const channel = canBillRooms ? chosenChannel : 'COUNTER';
+  // Only a kind this operator bills here, whatever was chosen before.
+  const channel: PosChannel =
+    channels.find((value) => value === chosenChannel) ?? channels[0] ?? 'COUNTER';
   const [search, setSearch] = useState('');
   // null: the category tiles; ALL_ITEMS or a category's id: its items.
   const [categoryId, setCategoryId] = useState<string | null>(null);
@@ -534,9 +548,18 @@ export function BillingPageClient() {
     // An MRP item goes on the bill only by the batch scanned off its pack (the user,
     // 2026-12-04); + adds another pack of the batch last scanned.
     const batch = item.itemType === 'MRP' ? (scanned ?? lastBatchOf(item)) : undefined;
+    const reason = unavailableReason(item, quantityInCart(item.id));
+    // More than the counter has: said the moment it is asked for (the user, 2026-12-09).
+    const tellStock = () =>
+      showToast({
+        duration: 3000,
+        title: stockLimitText(item.itemName, item.stock ?? 0),
+        variant: 'error',
+      });
 
     if (item.itemType === 'MRP' && !batch) {
-      setSearchMessage(`Scan the pack to add ${item.itemName}.`);
+      if (isStockReason(reason)) tellStock();
+      else setSearchMessage(`Scan the pack to add ${item.itemName}.`);
       return;
     }
     const problem = batch && batchProblem(item, batch, batchInCart(item.id, batch));
@@ -544,7 +567,10 @@ export function BillingPageClient() {
       setSearchMessage(problem);
       return;
     }
-    if (unavailableReason(item, quantityInCart(item.id))) return;
+    if (reason) {
+      if (isStockReason(reason)) tellStock();
+      return;
+    }
 
     const ref = batch && { batchNumber: batch.batchNumber, expiryDate: batch.expiryDate };
     setLastAddedId(item.id);
@@ -713,15 +739,44 @@ export function BillingPageClient() {
     onSuccess: (saved, order) => {
       invalidatePosBillQueries(queryClient);
       setCompleted(saved);
-      printWhenPaid(saved, till.data);
+      printWhenPaid(
+        saved,
+        till.data && {
+          printInvoice: till.data.printInvoice && canPrintBill,
+          printKot: till.data.printKot && canPrintKot,
+        },
+      );
       release(order.payload.onlinePaymentId);
+      resetBill();
+    },
+  });
+
+  const sendForApproval = useMutation({
+    mutationFn: async (payload: PosBillInput) =>
+      (await organizationApi.requestComplimentary(payload)).data,
+    onError: (error) => {
+      showToast({
+        description: getApiErrorMessage(error),
+        title: 'Not sent for approval',
+        variant: 'error',
+      });
+    },
+    onSuccess: () => {
+      showToast({
+        description:
+          'Nothing is billed or sent to the kitchen until an approver approves it. Follow it on Complimentary.',
+        title: 'Sent for approval',
+        variant: 'success',
+      });
       resetBill();
     },
   });
 
   function complete() {
     setSubmitted(true);
-    if (problems.length > 0 || bill.isPending || onlinePayment) return;
+    if (problems.length > 0 || bill.isPending || sendForApproval.isPending || onlinePayment) {
+      return;
+    }
 
     const order = {
       payload: {
@@ -800,6 +855,12 @@ export function BillingPageClient() {
           provider: onlineVia,
         },
       });
+      return;
+    }
+
+    // One who may add but not approve: nothing is billed or cooked until an approver approves it.
+    if (isComplimentary && !canApproveComplimentary) {
+      sendForApproval.mutate(order.payload);
       return;
     }
 
@@ -984,15 +1045,25 @@ export function BillingPageClient() {
         title="Billing"
       />
 
+      {channels.length === 0 ? (
+        <p
+          className="rounded-card border border-ds-border bg-ds-subtle px-4 py-3 text-sm text-ds-text-2"
+          role="note"
+        >
+          You cannot bill orders here: no kind of order is ticked on your operator record
+          {hasPermission('POS_ROOM_ORDER') ? ', and this restaurant takes no room orders' : ''}. An
+          admin ticks them on Access, Operators.
+        </p>
+      ) : null}
       {/* One strip for what shapes the menu: order type, the room, food types and search. */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-card bg-ds-primary px-3 py-2.5 text-white shadow-md shadow-ds-primary/20">
-        {canBillRooms ? (
+        {channels.length > 1 ? (
           <div
             aria-label="Order type"
             className="flex rounded-control bg-white/15 p-0.5"
             role="group"
           >
-            {(['COUNTER', 'ROOM'] as const).map((value) => (
+            {channels.map((value) => (
               <button
                 aria-pressed={channel === value}
                 className={cn(
@@ -1150,13 +1221,12 @@ export function BillingPageClient() {
                   {shown.map((item) => {
                     const inCart = quantityInCart(item.id);
                     const reason = unavailableReason(item, inCart);
-                    const hint =
-                      reason ?? (item.stock === null ? null : `${item.stock - inCart} left`);
+                    const left = item.stock === null ? null : Math.max(0, item.stock - inCart);
 
                     return (
                       <li
                         className={cn(
-                          'flex flex-col justify-between gap-3 rounded-tile border bg-ds-surface p-3 shadow-xs',
+                          'relative flex flex-col justify-between gap-3 rounded-tile border bg-ds-surface p-3 shadow-xs',
                           inCart > 0
                             ? 'border-ds-primary ring-1 ring-ds-primary ring-inset'
                             : 'border-ds-border',
@@ -1164,6 +1234,18 @@ export function BillingPageClient() {
                         )}
                         key={item.id}
                       >
+                        {/* What is left to add, on the card's top left (the user, 2026-12-09). */}
+                        {left === null ? null : (
+                          <span
+                            className={cn(
+                              'absolute -top-2 -left-2 grid h-6 min-w-6 place-items-center rounded-full px-1.5 font-mono text-[11.5px] font-bold text-white tabular-nums ring-2 ring-ds-page',
+                              left > 0 ? 'bg-ds-primary' : 'bg-ds-status-bad-fg',
+                            )}
+                          >
+                            {left}
+                            <span className="sr-only"> left</span>
+                          </span>
+                        )}
                         <div className="space-y-1">
                           <div className="flex items-start gap-2">
                             <span className="mt-0.5">
@@ -1176,14 +1258,9 @@ export function BillingPageClient() {
                               {item.price === null ? '—' : formatMoney(item.price)}
                             </span>
                           </div>
-                          {hint ? (
-                            <p
-                              className={cn(
-                                'truncate pl-6 text-[11.5px]',
-                                reason ? 'text-ds-status-bad-fg' : 'text-ds-muted',
-                              )}
-                            >
-                              {hint}
+                          {reason ? (
+                            <p className="truncate pl-6 text-[11.5px] text-ds-status-bad-fg">
+                              {reason}
                             </p>
                           ) : null}
                         </div>
@@ -1213,8 +1290,11 @@ export function BillingPageClient() {
                             </button>
                             <button
                               aria-label={`Add ${item.itemName}`}
-                              className="grid h-full w-12 place-items-center rounded-r-control hover:bg-ds-primary-hover disabled:opacity-40"
-                              disabled={Boolean(reason)}
+                              className={cn(
+                                'grid h-full w-12 place-items-center rounded-r-control hover:bg-ds-primary-hover disabled:opacity-40',
+                                isStockReason(reason) && 'opacity-40',
+                              )}
+                              disabled={Boolean(reason) && !isStockReason(reason)}
                               onClick={() => addItem(item)}
                               type="button"
                             >
@@ -1225,8 +1305,11 @@ export function BillingPageClient() {
                           // An MRP item goes on the bill by scanning its pack: its button says so.
                           <button
                             aria-label={`${item.itemType === 'MRP' ? 'Scan' : 'Add'} ${item.itemName}`}
-                            className="h-10 w-full rounded-control border border-ds-border bg-ds-surface text-sm font-bold tracking-wide text-ds-status-ok-fg transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary disabled:cursor-not-allowed disabled:text-ds-muted"
-                            disabled={Boolean(reason)}
+                            className={cn(
+                              'h-10 w-full rounded-control border border-ds-border bg-ds-surface text-sm font-bold tracking-wide text-ds-status-ok-fg transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary disabled:cursor-not-allowed disabled:text-ds-muted',
+                              isStockReason(reason) && 'text-ds-muted',
+                            )}
+                            disabled={Boolean(reason) && !isStockReason(reason)}
                             onClick={() => addItem(item)}
                             type="button"
                           >
@@ -1283,7 +1366,7 @@ export function BillingPageClient() {
             />
           </div>
 
-          {canApproveComplimentary ? (
+          {canAddComplimentary ? (
             <Toggle
               checked={isComplimentary}
               label="Complimentary meal"
@@ -1730,17 +1813,19 @@ export function BillingPageClient() {
               </Button>
               <Button
                 className="h-12 text-[15px]"
-                disabled={bill.isPending}
+                disabled={bill.isPending || sendForApproval.isPending}
                 id="pos-complete"
                 onClick={complete}
                 type="button"
               >
-                {bill.isPending ? (
+                {bill.isPending || sendForApproval.isPending ? (
                   <Loader2 className="h-5 w-5 animate-spin" />
                 ) : (
                   <CheckCircle2 className="h-5 w-5" />
                 )}
-                Complete order
+                {isComplimentary && !canApproveComplimentary
+                  ? 'Send for approval'
+                  : 'Complete order'}
               </Button>
             </div>
           </div>
@@ -1751,14 +1836,18 @@ export function BillingPageClient() {
         footer={
           completed ? (
             <div className="flex flex-wrap gap-3">
-              <Button onClick={() => void printBill(completed)} type="button">
-                <Printer className="h-4 w-4" />
-                Print bill
-              </Button>
-              <Button onClick={() => printKot(completed)} type="button" variant="outline">
-                <Printer className="h-4 w-4" />
-                Print KOT
-              </Button>
+              {canPrintBill ? (
+                <Button onClick={() => void printBill(completed)} type="button">
+                  <Printer className="h-4 w-4" />
+                  Print bill
+                </Button>
+              ) : null}
+              {canPrintKot ? (
+                <Button onClick={() => printKot(completed)} type="button" variant="outline">
+                  <Printer className="h-4 w-4" />
+                  Print KOT
+                </Button>
+              ) : null}
               <Button
                 className="ml-auto"
                 onClick={() => setCompleted(null)}

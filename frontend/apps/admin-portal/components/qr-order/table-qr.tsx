@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { MaxHealthcareMark } from '@/components/design-system';
 import { getApiErrorMessage, publicOrganizationApi } from '@/lib/api';
 import { Notice, QrScreen } from './qr-order';
 
@@ -34,6 +35,10 @@ export function TableQr({ tableId }: Readonly<{ tableId: string }>) {
 
   return (
     <QrScreen>
+      {/* The menu it opens has the logo in its top bar; this, on its way there or refused, too. */}
+      <header className="px-4 pt-[max(16px,env(safe-area-inset-top))]">
+        <MaxHealthcareMark />
+      </header>
       {tableQuery.isError ? (
         <Notice tone="bad" title="This QR code is not working">
           {getApiErrorMessage(tableQuery.error)}

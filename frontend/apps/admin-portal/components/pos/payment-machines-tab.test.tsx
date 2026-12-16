@@ -57,10 +57,12 @@ const machine = (overrides: Partial<PaymentMachine> = {}): PaymentMachine => ({
   isActive: true,
   isDefault: true,
   name: 'Pine Labs 1',
+  pinelabClientId: '4296453',
   pinelabImei: null,
   pinelabMerchantId: '29610',
   pinelabMerchantStorePosCode: null,
   pinelabSecurityToken: '••••',
+  pinelabStoreId: null,
   posDevice: till,
   posDeviceId: till.id,
   primaryUpi: 'PHONEPE',
@@ -165,6 +167,9 @@ describe('the Payment machines tab', () => {
     await user.selectOptions(within(dialog).getByLabelText(/POS Device/), till.id);
     await user.type(within(dialog).getByLabelText(/Name/), 'Pine Labs 2');
     await user.type(within(dialog).getByLabelText('Serial number'), '7000456');
+    // The terminal Pine Labs pushes the bill to, so the cashier never types its PTRN.
+    await user.type(within(dialog).getByLabelText('Pine Labs client ID'), '4296453');
+    await user.type(within(dialog).getByLabelText('Pine Labs store ID'), '1501344');
     await user.selectOptions(within(dialog).getByLabelText('Primary UPI'), 'GOOGLE_PAY');
     await user.click(within(dialog).getByRole('switch', { name: 'Default' }));
     await user.click(within(dialog).getByRole('button', { name: 'Add payment machine' }));
@@ -175,10 +180,12 @@ describe('the Payment machines tab', () => {
         isActive: true,
         isDefault: true,
         name: 'Pine Labs 2',
+        pinelabClientId: '4296453',
         pinelabImei: undefined,
         pinelabMerchantId: undefined,
         pinelabMerchantStorePosCode: undefined,
         pinelabSecurityToken: undefined,
+        pinelabStoreId: '1501344',
         posDeviceId: till.id,
         primaryUpi: 'GOOGLE_PAY',
         serialNumber: '7000456',
@@ -196,6 +203,7 @@ describe('the Payment machines tab', () => {
     // Once its options arrive, the POS device box shows the saved one.
     await within(dialog).findByRole('option', { name: 'Front Till (POS-01)' });
     expect(within(dialog).getByLabelText(/POS Device/)).toHaveValue(till.id);
+    expect(within(dialog).getByLabelText('Pine Labs client ID')).toHaveValue('4296453');
     await user.clear(within(dialog).getByLabelText('Pine Labs merchant ID'));
     await user.selectOptions(within(dialog).getByLabelText('Primary UPI'), '');
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
