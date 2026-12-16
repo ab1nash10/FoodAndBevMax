@@ -121,15 +121,6 @@ describe.skipIf(!databaseUrl)(
     }
 
     beforeAll(async () => {
-      // Razorpay "set up" with fake keys (the fake gateway answers). PayU is turned off with blanks
-      // that are not empty: dotenv-expand replaces an empty value with the .env file's real key.
-      Object.assign(process.env, {
-        PAYU_CLIENT_ID: ' ',
-        PAYU_CLIENT_SECRET: ' ',
-        PAYU_MERCHANT_ID: ' ',
-        RAZORPAY_KEY_ID,
-        RAZORPAY_KEY_SECRET,
-      });
       const realFetch = globalThis.fetch;
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
         const url = input instanceof Request ? input.url : String(input);
@@ -151,11 +142,16 @@ describe.skipIf(!databaseUrl)(
 
       h = await startHarness();
 
-      const kitchen = firstOf(
-        (await h.ok('GET', '/kitchens?limit=1&isActive=true&sortBy=createdAt&sortOrder=asc'))
-          .items as Body[],
+      // Its own location (with its Main Store and Main Kitchen): the gateway tests save Razorpay
+      // keys on it, which suites running beside this one on the same database must not see.
+      fx.hospitalId = idOf(
+        await h.ok('POST', '/hospitals', {
+          city: 'Gurugram',
+          locationCode: `RO${run}`,
+          state: 'Haryana',
+          title: `Int Orders ${Run}`,
+        }),
       );
-      fx.hospitalId = kitchen.hospitalId as string;
       const storeId = idOf(
         firstOf(
           (await h.ok('GET', `/stores?limit=1&isActive=true&hospitalId=${fx.hospitalId}`))
@@ -673,6 +669,7 @@ describe.skipIf(!databaseUrl)(
                 "itemName": "string",
                 "preparationTimeMinutes": null,
                 "price": "number",
+                "stock": null,
               },
             ],
             "locationName": "string",
@@ -722,11 +719,14 @@ describe.skipIf(!databaseUrl)(
 
       const setOption = (option: string) =>
         h.rawQuery(
-          `UPDATE hospitals SET online_payment_option = $1::"OnlinePaymentOption" WHERE id = $2::uuid`,
+          `UPDATE hospitals SET online_payment_option = $1::"OnlinePaymentOption",
+             razorpay_key_id = $3, razorpay_key_secret = $4 WHERE id = $2::uuid`,
           option,
           fx.hospitalId,
+          RAZORPAY_KEY_ID,
+          RAZORPAY_KEY_SECRET,
         );
-      // The counter’s location picks Razorpay (on the server’s shared test keys).
+      // The counter’s location picks Razorpay, with its own (fake) keys; the fake gateway answers.
       beforeAll(() => setOption('RAZORPAY'));
 
       it('lists the gateway the counter’s location picked, if set up', async () => {
@@ -1644,10 +1644,30 @@ describe.skipIf(!databaseUrl)(
           refunded: false,
         });
 
-        // Marked refunded: off the list, and no bill can take that money any more.
-        for (const id of [unbilled, billed]) {
-          expect((await h.api('POST', `/order-reports/refunds/${id}/refunded`)).status).toBe(201);
-        }
+        // Refund: Razorpay sends the cancelled bill's money back (no webhook). Refused, it stays owed.
+        gatewayReply = () => ({
+          body: {
+            error: { description: 'The refund amount provided is greater than amount captured.' },
+          },
+          status: 400,
+        });
+        const refused = await h.api('POST', `/order-reports/refunds/${billed}/refund`);
+        expect([refused.status, refused.body.message]).toEqual([
+          502,
+          'Razorpay refused it: The refund amount provided is greater than amount captured.',
+        ]);
+        expect(await owedIds()).toContain(billed);
+        gatewayReply = () => ({ body: { id: `rfnd_${run}`, status: 'processed' }, status: 200 });
+        expect((await h.api('POST', `/order-reports/refunds/${billed}/refund`)).status).toBe(201);
+        expect(gatewayCalls.at(-1)).toMatchObject({
+          body: { amount: 5800, receipt: billed },
+          method: 'POST',
+          url: `https://api.razorpay.com/v1/payments/pay_${run}_billed/refund`,
+        });
+        // Refunded by hand in the gateway, then marked: off the list too.
+        expect((await h.api('POST', `/order-reports/refunds/${unbilled}/refunded`)).status).toBe(
+          201,
+        );
         expect(await owedIds()).not.toContain(unbilled);
         expect(await reportRow()).toMatchObject({ refundDue: false, refunded: true });
         const late = await billWith('refund-late', unbilled);
@@ -1655,17 +1675,19 @@ describe.skipIf(!databaseUrl)(
           409,
           'This payment was refunded to the guest, so no bill can take it. Take the payment again.',
         ]);
-        // Only an admin who amends bills marks refunds.
-        expect(
-          (
-            await h.api(
-              'POST',
-              `/order-reports/refunds/${unbilled}/refunded`,
-              undefined,
-              as.cashier,
-            )
-          ).status,
-        ).toBe(403);
+        // Only an admin who amends bills refunds, or marks refunds.
+        for (const action of ['refund', 'refunded']) {
+          expect(
+            (
+              await h.api(
+                'POST',
+                `/order-reports/refunds/${unbilled}/${action}`,
+                undefined,
+                as.cashier,
+              )
+            ).status,
+          ).toBe(403);
+        }
         await h.ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, { countedCash: 0, handover: false });
       });
 

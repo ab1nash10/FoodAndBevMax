@@ -22,9 +22,11 @@ import {
 } from '@nestjs/swagger';
 import { ImportRowsDto } from '../common/import';
 import { getActorId, getIpAddress, type RequestContextLike } from '../common/request-context';
+import { ArrangeMenuDto, MenuArrangementQueryDto } from './dto/arrange-menu.dto';
 import { CreateRestaurantMenuDto } from './dto/create-restaurant-menu.dto';
 import { ListRestaurantMenusQueryDto } from './dto/list-restaurant-menus-query.dto';
 import { UpdateRestaurantMenuDto } from './dto/update-restaurant-menu.dto';
+import { MenuOrderService } from './menu-order';
 import { RestaurantMenusImportService } from './restaurant-menus-import.service';
 import { RestaurantMenusService } from './restaurant-menus.service';
 
@@ -33,6 +35,7 @@ import { RestaurantMenusService } from './restaurant-menus.service';
 @Controller('restaurant-menus')
 export class RestaurantMenusController {
   constructor(
+    private readonly menuOrder: MenuOrderService,
     private readonly restaurantMenus: RestaurantMenusService,
     private readonly restaurantMenusImport: RestaurantMenusImportService,
   ) {}
@@ -43,6 +46,39 @@ export class RestaurantMenusController {
   @ApiOkResponse({ description: 'Restaurant menu mappings returned successfully.' })
   async list(@Query() query: ListRestaurantMenusQueryDto) {
     return { data: await this.restaurantMenus.list(query), message: 'Success', success: true };
+  }
+
+  // Before ':id', which would otherwise take "arrangement" for an id.
+  @Get('arrangement')
+  @Permissions('RESTAURANT_MENU_VIEW')
+  @ApiOperation({ summary: "A restaurant's menu by category, in the order guests see it" })
+  @ApiOkResponse({ description: 'Menu order returned successfully.' })
+  async arrangement(@Query() query: MenuArrangementQueryDto) {
+    return {
+      data: await this.menuOrder.arrangement(query.restaurantId),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Put('arrangement')
+  @Permissions('RESTAURANT_MENU_UPDATE')
+  @ApiBody({ type: ArrangeMenuDto })
+  @ApiOperation({ summary: "Save a restaurant's category order and its items' order" })
+  @ApiOkResponse({ description: 'Menu order saved; the new order returned.' })
+  async arrange(
+    @Body() body: ArrangeMenuDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.menuOrder.arrange(body, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
   }
 
   @Get(':id')

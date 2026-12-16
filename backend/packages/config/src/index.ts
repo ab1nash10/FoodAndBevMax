@@ -17,8 +17,7 @@ const jwtSecret = z
 
 const SECURE_URL_KEYS = [
   'ERP_REVENUE_URL',
-  'PAYU_BASE_URL',
-  'PAYU_TOKEN_URL',
+  'PAYU_POSTSERVICE_URL',
   'PINELABS_BASE_URL',
   'SMS_API_URL',
 ] as const;
@@ -58,20 +57,16 @@ const serviceEnvSchema = z
     MAIL_SENDER: z.string().optional(),
     MAIL_TENANT_ID: z.string().optional(),
     OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
-    // Online UPI at the till (organization-service): the cashier picks Razorpay or PayU. A
-    // provider is offered only with all of its settings; key and client secrets are secrets.
-    // PayU's URLs point at its UAT servers in test and at the live ones in production.
-    PAYU_BASE_URL: z.string().url().optional(),
-    PAYU_CLIENT_ID: z.string().optional(),
-    PAYU_CLIENT_SECRET: z.string().optional(),
-    PAYU_MERCHANT_ID: z.string().optional(),
-    PAYU_TOKEN_URL: z.string().url().optional(),
+    // Online UPI (organization-service): each location's own Razorpay or PayU keys, saved on the
+    // location; the server holds none (2026-12-16). PayU also needs an email it puts on its links
+    // (PAYU_INVOICE_EMAIL), and uses its live service unless PAYU_POSTSERVICE_URL names another.
+    // Listed, or this check drops them and no till can use PayU.
+    PAYU_INVOICE_EMAIL: z.string().optional(),
+    PAYU_POSTSERVICE_URL: z.string().url().optional(),
     // Card payments on a counter's Pine Labs machine: the Plutus Cloud API, UAT in test and live in
     // production. Each machine's merchant id, IMEI, store POS code and token are set on the machine.
     PINELABS_BASE_URL: z.string().url().optional(),
     PORT: z.coerce.number().int().min(1).max(65535),
-    RAZORPAY_KEY_ID: z.string().optional(),
-    RAZORPAY_KEY_SECRET: z.string().optional(),
     // Airtel IQ SMS for mobile OTPs (auth-service). Username (the Airtel customer ID), password
     // and sender id are all needed; with any missing, OTP sign-in works only in development with
     // ALLOW_DEV_OTP (fixed code 000000) and is refused elsewhere. Username and password are secrets.

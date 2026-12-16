@@ -107,9 +107,6 @@ describe.skipIf(!databaseUrl)('reports and dashboard (integration)', { timeout: 
   }
 
   beforeAll(async () => {
-    // No UPI gateway: UPI is typed in, as at a site without one (a site with one takes UPI only
-    // through it). Blanks that are not empty: dotenv-expand refills an empty one from .env.
-    Object.assign(process.env, { PAYU_CLIENT_ID: ' ', RAZORPAY_KEY_ID: ' ' });
     h = await startHarness();
     const ok = (...args: Parameters<Harness['ok']>) => h.ok(...args);
     const [admin] = await h.rawQuery<{ code: string | null; name: string }>(

@@ -1,5 +1,6 @@
 import { InventoryLocationType, TransferStatus } from '@prisma/client';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsDateString, IsEnum, IsIn, IsOptional, IsUUID } from 'class-validator';
 import { StatusCountsQueryDto } from '../../common/dto/status-counts-query.dto';
 
@@ -29,15 +30,26 @@ export class ListTransfersQueryDto extends StatusCountsQueryDto {
   @IsUUID()
   sourceId?: string;
 
-  @ApiPropertyOptional({ enum: InventoryLocationType })
-  @IsEnum(InventoryLocationType)
+  @ApiPropertyOptional({
+    description: 'One type, or several separated by commas (RESTAURANT,COUNTER).',
+    enum: InventoryLocationType,
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.split(',') : value,
+  )
+  @IsEnum(InventoryLocationType, { each: true })
   @IsOptional()
-  destinationType?: InventoryLocationType;
+  destinationType?: InventoryLocationType[];
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
   destinationId?: string;
+
+  @ApiPropertyOptional({ description: 'Sent to this restaurant, or to one of its counters.' })
+  @IsOptional()
+  @IsUUID()
+  toRestaurantId?: string;
 
   @ApiPropertyOptional({ enum: TransferStatus })
   @IsEnum(TransferStatus)

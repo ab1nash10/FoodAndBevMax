@@ -154,10 +154,6 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     Object.assign(process.env, {
       DATABASE_URL: databaseUrl,
       NODE_ENV: 'test',
-      // No UPI gateway: UPI is typed in, as at a site without one (a site with one takes UPI
-      // only through it). Blanks that are not empty: dotenv-expand refills an empty one from .env.
-      PAYU_CLIENT_ID: ' ',
-      RAZORPAY_KEY_ID: ' ',
       REDIS_URL: '',
       SWAGGER_ENABLED: 'false',
       THROTTLE_LIMIT: '100000',
@@ -781,6 +777,18 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       transferDate: new Date().toISOString(),
     });
     const dispatched = await ok('PATCH', `/transfers/${idOf(transfer)}/dispatch`);
+    // The Transfers list filtered to the restaurant shows what went to its counter too, and no
+    // returns to the store.
+    const toRestaurant = items(
+      await ok(
+        'GET',
+        `/transfers?toRestaurantId=${fx.restaurantId}&destinationType=RESTAURANT,COUNTER&limit=100`,
+      ),
+    );
+    expect(toRestaurant.map(idOf)).toContain(idOf(transfer));
+    expect(new Set(toRestaurant.map((entry) => entry.destinationType))).toEqual(
+      new Set(['COUNTER', 'RESTAURANT']),
+    );
     const ack = await acknowledge(dispatched, { acceptedQty: 5, rejectedQty: 0 });
     expect(ack.status).toBe(201);
     expect(await counterQty()).toBe(5);

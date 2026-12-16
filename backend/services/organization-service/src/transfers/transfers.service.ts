@@ -56,10 +56,37 @@ export class TransfersService {
 
   async list(query: ListTransfersQueryDto) {
     const { limit, page } = getPagination(query);
+    // Store and kitchen stock goes to a restaurant's counter (2026-12-15): both are "to" it.
+    const counterIds = query.toRestaurantId
+      ? (
+          await this.prisma.counter.findMany({
+            select: { id: true },
+            where: { restaurantId: query.toRestaurantId },
+          })
+        ).map((counter) => counter.id)
+      : [];
     const where: Prisma.TransferWhereInput = {
       deletedAt: null,
       ...(query.destinationId ? { destinationId: query.destinationId } : {}),
-      ...(query.destinationType ? { destinationType: query.destinationType } : {}),
+      ...(query.destinationType ? { destinationType: { in: query.destinationType } } : {}),
+      ...(query.toRestaurantId
+        ? {
+            AND: [
+              {
+                OR: [
+                  {
+                    destinationId: query.toRestaurantId,
+                    destinationType: InventoryLocationType.RESTAURANT,
+                  },
+                  {
+                    destinationId: { in: counterIds },
+                    destinationType: InventoryLocationType.COUNTER,
+                  },
+                ],
+              },
+            ],
+          }
+        : {}),
       ...(query.hospitalId ? { hospitalId: query.hospitalId } : {}),
       ...(query.sourceId ? { sourceId: query.sourceId } : {}),
       ...(query.sourceType ? { sourceType: query.sourceType } : {}),

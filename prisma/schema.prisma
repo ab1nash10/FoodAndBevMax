@@ -150,6 +150,13 @@ enum CounterShiftStatus {
   HANDED_OVER
 }
 
+/// A complimentary meal sent for approval (2026-12-07): billed only once an approver approves it.
+enum ComplimentaryRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum TransferAcknowledgementStatus {
   ACCEPTED_FULL
   ACCEPTED_PARTIAL
@@ -214,6 +221,10 @@ enum StockTransactionType {
   STORE_RETURN_IN
   /// A sent transfer recalled before it was received: its stock back at the source.
   TRANSFER_RECALL_IN
+  /// The store filled in the batch or expiry an ERP GRN left out: its stock moved from "*" / no
+  /// expiry (out) to the real batch (in).
+  GRN_BATCH_FIX_OUT
+  GRN_BATCH_FIX_IN
 }
 
 enum StockReferenceType {
@@ -666,6 +677,7 @@ model Restaurant {
   tables             Room[]
   staffDiscounts     RestaurantStaffDiscount[]
   employeeDiscounts  EmployeeDiscount[]
+  categoryOrders     RestaurantCategoryOrder[]
   hospital           Hospital                  @relation(fields: [hospitalId], references: [id])
   kitchen            Kitchen?                  @relation(fields: [kitchenId], references: [id])
   legalEntity        LegalEntity?              @relation(fields: [legalEntityId], references: [id])
@@ -1119,6 +1131,8 @@ model CounterDayClose {
 /// What an admin may change on a bill after it is made.
 enum OrderAmendmentType {
   PAYMENT_MODE
+  /// The bill cancelled from Order amendments (2026-12-12); the till's cancels are not kept here.
+  CANCEL
 }
 
 /// One change an admin made to a bill (within 48 hours of billing: AMEND_WINDOW_MS), with why.
@@ -1127,7 +1141,7 @@ model OrderAmendment {
   hospitalId String             @map("hospital_id") @db.Uuid
   orderId    String             @map("order_id") @db.Uuid
   type       OrderAmendmentType
-  /// { paymentMode, paymentReference } before and after.
+  /// { paymentMode, paymentReference } before and after; a cancel adds { status }.
   oldValue   Json               @map("old_value")
   newValue   Json               @map("new_value")
   remarks    String
@@ -1309,6 +1323,9 @@ model PaymentMachine {
   pinelabSecurityToken        String?             @map("pinelab_security_token")
   pinelabImei                 String?             @map("pinelab_imei")
   pinelabMerchantStorePosCode String?             @map("pinelab_merchant_store_pos_code")
+  /// The terminal Plutus pushes a bill to (zero-click): without it the cashier types the PTRN.
+  pinelabClientId             String?             @map("pinelab_client_id")
+  pinelabStoreId              String?             @map("pinelab_store_id")
   primaryUpi                  PrimaryUpiProvider? @map("primary_upi")
   isDefault                   Boolean             @default(false) @map("is_default")
   isActive                    Boolean             @default(true) @map("is_active")
@@ -1344,16 +1361,38 @@ model ItemCategory {
   updatedBy      String?   @map("updated_by") @db.Uuid
   deletedAt      DateTime? @map("deleted_at")
 
-  items           Item[]
-  kitchenItems    KitchenItem[]
-  restaurantMenus RestaurantMenu[]
-  storeItems      StoreItem[]
+  items            Item[]
+  kitchenItems     KitchenItem[]
+  restaurantMenus  RestaurantMenu[]
+  storeItems       StoreItem[]
+  restaurantOrders RestaurantCategoryOrder[]
 
   @@index([deletedAt])
   @@index([isActive])
   @@index([normalizedName])
   @@index([sortOrder])
   @@map("item_categories")
+}
+
+/// A restaurant's own order of its menu's categories (Item & menu → Menu order, 2026-12-09):
+/// guests see them in it on the kiosk, the QR order page and the till. A category without a row
+/// comes after the arranged ones, in its order on Item Categories. Items within a category go by
+/// their menu entry's displayOrder.
+model RestaurantCategoryOrder {
+  id           String   @id @default(uuid()) @db.Uuid
+  restaurantId String   @map("restaurant_id") @db.Uuid
+  categoryId   String   @map("category_id") @db.Uuid
+  /// 1 is first.
+  sortOrder    Int      @map("sort_order")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  updatedBy    String?  @map("updated_by") @db.Uuid
+
+  restaurant Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  category   ItemCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([restaurantId, categoryId])
+  @@map("restaurant_category_orders")
 }
 
 model Item {
@@ -1706,7 +1745,8 @@ model GrnEntry {
   uom               String?
   hsnCode           String?        @map("hsn_code")
   batchNumber       String         @map("batch_number")
-  expiryDate        DateTime       @map("expiry_date") @db.Date
+  /// None when the ERP left it out (2026-12-09): the store fills it in before the scan.
+  expiryDate        DateTime?      @map("expiry_date") @db.Date
   /// What the ERP sent. accepted is what moved (into the store, or out for a reverse) and
   /// rejected what was closed without moving; once not PENDING they add up to it (a CHECK).
   sentQty           Decimal        @map("sent_qty") @db.Decimal(12, 3)
@@ -1760,21 +1800,38 @@ model GrnEntry {
 /// A GRN the ERP sent that AAHAR refused: nothing was saved and no stock moved. Listed on Logs
 /// → ERP GRN errors with every reason and the request as sent.
 model ErpGrnRefusal {
-  id         String   @id @default(uuid()) @map("erp_grn_refusal_id") @db.Uuid
-  grnNumber  String   @map("grn_number")
+  id                String    @id @default(uuid()) @map("erp_grn_refusal_id") @db.Uuid
+  grnNumber         String    @map("grn_number")
   /// The location as the ERP sent it; hospital_id only when AAHAR knows that location.
-  location   String
-  hospitalId String?  @map("hospital_id") @db.Uuid
-  errors     String[]
+  location          String
+  hospitalId        String?   @map("hospital_id") @db.Uuid
+  errors            String[]
   /// The request's rows, in the ERP's own field names.
-  rows       Json
-  createdAt  DateTime @default(now()) @map("created_at")
+  rows              Json
+  createdAt         DateTime  @default(now()) @map("created_at")
+  /// When the store team fixed it on ERP GRN errors and received it, who, and the number of
+  /// the request that received it.
+  fixedAt           DateTime? @map("fixed_at")
+  fixedBy           String?   @map("fixed_by") @db.Uuid
+  transactionNumber String?   @map("transaction_number")
 
   hospital Hospital? @relation(fields: [hospitalId], references: [id])
 
   @@index([hospitalId, createdAt])
   @@index([createdAt])
   @@map("erp_grn_refusals")
+}
+
+/// Which of the ERP GRN row fields that may be left out must be sent after all (the user,
+/// 2026-12-09; a Super Admin sets them). One row; none means every one of them may be left out.
+/// location, part_item_code, transaction_qty and grn_No are always needed.
+model ErpGrnSetting {
+  id             Int      @id @default(1) @map("erp_grn_setting_id") @db.SmallInt
+  requiredFields String[] @default([]) @map("required_fields")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  updatedBy      String?  @map("updated_by") @db.Uuid
+
+  @@map("erp_grn_settings")
 }
 
 /// Each time an admin sends a restaurant's day to the ERP's revenue API: what was sent (the ERP
@@ -2152,4 +2209,35 @@ model UserHospital {
   @@index([hospitalId])
   @@index([deletedAt])
   @@map("user_hospitals")
+}
+
+/// A complimentary meal from someone who may add one but not approve it (2026-12-07). Nothing is
+/// billed or sent to the kitchen while it waits: an approver's approval bills it (IHC series, in
+/// the counter's open shift, as the requester's bill); a rejection ends it.
+model ComplimentaryRequest {
+  id            String                     @id @default(uuid()) @db.Uuid
+  hospitalId    String                     @map("hospital_id") @db.Uuid
+  counterId     String                     @map("counter_id") @db.Uuid
+  /// The till's own id for the order: sending it again returns this request, never a second one.
+  clientOrderId String                     @map("client_order_id")
+  /// The till (POS device) it was sent from; the bill is made as if billed there.
+  tillId        String?                    @map("till_id") @db.Uuid
+  /// The order exactly as the till sent it (CreatePosOrderDto), billed as it is on approval.
+  order         Json
+  /// What the approver sees: [{ name, quantity }].
+  items         Json
+  reason        String
+  status        ComplimentaryRequestStatus @default(PENDING)
+  requestedBy   String                     @map("requested_by") @db.Uuid
+  decidedBy     String?                    @map("decided_by") @db.Uuid
+  decidedAt     DateTime?                  @map("decided_at")
+  rejectReason  String?                    @map("reject_reason")
+  /// The IHC bill its approval made.
+  orderId       String?                    @map("order_id") @db.Uuid
+  createdAt     DateTime                   @default(now()) @map("created_at")
+  updatedAt     DateTime                   @updatedAt @map("updated_at")
+
+  @@unique([counterId, clientOrderId])
+  @@index([hospitalId, status])
+  @@map("complimentary_requests")
 }

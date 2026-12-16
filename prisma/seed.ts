@@ -174,7 +174,12 @@ const defaultPermissions = [
     'VIEW',
     'View Orders & Reports: every bill with its steps and amendments',
   ],
-  ['ORDER_AMEND', 'ORDER_REPORT', 'AMEND', "Change a bill's payment mode within 48 hours"],
+  [
+    'ORDER_AMEND',
+    'ORDER_REPORT',
+    'AMEND',
+    "Change a bill's payment mode or cancel it within 48 hours",
+  ],
   // AAHAR's own POS, at a counter.
   ['POS_ORDER_CREATE', 'POS_ORDER', 'CREATE', 'Bill orders at a counter'],
   ['POS_ORDER_VIEW', 'POS_ORDER', 'VIEW', 'View counter bills and their history'],
@@ -186,6 +191,26 @@ const defaultPermissions = [
     'POS_ORDER',
     'COMPLIMENTARY',
     'Approve and bill complimentary meals',
+  ],
+  // Ticked per operator on the Operators screen (2026-12-07); migration
+  // 20261207180000_operator_access_permissions gave them to whoever did the job before.
+  ['POS_COUNTER_ORDER', 'POS_ORDER', 'COUNTER', 'Bill counter (walk-in) orders'],
+  ['POS_TABLE_ORDER', 'POS_ORDER', 'TABLE', 'Bill table orders at a counter'],
+  [
+    'POS_ONLINE_ORDER',
+    'POS_ORDER',
+    'ONLINE',
+    "Handle kiosk, QR and other apps' orders on the Orders board",
+  ],
+  ['POS_ORDER_HISTORY', 'POS_ORDER', 'HISTORY', 'See past bills (Bill history)'],
+  ['POS_PRINT_BILL', 'POS_PRINT', 'BILL', 'Print bills (invoices)'],
+  ['POS_PRINT_KOT', 'POS_PRINT', 'KOT', 'Print kitchen order tickets (KOT)'],
+  ['POS_PRINT_COLLECTION', 'POS_PRINT', 'COLLECTION', 'Print the collection report (day summary)'],
+  [
+    'POS_COMPLIMENTARY_ADD',
+    'POS_ORDER',
+    'COMPLIMENTARY_ADD',
+    'Add complimentary meals (an approver approves them)',
   ],
   ['COUNTER_STOCK_VIEW', 'COUNTER_STOCK', 'VIEW', 'View stock held at counters'],
   ['COUNTER_STOCK_RECEIVE', 'COUNTER_STOCK', 'RECEIVE', 'Receive transfers at a counter'],

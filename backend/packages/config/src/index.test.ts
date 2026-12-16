@@ -56,13 +56,7 @@ void test('unset CORS_ORIGINS allows the local origins outside production and no
 });
 
 void test('in production, URLs that carry credentials or money must be https', () => {
-  const keys = [
-    'ERP_REVENUE_URL',
-    'PAYU_BASE_URL',
-    'PAYU_TOKEN_URL',
-    'PINELABS_BASE_URL',
-    'SMS_API_URL',
-  ];
+  const keys = ['ERP_REVENUE_URL', 'PAYU_POSTSERVICE_URL', 'PINELABS_BASE_URL', 'SMS_API_URL'];
 
   for (const key of keys) {
     assert.throws(
@@ -116,4 +110,22 @@ void test('the ERP GRN API key and secret reach the service', () => {
   }) as Record<string, unknown>;
   assert.equal(env.ERP_API_KEY, 'erp-key');
   assert.equal(env.ERP_API_SECRET, 'erp-secret');
+});
+
+// The till offered PayU nowhere (2026-12-09): an unlisted setting is dropped here, so PayU's
+// settings never reached organization-service. Its key and salt are each location's own.
+void test("PayU's invoice email and service reach the services", () => {
+  const payu = {
+    PAYU_INVOICE_EMAIL: 'fnb@example.in',
+    PAYU_POSTSERVICE_URL: 'https://test.payu.in/merchant/postservice.php?form=2',
+  };
+
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(validateServiceEnv({ ...valid, ...payu })).filter(([key]) =>
+        key.startsWith('PAYU_'),
+      ),
+    ),
+    payu,
+  );
 });

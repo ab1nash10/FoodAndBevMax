@@ -31,6 +31,8 @@ const role = (
   locationScope,
   name,
   permissionIds,
+  // As userInclude reads it: only the operator access codes (none of these fake ones are).
+  permissions: [] as Array<{ permission: { code: string } }>,
   status,
 });
 const roles = {
@@ -63,6 +65,7 @@ function userRow(id: string, name: string, userRole: RoleRow | null, hospitalIds
     lastActiveAt: null,
     mobile: `9${String(hospitalIds.length).padStart(9, '0')}`,
     name,
+    permissionOverrides: [] as Array<{ granted: boolean; permission: { code: string } }>,
     roles: userRole ? [{ role: userRole }] : [],
     sessionVersion: 0,
     status: 'ACTIVE',

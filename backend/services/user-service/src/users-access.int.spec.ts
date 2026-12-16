@@ -61,6 +61,7 @@ function signAccessToken(secret: string, user: { id: string; sessionVersion: num
 }
 
 const userShape = {
+  access: [],
   avatarUrl: null,
   createdAt: 'string',
   credentialsLockedUntil: null,
@@ -581,7 +582,7 @@ describe.skipIf(!databaseUrl)(
         ]);
       });
 
-      it('one role plus one operator role, listed by the main role; inactive comes off its POS devices', async () => {
+      it('one role plus one operator role, on Admins and Operators both; inactive comes off its POS devices', async () => {
         const named = (name: string) =>
           prisma.role.upsert({
             create: { locationScope: 'SINGLE', name },
@@ -606,8 +607,10 @@ describe.skipIf(!databaseUrl)(
           ['Restaurant/POS Operator', true],
         ]);
         const onlyPos = await apiUser({ roleId: pos.id });
+        // One sign-in, two screens (the user, 2026-12-12): Admins for the admin role, Operators for
+        // the operator role beside it.
         expect(await idsOf('group=ADMINS')).toContain(both.id);
-        expect(await idsOf('group=OPERATORS')).not.toContain(both.id);
+        expect(await idsOf('group=OPERATORS')).toContain(both.id);
         expect(await idsOf('group=OPERATORS')).toContain(onlyPos.id);
         expect(await idsOf('group=ADMINS')).not.toContain(onlyPos.id);
 
@@ -642,6 +645,22 @@ describe.skipIf(!databaseUrl)(
           roleId: multiRoleId,
         });
         expect((back.roles as Body[]).map(({ name }) => name)).toEqual([`Int Multi ${run}`]);
+        expect(await idsOf('group=OPERATORS')).not.toContain(both.id);
+
+        // Added from the Operators screen with only the operator role: the same account, its admin
+        // role and locations untouched, now on both screens; None there takes it off again.
+        const added = await ok('PUT', `/users/${String(both.id)}`, { operatorRoleId: delivery.id });
+        expect((added.roles as Body[]).map(({ name }) => name)).toEqual([
+          `Int Multi ${run}`,
+          'Delivery Operator',
+        ]);
+        expect((added.hospitals as Body[]).map(({ id }) => id).sort()).toEqual([hA, hB].sort());
+        expect(await idsOf('group=OPERATORS')).toContain(both.id);
+        expect(await idsOf('group=ADMINS')).toContain(both.id);
+        const off = await ok('PUT', `/users/${String(both.id)}`, { operatorRoleId: null });
+        expect((off.roles as Body[]).map(({ name }) => name)).toEqual([`Int Multi ${run}`]);
+        expect(await idsOf('group=OPERATORS')).not.toContain(both.id);
+        expect(await idsOf('group=ADMINS')).toContain(both.id);
       });
 
       it('update, deactivate and reactivate: each real change ends the user’s sessions', async () => {
@@ -1296,6 +1315,85 @@ describe.skipIf(!databaseUrl)(
         expect(
           refused(await api('GET', `/users/${randomUUID()}/permissions`, undefined, adminToken)),
         ).toEqual([404, 'User not found']);
+      });
+
+      it('operator access ticks: saved with the user, listed, only the differences stored', async () => {
+        const tillRoleId = (
+          await prisma.role.create({
+            data: {
+              locationScope: 'SINGLE',
+              name: `Int Till ${run}`,
+              permissions: {
+                create: ['POS_COUNTER_ORDER', 'POS_PRINT_BILL'].map((code) => ({
+                  permissionId: perm[code] ?? '',
+                })),
+              },
+            },
+          })
+        ).id;
+        const overridesOf = async (id: string) =>
+          (
+            await prisma.userPermission.findMany({
+              include: { permission: true },
+              where: { deletedAt: null, userId: id },
+            })
+          )
+            .map(({ granted, permission }) => [permission.code, granted])
+            .sort();
+
+        // Ticked on the form: the role's counter orders kept, its bill printing off, rooms on.
+        const created = await apiUser({
+          access: ['POS_ROOM_ORDER', 'POS_COUNTER_ORDER'],
+          roleId: tillRoleId,
+        });
+        const id = String(created.id);
+        expect(created.access).toEqual(['POS_COUNTER_ORDER', 'POS_ROOM_ORDER']);
+        expect(await overridesOf(id)).toEqual([
+          ['POS_PRINT_BILL', false],
+          ['POS_ROOM_ORDER', true],
+        ]);
+        const listed = await ok('GET', `/users?search=${String(created.email)}`);
+        expect((listed.items as Body[]).map((user) => user.access)).toEqual([
+          ['POS_COUNTER_ORDER', 'POS_ROOM_ORDER'],
+        ]);
+        expect(
+          (
+            (await ok('GET', '/users/me/access', undefined, await tokenOf(id)))
+              .permissions as string[]
+          )
+            .slice()
+            .sort(),
+        ).toEqual(['POS_COUNTER_ORDER', 'POS_ROOM_ORDER']);
+
+        // Left out, the ticks stay; sent back to the role's own, no overrides are left.
+        expect((await ok('PUT', `/users/${id}`, { name: 'int till renamed' })).access).toEqual([
+          'POS_COUNTER_ORDER',
+          'POS_ROOM_ORDER',
+        ]);
+        const reset = await ok('PUT', `/users/${id}`, {
+          access: ['POS_PRINT_BILL', 'POS_COUNTER_ORDER'],
+        });
+        expect(reset.access).toEqual(['POS_COUNTER_ORDER', 'POS_PRINT_BILL']);
+        expect(await overridesOf(id)).toEqual([]);
+
+        // Only operator ticks, and never one the actor does not hold.
+        const outside = await api('PUT', `/users/${id}`, { access: ['USER_DELETE'] });
+        expect(outside.status).toBe(400);
+        expect(String(outside.body.message)).toContain(
+          'each value in access must be one of the following values',
+        );
+        const staffAtA = await apiUser({ roleId: staffRoleId });
+        expect(
+          refused(
+            await api(
+              'PUT',
+              `/users/${String(staffAtA.id)}`,
+              { access: ['POS_ROOM_ORDER'] },
+              adminToken,
+            ),
+          ),
+        ).toEqual([403, 'You cannot grant permissions you do not hold: POS_ROOM_ORDER']);
+        expect(await overridesOf(String(staffAtA.id))).toEqual([]);
       });
     });
 

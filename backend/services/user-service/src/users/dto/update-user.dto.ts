@@ -1,9 +1,11 @@
 import { UserStatus } from '@prisma/client';
 import {
   ArrayMaxSize,
+  ArrayUnique,
   IsArray,
   IsEmail,
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -13,6 +15,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { OPERATOR_ACCESS } from '../../common/operator-roles';
 import { DisplayName } from '../../common/display-name.decorator';
 
 // Left out = unchanged; null is checked like any value (only designation may be null).
@@ -55,6 +58,17 @@ export class UpdateUserDto {
   @IsOptional()
   @IsUUID()
   operatorRoleId?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      "The operator's access ticks: every one of them they should hold (codes from OPERATOR_ACCESS); left out keeps them.",
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(OPERATOR_ACCESS, { each: true })
+  access?: string[];
 
   @ApiPropertyOptional({ description: 'null clears it', example: 'Store Manager', nullable: true })
   @IsOptional()

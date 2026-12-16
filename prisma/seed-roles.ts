@@ -39,10 +39,17 @@ export const OPERATIONAL_ROLES: Array<{
       'ORDER_VIEW',
       'PAYMENT_MACHINE_VIEW',
       'POS_DEVICE_VIEW',
+      'POS_COUNTER_ORDER',
       'POS_MENU_UPDATE',
+      'POS_ONLINE_ORDER',
       'POS_ORDER_CREATE',
+      'POS_ORDER_HISTORY',
       'POS_ORDER_VIEW',
+      'POS_PRINT_BILL',
+      'POS_PRINT_COLLECTION',
+      'POS_PRINT_KOT',
       'POS_ROOM_ORDER',
+      'POS_TABLE_ORDER',
       'POS_SHIFT_MANAGE',
       'RESTAURANT_MENU_VIEW',
       'RESTAURANT_STOCK_VIEW',
@@ -70,6 +77,11 @@ export const OPERATIONAL_ROLES: Array<{
       'ORDER_STEWARD_ASSIGN',
       'ORDER_UPDATE',
       'ORDER_VIEW',
+      // Every kind of order on the Orders board (2026-12-07); without POS_ORDER_CREATE they bill none.
+      'POS_COUNTER_ORDER',
+      'POS_ONLINE_ORDER',
+      'POS_ROOM_ORDER',
+      'POS_TABLE_ORDER',
       'RESTAURANT_VIEW',
       'TIME_SLOT_VIEW',
     ],
@@ -109,8 +121,15 @@ export const OPERATIONAL_ROLES: Array<{
     locationScope: LocationScope.SINGLE,
     name: 'Supervisor',
     // POS → Approvals (the user, 2026-11-26): every shift, matched or not, after the restaurant
-    // admin's reasons.
-    permissionCodes: ['COUNTER_VIEW', 'RESTAURANT_VIEW', 'SHIFT_APPROVE'],
+    // admin's reasons. Order amendments too (the user, 2026-12-12): a bill's payment mode, or
+    // cancelling it, under Orders & reports.
+    permissionCodes: [
+      'COUNTER_VIEW',
+      'ORDER_AMEND',
+      'ORDER_REPORT_VIEW',
+      'RESTAURANT_VIEW',
+      'SHIFT_APPROVE',
+    ],
   },
 ];
 

@@ -368,12 +368,8 @@ for (const [index, h] of hospitals.entries()) {
     state: 'Delhi',
     visitingCardAddress: `${name}\n${address}\nPh: 011-4055 4055`,
   });
-  if (blank(h.onlinePaymentOption) || h.onlinePaymentOption === 'NONE') {
-    // UPI on the kiosk, QR and till through the server's shared Razorpay keys (no keys stored here).
-    await write('online payment: Razorpay', 'PUT', `/hospitals/${h.id}`, {
-      onlinePaymentOption: 'RAZORPAY',
-    });
-  }
+  // No online payment is switched on here: a gateway needs the location's own keys (there is no
+  // shared server account since 2026-12-16), and this script has none to give.
 
   // Sub-location: where in the hospital the outlets are.
   const mine = (rows) => rows.filter((row) => row.hospitalId === h.id);

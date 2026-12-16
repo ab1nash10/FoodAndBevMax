@@ -37,6 +37,7 @@ import {
 } from '../common/actor-scope';
 import {
   ADD_ON_ROLES,
+  OPERATOR_ACCESS,
   OPERATOR_ROLES,
   isAddOnRole,
   isOperatorRole,
@@ -49,14 +50,28 @@ import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { ReplaceUserPermissionsDto } from './dto/replace-user-permissions.dto';
 
+// Only the operator access codes (the Operators screen's ticks) are read for accessOf.
+const accessPermission = { code: { in: OPERATOR_ACCESS }, deletedAt: null };
+
 const userInclude = {
   assignedHospitals: {
     include: { hospital: { select: { hospitalName: true, id: true } } },
     where: { deletedAt: null },
   },
+  permissionOverrides: {
+    select: { granted: true, permission: { select: { code: true } } },
+    where: { deletedAt: null, permission: accessPermission },
+  },
   roles: {
     include: {
-      role: true,
+      role: {
+        include: {
+          permissions: {
+            select: { permission: { select: { code: true } } },
+            where: { deletedAt: null, permission: accessPermission },
+          },
+        },
+      },
     },
     where: {
       deletedAt: null,
@@ -78,27 +93,24 @@ interface ActorContext {
 }
 
 /**
- * A user is listed by their main role (mainRoleOf): Operators when it is an operator role, Admins
- * otherwise (no role included). An Admin who is also a Restaurant/POS Operator is an admin.
+ * One sign-in, listed once per screen its roles belong to (the user, 2026-12-12): Operators when
+ * it holds an operator role, Admins when it holds any other role or none. An Admin who is also a
+ * Restaurant/POS Operator is on both.
  */
 function inGroup(group: 'ADMINS' | 'OPERATORS'): Prisma.UserWhereInput {
-  const holding = (name: Prisma.StringFilter) => ({
+  const holding = (name?: Prisma.StringFilter) => ({
     deletedAt: null,
-    role: { deletedAt: null, name },
+    role: { deletedAt: null, ...(name ? { name } : {}) },
   });
-  const operators: Prisma.UserWhereInput = {
-    OR: [
-      { roles: { some: holding({ in: OPERATOR_ROLES.filter((name) => !isAddOnRole(name)) }) } },
-      {
-        AND: [
-          { roles: { some: holding({ in: ADD_ON_ROLES }) } },
-          { roles: { none: holding({ notIn: ADD_ON_ROLES }) } },
-        ],
-      },
-    ],
-  };
 
-  return group === 'OPERATORS' ? operators : { NOT: operators };
+  return group === 'OPERATORS'
+    ? { roles: { some: holding({ in: OPERATOR_ROLES }) } }
+    : {
+        OR: [
+          { roles: { some: holding({ notIn: OPERATOR_ROLES }) } },
+          { roles: { none: holding() } },
+        ],
+      };
 }
 
 /**
@@ -153,12 +165,31 @@ function assertRoleCombination(main: Role, operatorRole: Role | null): void {
   }
 }
 
+/**
+ * The operator access ticks the user holds: what their active roles give, with their overrides on
+ * top, as AccessResolver works out their permissions at sign-in.
+ */
+function accessOf(user: Pick<UserWithRoles, 'permissionOverrides' | 'roles'>): string[] {
+  const held = new Set(
+    user.roles
+      .filter(({ role }) => role.status === RecordStatus.ACTIVE)
+      .flatMap(({ role }) => role.permissions.map(({ permission }) => permission.code)),
+  );
+
+  user.permissionOverrides.forEach(({ granted, permission }) =>
+    granted ? held.add(permission.code) : held.delete(permission.code),
+  );
+
+  return [...held].sort();
+}
+
 function toUserResponse(user: UserWithRoles) {
   const main = mainRoleOf(user.roles);
   // Main role first: screens read roles[0] as the user's role.
   const roles = main ? [main, ...user.roles.filter((held) => held !== main)] : [];
 
   return {
+    access: accessOf(user),
     avatarUrl: user.avatarUrl,
     createdAt: user.createdAt,
     defaultLocationId: user.hospitalId,
@@ -363,6 +394,7 @@ export class UsersService {
         await this.assignUserRole(user.id, role.id, context, tx);
         if (operatorRole) await this.assignUserRole(user.id, operatorRole.id, context, tx);
         await this.replaceUserHospitals(user.id, role, dto.hospitalIds, context, tx);
+        if (dto.access) await this.applyAccess(user.id, dto.access, context, tx);
 
         const userWithRole = await tx.user.findFirstOrThrow({
           include: userInclude,
@@ -522,6 +554,13 @@ export class UsersService {
           }
 
           await this.replaceUserHospitals(id, currentRole, dto.hospitalIds, context, tx);
+        }
+
+        // Against the roles as saved above. Only a real change counts: the portal sends every tick.
+        if (dto.access !== undefined && (await this.applyAccess(id, dto.access, context, tx))) {
+          assertNotSelf(id, context.actor, 'access');
+          await this.assertHoldsAccessOf(existing, tx, context, 'access');
+          await this.endSessions([id], tx);
         }
 
         const userWithRoles = await tx.user.findFirstOrThrow({
@@ -793,6 +832,61 @@ export class UsersService {
 
       return this.getPermissionsForUser(id, tx);
     });
+  }
+
+  /**
+   * Sets the user's operator access ticks (OPERATOR_ACCESS) to exactly `access`: a tick their
+   * roles already give needs no row, any other difference is an override. Other overrides stay.
+   * Returns whether anything changed.
+   */
+  private async applyAccess(
+    userId: string,
+    access: string[],
+    context: ActorContext,
+    tx: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const user = await tx.user.findFirstOrThrow({ include: userInclude, where: { id: userId } });
+    const before = accessOf(user);
+    const inherited = new Set(accessOf({ ...user, permissionOverrides: [] }));
+    const wanted = new Set(access);
+
+    if (before.length === wanted.size && before.every((code) => wanted.has(code))) {
+      return false;
+    }
+
+    // Only what this save adds must be held by the actor; taking a tick away is not a grant.
+    assertHoldsPermissions(
+      access.filter((code) => !before.includes(code)),
+      context.actor,
+    );
+
+    const permissions = await tx.permission.findMany({
+      select: { code: true, id: true },
+      where: accessPermission,
+    });
+    const idsOf = (codes: string[]) =>
+      permissions.filter(({ code }) => codes.includes(code)).map(({ id }) => id);
+
+    await tx.userPermission.updateMany({
+      data: { deletedAt: new Date(), updatedBy: context.actorId },
+      where: { deletedAt: null, permission: accessPermission, userId },
+    });
+    await this.writeOverrides(
+      userId,
+      idsOf(access.filter((code) => !inherited.has(code))),
+      true,
+      context,
+      tx,
+    );
+    await this.writeOverrides(
+      userId,
+      idsOf([...inherited].filter((code) => !wanted.has(code))),
+      false,
+      context,
+      tx,
+    );
+
+    return true;
   }
 
   /** Revives the override rows that already exist, then inserts the rest. Two bulk statements. */
