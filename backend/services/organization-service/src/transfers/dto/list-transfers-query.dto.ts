@@ -51,6 +51,11 @@ export class ListTransfersQueryDto extends StatusCountsQueryDto {
   @IsUUID()
   toRestaurantId?: string;
 
+  @ApiPropertyOptional({ description: 'Named for this operator, or for no one.' })
+  @IsOptional()
+  @IsUUID()
+  forReceiverId?: string;
+
   @ApiPropertyOptional({ enum: TransferStatus })
   @IsEnum(TransferStatus)
   @IsOptional()

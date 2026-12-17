@@ -166,6 +166,41 @@ function assertRoleCombination(main: Role, operatorRole: Role | null): void {
 }
 
 /**
+ * Operators of a location: an operator-only login at its one location; one whose operator role sits
+ * beside an admin role, at its operator location only (the user, 2026-12-17).
+ */
+function operatingAt(hospitalId: string): Prisma.UserWhereInput {
+  return {
+    OR: [
+      { operatorHospitalId: hospitalId },
+      { AND: [{ operatorHospitalId: null }, usersWorkingAt([hospitalId])] },
+    ],
+  };
+}
+
+/**
+ * Where an operator role held beside an admin role works: exactly one location, one of the user's
+ * own (any, for a role that reaches every location). Null with no operator role beside.
+ */
+function operatorLocation(
+  main: Role,
+  operatorRole: Role | null,
+  requested: string | null | undefined,
+  hospitalIds: string[],
+): string | null {
+  if (!operatorRole) return null;
+  if (!requested) {
+    throw new BadRequestException(
+      `Choose the operator location: a ${operatorRole.name} works at one location`,
+    );
+  }
+  if (main.locationScope !== LocationScope.ALL && !hospitalIds.includes(requested)) {
+    throw new BadRequestException('The operator location must be one of their locations');
+  }
+  return requested;
+}
+
+/**
  * The operator access ticks the user holds: what their active roles give, with their overrides on
  * top, as AccessResolver works out their permissions at sign-in.
  */
@@ -198,9 +233,13 @@ function toUserResponse(user: UserWithRoles) {
     email: user.email,
     employeeCode: user.employeeCode,
     id: user.id,
+    /** Their last use of the portal while signed in; cleared when they sign out. */
+    lastActiveAt: user.lastActiveAt,
     lastLoginAt: user.lastLoginAt,
     mobile: user.mobile,
     name: user.name,
+    /** With an operator role beside an admin role: the one location they operate at. */
+    operatorHospitalId: user.operatorHospitalId,
     hospitals: user.assignedHospitals.map(({ hospital }) => ({
       id: hospital.id,
       name: hospital.hospitalName,
@@ -222,9 +261,14 @@ function toUserResponse(user: UserWithRoles) {
   };
 }
 
-// The audit snapshot leaves out the lock: it depends on the clock, not on the change.
+// The audit snapshot leaves out the lock and the activity time: they move with the clock and
+// use, not with the change.
 function toUserSnapshot(user: UserWithRoles) {
-  const { credentialsLockedUntil: _lock, ...snapshot } = toUserResponse(user);
+  const {
+    credentialsLockedUntil: _lock,
+    lastActiveAt: _active,
+    ...snapshot
+  } = toUserResponse(user);
 
   return snapshot;
 }
@@ -311,7 +355,13 @@ export class UsersService {
     const where: Prisma.UserWhereInput = {
       AND: [
         userReachWhere(context.actor),
-        ...(query.hospitalId ? [usersWorkingAt([query.hospitalId])] : []),
+        ...(query.hospitalId
+          ? [
+              query.group === 'OPERATORS'
+                ? operatingAt(query.hospitalId)
+                : usersWorkingAt([query.hospitalId]),
+            ]
+          : []),
         ...(query.group ? [inGroup(query.group)] : []),
       ],
       deletedAt: null,
@@ -375,8 +425,19 @@ export class UsersService {
           ? await this.findActiveRole(dto.operatorRoleId, tx, context, true)
           : null;
         assertRoleCombination(role, operatorRole);
+        const operatorHospitalId = operatorLocation(
+          role,
+          operatorRole,
+          dto.operatorHospitalId,
+          dto.hospitalIds ?? [],
+        );
+        if (operatorHospitalId) {
+          assertHospitalsWithinReach([operatorHospitalId], context.actor);
+          await this.assertActiveHospital(operatorHospitalId, tx);
+        }
         const user = await tx.user.create({
           data: {
+            operatorHospitalId,
             avatarUrl: dto.avatarUrl,
             createdBy: context.actorId,
             designation: dto.designation,
@@ -446,8 +507,11 @@ export class UsersService {
         const hospitalsChanged =
           dto.hospitalIds !== undefined && !sameIds(dto.hospitalIds, hospitalIdsOf(existing));
         const statusChanged = dto.status !== undefined && dto.status !== existing.status;
+        const operatorHospitalChanged =
+          dto.operatorHospitalId !== undefined &&
+          (dto.operatorHospitalId ?? null) !== existing.operatorHospitalId;
 
-        if (roleChanged || hospitalsChanged || statusChanged) {
+        if (roleChanged || hospitalsChanged || statusChanged || operatorHospitalChanged) {
           assertNotSelf(id, context.actor, 'role, locations or status');
           await this.assertHoldsAccessOf(existing, tx, context, 'role, locations or status');
         }
@@ -467,7 +531,13 @@ export class UsersService {
           await this.assertHoldsAccessOf(existing, tx, context);
         }
 
-        if (detailsChanged || roleChanged || hospitalsChanged || statusChanged) {
+        if (
+          detailsChanged ||
+          roleChanged ||
+          hospitalsChanged ||
+          statusChanged ||
+          operatorHospitalChanged
+        ) {
           await this.endSessions([id], tx);
         }
 
@@ -554,6 +624,28 @@ export class UsersService {
           }
 
           await this.replaceUserHospitals(id, currentRole, dto.hospitalIds, context, tx);
+        }
+
+        // The operator location, against the roles and locations as saved above: one of theirs while
+        // an operator role sits beside an admin role, none otherwise.
+        if (roleChanged || hospitalsChanged || operatorHospitalChanged) {
+          const saved = await tx.user.findFirstOrThrow({ include: userInclude, where: { id } });
+          const main = mainRoleOf(saved.roles)?.role;
+          const operatorHospitalId = main
+            ? operatorLocation(
+                main,
+                operatorRoleOf(saved.roles)?.role ?? null,
+                dto.operatorHospitalId === undefined
+                  ? existing.operatorHospitalId
+                  : dto.operatorHospitalId,
+                hospitalIdsOf(saved),
+              )
+            : null;
+          if (operatorHospitalId && operatorHospitalId !== existing.operatorHospitalId) {
+            assertHospitalsWithinReach([operatorHospitalId], context.actor);
+            await this.assertActiveHospital(operatorHospitalId, tx);
+          }
+          await tx.user.update({ data: { operatorHospitalId }, where: { id } });
         }
 
         // Against the roles as saved above. Only a real change counts: the portal sends every tick.
@@ -669,6 +761,8 @@ export class UsersService {
       const role = await this.findActiveRole(dto.roleId, tx, context, true);
 
       await this.replaceUserRoles(id, [role.id], context, tx);
+      // One role now, so no operator role beside it and no operator location.
+      await tx.user.update({ data: { operatorHospitalId: null }, where: { id } });
       // Keep the user's locations but hold them to the new role's scope rules, as a role change
       // through PUT /users/:id does; before, this path left a SINGLE role holding many locations.
       const homeFirst = [
@@ -1119,6 +1213,12 @@ export class UsersService {
     }
 
     return role;
+  }
+
+  private async assertActiveHospital(id: string, tx: Prisma.TransactionClient): Promise<void> {
+    if (!(await tx.hospital.count({ where: { deletedAt: null, id: { in: [id] } } }))) {
+      throw new BadRequestException('One or more locations were not found');
+    }
   }
 
   /**

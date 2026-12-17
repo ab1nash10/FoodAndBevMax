@@ -1,12 +1,15 @@
 import { CurrentUser, Permissions } from '@aahar/auth';
 import type { JwtRequestUser } from '@aahar/auth';
 import {
+  BadRequestException,
   Body,
   Controller,
+  Get,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -22,6 +25,35 @@ import { RequireTill, TillGuard } from './till.guard';
 @Controller('pos')
 export class ShiftsController {
   constructor(private readonly shifts: ShiftsService) {}
+
+  // No till: Inventory → Counter shifts, read in the portal.
+  @Get('shift-stock')
+  @Permissions('STOCK_VIEW', 'SHIFT_RECONCILE', 'SHIFT_APPROVE')
+  @ApiOperation({ summary: 'Counter shifts that opened between two days, newest first' })
+  async listShifts(
+    @Query('hospitalId', ParseUUIDPipe) hospitalId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('counterId', new ParseUUIDPipe({ optional: true })) counterId?: string,
+  ) {
+    for (const day of [from, to]) {
+      if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+        throw new BadRequestException('from and to must be YYYY-MM-DD');
+      }
+    }
+    return {
+      data: await this.shifts.list({ counterId, from, hospitalId, to }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Get('shift-stock/:id')
+  @Permissions('STOCK_VIEW', 'SHIFT_RECONCILE', 'SHIFT_APPROVE')
+  @ApiOperation({ summary: 'A shift handover sheet and its operator sign-in sessions' })
+  async shiftHandover(@Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.shifts.handover(id), message: 'Success', success: true };
+  }
 
   @Post('shifts')
   @RequireTill({ from: 'body', kind: 'counterId' })

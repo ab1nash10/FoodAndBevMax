@@ -54,6 +54,15 @@ export class CreateUserDto {
 
   @ApiPropertyOptional({
     description:
+      'With an operator role beside an admin role: the one location they work at as an operator (one of their locations).',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsUUID()
+  operatorHospitalId?: string | null;
+
+  @ApiPropertyOptional({
+    description:
       "The operator's access ticks: every one of them they should hold (codes from OPERATOR_ACCESS); left out keeps them.",
     type: [String],
   })

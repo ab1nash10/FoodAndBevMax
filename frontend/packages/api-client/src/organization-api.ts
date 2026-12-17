@@ -110,6 +110,8 @@ import type {
   TransferAcknowledgementListQuery,
   TransferInput,
   TransferListQuery,
+  CounterShiftListItem,
+  ShiftHandover,
   TransferReceiver,
 } from './inventory';
 import type {
@@ -1090,10 +1092,23 @@ export function createOrganizationApi(options: ApiClientOptions) {
       return client.request<ApiResponse<ApiList<Transfer>>>('/transfers', { query });
     },
     /** The location's operators who can be named to acknowledge a transfer. */
-    listTransferReceivers(hospitalId: string) {
+    listTransferReceivers(hospitalId: string, destinationType?: 'COUNTER') {
       return client.request<ApiResponse<TransferReceiver[]>>('/transfers/receivers', {
-        query: { hospitalId },
+        query: { destinationType, hospitalId },
       });
+    },
+    /** Counter shifts at a location that opened between two days (today by default), newest first. */
+    listCounterShifts(query: {
+      counterId?: string;
+      from?: string;
+      hospitalId: string;
+      to?: string;
+    }) {
+      return client.request<ApiResponse<CounterShiftListItem[]>>('/pos/shift-stock', { query });
+    },
+    /** A shift's handover sheet and its operator's sign-in sessions. */
+    getShiftHandover(id: string) {
+      return client.request<ApiResponse<ShiftHandover>>(`/pos/shift-stock/${id}`);
     },
     listTransferAcknowledgements(query?: TransferAcknowledgementListQuery) {
       return client.request<ApiResponse<ApiList<TransferAcknowledgement>>>(

@@ -19,6 +19,7 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { InventoryLocationType } from '@prisma/client';
 import { getActorId, getIpAddress, type RequestContextLike } from '../common/request-context';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { ListTransfersQueryDto } from './dto/list-transfers-query.dto';
@@ -50,8 +51,18 @@ export class TransfersController {
   @Get('receivers')
   @Permissions('TRANSFER_CREATE', 'TRANSFER_VIEW')
   @ApiOperation({ summary: 'Operators of a location who can be named to receive a transfer' })
-  async receivers(@Query('hospitalId', ParseUUIDPipe) hospitalId: string) {
-    return { data: await this.transfers.receivers(hospitalId), message: 'Success', success: true };
+  async receivers(
+    @Query('hospitalId', ParseUUIDPipe) hospitalId: string,
+    @Query('destinationType') destinationType?: string,
+  ) {
+    return {
+      data: await this.transfers.receivers(
+        hospitalId,
+        destinationType === 'COUNTER' ? InventoryLocationType.COUNTER : undefined,
+      ),
+      message: 'Success',
+      success: true,
+    };
   }
 
   @Get(':id')

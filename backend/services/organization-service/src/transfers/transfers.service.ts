@@ -15,7 +15,7 @@ import {
   getPagination,
   toStatusCounts,
 } from '../common/pagination';
-import { holdsPermission, worksAt } from '../common/permission-holders';
+import { holdsPermission, operatesAt, worksAt } from '../common/permission-holders';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { lockRow } from '../common/row-lock';
 import type { ActorContext } from '../common/request-context';
@@ -69,9 +69,9 @@ export class TransfersService {
       deletedAt: null,
       ...(query.destinationId ? { destinationId: query.destinationId } : {}),
       ...(query.destinationType ? { destinationType: { in: query.destinationType } } : {}),
-      ...(query.toRestaurantId
-        ? {
-            AND: [
+      AND: [
+        ...(query.toRestaurantId
+          ? [
               {
                 OR: [
                   {
@@ -84,9 +84,13 @@ export class TransfersService {
                   },
                 ],
               },
-            ],
-          }
-        : {}),
+            ]
+          : []),
+        // POS -> Receive inventory: what was distributed to this operator, or to no one.
+        ...(query.forReceiverId
+          ? [{ OR: [{ receiverId: null }, { receiverId: query.forReceiverId }] }]
+          : []),
+      ],
       ...(query.hospitalId ? { hospitalId: query.hospitalId } : {}),
       ...(query.sourceId ? { sourceId: query.sourceId } : {}),
       ...(query.sourceType ? { sourceType: query.sourceType } : {}),
@@ -147,7 +151,39 @@ export class TransfersService {
       toTransferResponse(await this.findActiveTransfer(id)),
     ]);
 
-    return transfer;
+    return { ...transfer!, shift: await this.counterShiftOf(transfer!) };
+  }
+
+  /**
+   * For the distribution memo: the counter's shift it was received in, or else the one open when
+   * it was sent. Null for any other transfer, and while no shift covers it.
+   */
+  private async counterShiftOf(transfer: {
+    acknowledgedAt: Date | null;
+    destinationId: string;
+    destinationType: InventoryLocationType;
+    transferDate: Date;
+  }) {
+    if (transfer.destinationType !== InventoryLocationType.COUNTER) return null;
+    const at = transfer.acknowledgedAt ?? transfer.transferDate;
+    const shift = await this.prisma.counterShift.findFirst({
+      orderBy: { openedAt: 'desc' },
+      select: { id: true, name: true, openedAt: true, openedBy: true },
+      where: {
+        counterId: transfer.destinationId,
+        openedAt: { lte: at },
+        OR: [{ closedAt: null }, { closedAt: { gte: at } }],
+      },
+    });
+    if (!shift) return null;
+    const [opener] = await this.transfers.findUserNames([shift.openedBy]);
+
+    return {
+      id: shift.id,
+      name: shift.name,
+      openedAt: shift.openedAt,
+      openedByName: opener?.name ?? null,
+    };
   }
 
   /** Adds who raised each transfer (its distributor) and the operator it is for, by name. */
@@ -172,11 +208,11 @@ export class TransfersService {
    * Who can be named to receive stock at a location: its active users (or those with every
    * location) who may acknowledge transfers, through a role or a grant, and are not denied it.
    */
-  async receivers(hospitalId: string) {
+  async receivers(hospitalId: string, destinationType?: InventoryLocationType) {
     return this.prisma.user.findMany({
       orderBy: { name: 'asc' },
       select: { employeeCode: true, id: true, name: true },
-      where: receiversAt(hospitalId),
+      where: receiversAt(hospitalId, destinationType),
     });
   }
 
@@ -189,7 +225,7 @@ export class TransfersService {
         dto.receiverId &&
         !(await tx.user.findFirst({
           select: { id: true },
-          where: { ...receiversAt(dto.hospitalId), id: dto.receiverId },
+          where: { ...receiversAt(dto.hospitalId, dto.destinationType), id: dto.receiverId },
         }))
       ) {
         throw new BadRequestException('Choose an operator of this location who can receive stock');
@@ -776,15 +812,45 @@ async function assertSendable(
   }
 }
 
-/** Users who can be named to receive stock at a location (see TransfersService.receivers). */
-export const receiversAt = (hospitalId: string): Prisma.UserWhereInput => ({
-  AND: [
-    {
-      OR: [
-        ...(worksAt(hospitalId).OR ?? []),
-        { roles: { some: { deletedAt: null, role: { deletedAt: null, locationScope: 'ALL' } } } },
-      ],
-    },
-    holdsPermission('TRANSFER_ACKNOWLEDGE'),
-  ],
-});
+/** The operators stock is distributed to at a counter (Inventory -> Distribute stock). */
+export const POS_OPERATOR_ROLE = 'Restaurant/POS Operator';
+
+/**
+ * Users who can be named to receive stock at a location (see TransfersService.receivers). At a
+ * counter: its location's active POS operators, who receive it on the till.
+ */
+export const receiversAt = (
+  hospitalId: string,
+  destinationType?: InventoryLocationType,
+): Prisma.UserWhereInput =>
+  destinationType === InventoryLocationType.COUNTER
+    ? {
+        AND: [
+          operatesAt(hospitalId),
+          {
+            roles: {
+              some: {
+                deletedAt: null,
+                role: { deletedAt: null, name: POS_OPERATOR_ROLE, status: 'ACTIVE' },
+              },
+            },
+          },
+        ],
+        deletedAt: null,
+        status: 'ACTIVE',
+      }
+    : {
+        AND: [
+          {
+            OR: [
+              ...(worksAt(hospitalId).OR ?? []),
+              {
+                roles: {
+                  some: { deletedAt: null, role: { deletedAt: null, locationScope: 'ALL' } },
+                },
+              },
+            ],
+          },
+          holdsPermission('TRANSFER_ACKNOWLEDGE'),
+        ],
+      };

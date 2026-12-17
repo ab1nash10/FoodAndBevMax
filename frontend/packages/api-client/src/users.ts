@@ -40,11 +40,15 @@ export interface AccessUser {
   employeeCode: string;
   hospitals: Array<{ id: string; name: string }>;
   id: string;
+  /** ISO time of their last use of the portal while signed in; null once they signed out. */
+  lastActiveAt: string | null;
   /** ISO time of their last sign-in; null if they never signed in. */
   lastLoginAt: string | null;
   locationScope: LocationScope | null;
   mobile: string;
   name: string;
+  /** With an operator role beside an admin role: the one location they operate at. */
+  operatorHospitalId: string | null;
   roles: AccessRole[];
   status: UserStatus;
   updatedAt: string;
@@ -66,6 +70,8 @@ export interface AccessUserInput {
   roleId: string;
   /** An isAddOn role held beside roleId; null removes it, left out keeps it. */
   operatorRoleId?: string | null;
+  /** With operatorRoleId beside an admin role: the one location they operate at (one of theirs). */
+  operatorHospitalId?: string | null;
   status?: UserStatus;
 }
 

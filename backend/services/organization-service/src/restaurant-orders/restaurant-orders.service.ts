@@ -25,6 +25,7 @@ import { modeLabels } from '../order-reports/order-report';
 import { erpUnit } from '../reports/erp-journal';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { ActorContext } from '../common/request-context';
+import { operatesAt } from '../common/permission-holders';
 import { boardSchedule } from './board-schedule';
 import type { PushOrderDto } from './dto/push-order.dto';
 
@@ -88,8 +89,8 @@ export const STEWARD_ROLE = 'Delivery Operator';
 
 /** Active users with the steward role at a location (their home one or one assigned). */
 export const stewardsAt = (hospitalId: string): Prisma.UserWhereInput => ({
+  ...operatesAt(hospitalId),
   deletedAt: null,
-  OR: [{ hospitalId }, { assignedHospitals: { some: { deletedAt: null, hospitalId } } }],
   roles: { some: { deletedAt: null, role: { deletedAt: null, name: STEWARD_ROLE } } },
   status: UserStatus.ACTIVE,
 });

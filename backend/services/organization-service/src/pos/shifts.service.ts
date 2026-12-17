@@ -19,6 +19,7 @@ import type {
 } from './dto/shift.dto';
 import { siteBusinessDate } from './pos-pricing';
 import { PosService } from './pos.service';
+import { listShifts, shiftHandover } from './shift-stock';
 import {
   counterStockNow,
   countersWithTill,
@@ -42,6 +43,17 @@ export class ShiftsService {
     private readonly pos: PosService,
     private readonly prisma: PrismaService,
   ) {}
+
+  /** Counter shifts at a location that opened between two site days (today by default), newest first. */
+  async list(query: { counterId?: string; from?: string; hospitalId: string; to?: string }) {
+    const today = siteBusinessDate(new Date());
+    return listShifts(this.prisma, { ...query, from: query.from ?? today, to: query.to ?? today });
+  }
+
+  /** One shift's handover sheet and its operator's sign-in sessions. */
+  async handover(id: string) {
+    return shiftHandover(this.prisma, id);
+  }
 
   async open(dto: OpenShiftDto, context: ActorContext) {
     const counter = await this.pos.findCounter(dto.counterId);

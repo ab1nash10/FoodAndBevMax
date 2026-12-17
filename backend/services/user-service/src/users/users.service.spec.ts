@@ -65,6 +65,7 @@ function userRow(id: string, name: string, userRole: RoleRow | null, hospitalIds
     lastActiveAt: null,
     mobile: `9${String(hospitalIds.length).padStart(9, '0')}`,
     name,
+    operatorHospitalId: null as string | null,
     permissionOverrides: [] as Array<{ granted: boolean; permission: { code: string } }>,
     roles: userRole ? [{ role: userRole }] : [],
     sessionVersion: 0,
@@ -688,6 +689,18 @@ test('disabling a user frees their email and mobile for admins at once: the 8 h 
   assert.equal(disabled?.credentialsLockedUntil, null);
 });
 
+test('a user’s last activity reaches the Access lists; the audit log leaves it out', async () => {
+  const { record, service, users } = usersService();
+  const at = new Date('2026-12-17T09:30:00.000Z');
+  Object.assign(users.get('u-cook')!, { lastActiveAt: at });
+
+  const saved = await service.update('u-cook', { designation: 'Chef' }, admin);
+  assert.deepEqual(saved?.lastActiveAt, at);
+  for (const [entry] of record.mock.calls) {
+    assert.ok(!('lastActiveAt' in Object(entry.newValue)), `${entry.action} logs no activity time`);
+  }
+});
+
 test('assigning locations in bulk is all or nothing, held to each user’s role', async () => {
   const { service, wrote } = usersService();
 
@@ -713,8 +726,16 @@ test('assigning locations in bulk is all or nothing, held to each user’s role'
 });
 
 test('a user holds one role, plus at most one operator role beside an admin-side role', async () => {
-  const create = (roleId: string, operatorRoleId: string | null, hospitalIds = ['h1']) =>
-    usersService().service.create({ ...newUser(roleId, hospitalIds), operatorRoleId }, superAdmin);
+  const create = (
+    roleId: string,
+    operatorRoleId: string | null,
+    hospitalIds = ['h1'],
+    operatorHospitalId: string | undefined = operatorRoleId ? hospitalIds[0] : undefined,
+  ) =>
+    usersService().service.create(
+      { ...newUser(roleId, hospitalIds), operatorHospitalId, operatorRoleId },
+      superAdmin,
+    );
   const names = (user: { roles: Array<{ name: string }> } | undefined) =>
     user?.roles.map(({ name }) => name);
 
@@ -729,6 +750,16 @@ test('a user holds one role, plus at most one operator role beside an admin-side
     both?.roles.map(({ isAddOn }) => isAddOn),
     [false, true],
   );
+  // The operator role works at one location of theirs (the user, 2026-12-17).
+  assert.equal(both?.operatorHospitalId, 'h1');
+  await assert.rejects(
+    create('role-admin', 'role-pos', ['h1', 'h2'], ''),
+    badRequest(/Choose the operator location/),
+  );
+  await assert.rejects(
+    create('role-admin', 'role-pos', ['h1'], 'h2'),
+    badRequest(/must be one of their locations/),
+  );
 
   // Never two operator roles, and only an operator role goes in the operator slot.
   await assert.rejects(create('role-pos', 'role-delivery'), badRequest(/already an operator role/));
@@ -742,7 +773,15 @@ test('an edit adds, keeps or removes the operator role', async () => {
   const names = () => users.get('u-admin')?.roles.map(({ role: held }) => held.name);
   const anil = { hospitalIds: ['h1', 'h2'], roleId: 'role-admin' };
 
-  await service.update('u-admin', { ...anil, operatorRoleId: 'role-delivery' }, superAdmin);
+  await assert.rejects(
+    service.update('u-admin', { ...anil, operatorRoleId: 'role-delivery' }, superAdmin),
+    badRequest(/Choose the operator location/),
+  );
+  await service.update(
+    'u-admin',
+    { ...anil, operatorHospitalId: 'h2', operatorRoleId: 'role-delivery' },
+    superAdmin,
+  );
   assert.deepEqual(names(), ['Admin', 'Delivery Operator']);
 
   // Left out, it stays.
@@ -756,8 +795,11 @@ test('an edit adds, keeps or removes the operator role', async () => {
     badRequest(/already an operator role/),
   );
 
+  assert.equal(users.get('u-admin')?.operatorHospitalId, 'h2');
+
   await service.update('u-admin', { ...anil, operatorRoleId: null }, superAdmin);
   assert.deepEqual(names(), ['Admin']);
+  assert.equal(users.get('u-admin')?.operatorHospitalId, null);
 });
 
 test('the main role comes first, however the roles were stored', async () => {

@@ -276,12 +276,51 @@ export interface Transfer {
   receiverId: string | null;
   receiverName: string | null;
   remarks: string | null;
+  /** To a counter (GET /transfers/:id only): the shift it was received in, or open when sent. */
+  shift?: { id: string; name: string | null; openedAt: string; openedByName: string | null } | null;
   sourceId: string;
   sourceType: InventoryLocationType;
   status: TransferStatus;
   transferDate: string;
   transferNumber: string;
   updatedAt: string;
+}
+
+/** One item of a shift handover sheet (GET /pos/shift-stock/:id), as the user's old app. */
+export interface ShiftStockRow {
+  /** What the sales left: received less total sale, before wastage and return. */
+  closing: number;
+  itemId: string;
+  itemName: string;
+  onlineSale: number;
+  posSale: number;
+  /** Stock carried in from before the shift counts as received. */
+  received: number;
+  returned: number;
+  totalSale: number;
+  wastage: number;
+}
+
+/** A counter shift in Inventory → Counter shifts (GET /pos/shift-stock). */
+export interface CounterShiftListItem {
+  closedAt: string | null;
+  counterId: string;
+  id: string;
+  openedAt: string;
+  operatorId: string;
+  operatorName: string | null;
+  restaurantName: string;
+  /** The operator reviews the handover as they end the shift: set once it ended. */
+  reviewedAt: string | null;
+  reviewedByName: string | null;
+  /** SHIFT-<DDMMYY>-<running number>. */
+  shiftNumber: string;
+}
+
+/** A shift's handover sheet and its operator's sign-in sessions (GET /pos/shift-stock/:id). */
+export interface ShiftHandover extends CounterShiftListItem {
+  rows: ShiftStockRow[];
+  sessions: Array<{ endsAt: string | null; operatorName: string | null; startsAt: string }>;
 }
 
 /** An operator of a location who can be named to receive a transfer (GET /transfers/receivers). */
@@ -327,6 +366,8 @@ export interface TransferListQuery extends ListQuery {
   toDate?: string;
   /** Sent to this restaurant, or to one of its counters. */
   toRestaurantId?: string;
+  /** Named for this operator, or for no one (POS -> Receive inventory). */
+  forReceiverId?: string;
 }
 
 export interface TransferAcknowledgementLine {

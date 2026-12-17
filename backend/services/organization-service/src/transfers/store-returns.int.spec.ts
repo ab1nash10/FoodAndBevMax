@@ -247,6 +247,82 @@ describe.skipIf(!databaseUrl)(
       ]);
     });
 
+    it("stock distributed to a counter goes to one of its location's POS operators", async () => {
+      const posOperator = randomUUID();
+      await h.rawQuery(
+        `INSERT INTO users (id, employee_code, name, mobile, status, hospital_id, updated_at)
+       VALUES ($1::uuid, $2, $3, $4, 'ACTIVE', $5::uuid, now())`,
+        posOperator,
+        `POS-${run}`,
+        `Pos operator ${run}`,
+        `6${String(Date.now()).slice(-8)}${Math.floor(Math.random() * 10)}`,
+        fx.hospitalId,
+      );
+      await h.rawQuery(
+        `INSERT INTO user_roles (id, user_id, role_id, updated_at)
+       SELECT gen_random_uuid(), $1::uuid, id, now() FROM roles WHERE name = 'Restaurant/POS Operator'`,
+        posOperator,
+      );
+      const receivers = (await h.ok(
+        'GET',
+        `/transfers/receivers?hospitalId=${fx.hospitalId}&destinationType=COUNTER`,
+      )) as unknown as Body[];
+      const ids = receivers.map((user) => user.id);
+      expect(ids).toContain(posOperator);
+      expect(ids).not.toContain(operators.receiver);
+      // An operator works at one location (the user, 2026-12-17): one whose operator location is
+      // elsewhere is no operator here, wherever else their login reaches.
+      await h.rawQuery(
+        'UPDATE users SET operator_hospital_id = $1::uuid WHERE id = $2::uuid',
+        randomUUID(),
+        posOperator,
+      );
+      expect(
+        (
+          (await h.ok(
+            'GET',
+            `/transfers/receivers?hospitalId=${fx.hospitalId}&destinationType=COUNTER`,
+          )) as unknown as Body[]
+        ).map((user) => user.id),
+      ).not.toContain(posOperator);
+      await h.rawQuery(
+        'UPDATE users SET operator_hospital_id = $1::uuid WHERE id = $2::uuid',
+        fx.hospitalId,
+        posOperator,
+      );
+
+      const counter = idOf(
+        await h.ok('POST', '/counters', {
+          counterCode: `OC${run}`,
+          counterName: `Operator counter ${run}`,
+          hospitalId: fx.hospitalId,
+          restaurantId: fx.restaurantId,
+        }),
+      );
+      const batch = await stockBatch('OC', 3);
+      const toCounter = { id: counter, type: 'COUNTER' };
+      const notOperator = await transfer(store(), toCounter, batch, 1, {
+        receiverId: operators.receiver,
+      });
+      expect([notOperator.status, notOperator.body.message]).toEqual([
+        400,
+        'Choose an operator of this location who can receive stock',
+      ]);
+      const sent = await transfer(store(), toCounter, batch, 1, { receiverId: posOperator });
+      expect(sent.status).toBe(201);
+      expect(sent.data).toMatchObject({ receiverId: posOperator });
+      // Receive inventory lists it for that operator only.
+      const listed = async (who: string) =>
+        (
+          (await h.ok('GET', `/transfers?destinationId=${counter}&forReceiverId=${who}&limit=100`))
+            .items as Body[]
+        ).map(idOf);
+      expect(await listed(posOperator)).toContain(idOf(sent.data));
+      expect(await listed(operators.other)).not.toContain(idOf(sent.data));
+      // The memo's shift: none open at that counter yet.
+      expect(await h.ok('GET', `/transfers/${idOf(sent.data)}`)).toMatchObject({ shift: null });
+    });
+
     it('a restaurant sends stock back to the store, and the store counts it in', async () => {
       const batch = await stockBatch('RT', 10);
       const out = await h.ok(

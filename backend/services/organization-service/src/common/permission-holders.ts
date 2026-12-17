@@ -34,3 +34,14 @@ export const holdsPermission = (code: string): Prisma.UserWhereInput => ({
 export const worksAt = (hospitalId: string): Prisma.UserWhereInput => ({
   OR: [{ hospitalId }, { assignedHospitals: { some: { deletedAt: null, hospitalId } } }],
 });
+
+/**
+ * Who operates at a location: an operator-only login at its one location; one whose operator role
+ * sits beside an admin role, at its operator location only (the user, 2026-12-17).
+ */
+export const operatesAt = (hospitalId: string): Prisma.UserWhereInput => ({
+  OR: [
+    { operatorHospitalId: hospitalId },
+    { AND: [{ operatorHospitalId: null }, worksAt(hospitalId)] },
+  ],
+});

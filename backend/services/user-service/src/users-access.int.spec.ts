@@ -72,10 +72,12 @@ const userShape = {
   employeeCode: 'string',
   hospitals: [{ id: 'string', name: 'string' }],
   id: 'string',
+  lastActiveAt: null,
   lastLoginAt: null,
   locationScope: 'string',
   mobile: 'string',
   name: 'string',
+  operatorHospitalId: null,
   roles: [
     {
       description: null,
@@ -596,12 +598,29 @@ describe.skipIf(!databaseUrl)(
             ({ id }) => id,
           );
 
-        // A multi-location role with Restaurant/POS Operator beside it: an admin, at both places.
-        const both = await apiUser({
-          hospitalIds: [hA, hB],
-          operatorRoleId: pos.id,
-          roleId: multiRoleId,
-        });
+        // An operator works at one location (the user, 2026-12-17), even beside an admin role.
+        const beside = { hospitalIds: [hA, hB], operatorRoleId: pos.id, roleId: multiRoleId };
+        expect(refused(await api('POST', '/users', newUserBody(beside)))).toEqual([
+          400,
+          'Choose the operator location: a Restaurant/POS Operator works at one location',
+        ]);
+        expect(
+          refused(
+            await api(
+              'POST',
+              '/users',
+              newUserBody({
+                ...beside,
+                operatorHospitalId: '00000000-0000-4000-8000-000000000000',
+              }),
+            ),
+          ),
+        ).toEqual([400, 'The operator location must be one of their locations']);
+
+        // A multi-location role with Restaurant/POS Operator beside it: an admin at both places, an
+        // operator at one.
+        const both = await apiUser({ ...beside, operatorHospitalId: hA });
+        expect(both.operatorHospitalId).toBe(hA);
         expect((both.roles as Body[]).map(({ isAddOn, name }) => [name, isAddOn])).toEqual([
           [`Int Multi ${run}`, false],
           ['Restaurant/POS Operator', true],
@@ -613,6 +632,10 @@ describe.skipIf(!databaseUrl)(
         expect(await idsOf('group=OPERATORS')).toContain(both.id);
         expect(await idsOf('group=OPERATORS')).toContain(onlyPos.id);
         expect(await idsOf('group=ADMINS')).not.toContain(onlyPos.id);
+        // On Operators, only at the location they operate at.
+        expect(await idsOf(`group=OPERATORS&hospitalId=${hA}`)).toContain(both.id);
+        expect(await idsOf(`group=OPERATORS&hospitalId=${hB}`)).not.toContain(both.id);
+        expect(await idsOf(`group=ADMINS&hospitalId=${hB}`)).toContain(both.id);
 
         // Never two operator roles.
         expect(
@@ -645,11 +668,16 @@ describe.skipIf(!databaseUrl)(
           roleId: multiRoleId,
         });
         expect((back.roles as Body[]).map(({ name }) => name)).toEqual([`Int Multi ${run}`]);
+        expect(back.operatorHospitalId).toBeNull();
         expect(await idsOf('group=OPERATORS')).not.toContain(both.id);
 
         // Added from the Operators screen with only the operator role: the same account, its admin
         // role and locations untouched, now on both screens; None there takes it off again.
-        const added = await ok('PUT', `/users/${String(both.id)}`, { operatorRoleId: delivery.id });
+        const added = await ok('PUT', `/users/${String(both.id)}`, {
+          operatorHospitalId: hB,
+          operatorRoleId: delivery.id,
+        });
+        expect(added.operatorHospitalId).toBe(hB);
         expect((added.roles as Body[]).map(({ name }) => name)).toEqual([
           `Int Multi ${run}`,
           'Delivery Operator',

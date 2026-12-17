@@ -892,6 +892,36 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     const twice = await api('PATCH', `/pos/orders/${idOf(created.data)}/cancel`, { reason: 'x' });
     expect(twice.status).toBe(409);
 
+    // Counter shifts (the user's old app, 2026-12-17): the list numbers each shift; its handover
+    // counts the 5 carried in from before the shift as received, 2 sold and cancelled, 1 comp.
+    const listed = firstOf(
+      (
+        (await ok('GET', `/pos/shift-stock?hospitalId=${fx.hospitalId}`)) as unknown as Body[]
+      ).filter((shift) => shift.id === idOf(till)),
+    );
+    expect(String(listed.shiftNumber)).toMatch(/^SHIFT-\d{6}-\d{4,}$/);
+    expect(listed).toMatchObject({ closedAt: null, reviewedAt: null, reviewedByName: null });
+    const report = await ok('GET', `/pos/shift-stock/${idOf(till)}`);
+    expect(report.shiftNumber).toBe(listed.shiftNumber);
+    expect(
+      firstOf((report.rows as Body[]).filter((row) => row.itemId === fx.mrpItemId)),
+    ).toMatchObject({
+      closing: 4,
+      itemId: fx.mrpItemId,
+      onlineSale: 0,
+      posSale: 1,
+      received: 5,
+      returned: 0,
+      totalSale: 1,
+      wastage: 0,
+    });
+    // The operator opened the shift signed in, and has not signed out since.
+    expect(report.sessions).toEqual([
+      expect.objectContaining({ endsAt: null, startsAt: listed.openedAt }),
+    ]);
+    // A transfer to the counter now names the shift it was received in, for its memo.
+    expect(await ok('GET', `/transfers/${idOf(transfer)}`)).toMatchObject({ shift: null });
+
     expect(await ok('GET', `/pos/summary?counterId=${counterId}`)).toMatchObject({
       bills: 0,
       cancelled: { amount: 117, count: 1 },
