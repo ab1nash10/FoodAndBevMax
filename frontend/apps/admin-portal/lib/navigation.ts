@@ -8,9 +8,9 @@ import {
   Boxes,
   Building2,
   ChefHat,
+  ClipboardList,
   FileInput,
   FileWarning,
-  CookingPot,
   CreditCard,
   FileSpreadsheet,
   Gauge,
@@ -37,7 +37,7 @@ import {
   ShieldCheck,
   Store,
   Sun,
-  Tablet,
+  Truck,
   Tags,
   UserCog,
   Utensils,
@@ -59,7 +59,6 @@ export type NavGroupLabel =
   | 'Access'
   | 'Inventory'
   | 'Item & menu'
-  | 'Kitchen'
   | 'Logs'
   | 'Organization'
   | 'Dashboard'
@@ -293,6 +292,14 @@ export const navigationGroups: NavGroup[] = [
         label: 'Receive inventory',
         permissions: ['COUNTER_STOCK_RECEIVE'],
       },
+      {
+        // A steward's own room orders, marked delivered at the bed: the Delivery Operator role's
+        // phone screen. By role, not permission: admins hold ORDER_DELIVER too (they hold all).
+        href: '/deliveries',
+        icon: BedDouble,
+        label: 'My deliveries',
+        permissions: ['role:Delivery Operator'],
+      },
     ],
     label: 'POS',
     section: 'Operations',
@@ -364,43 +371,36 @@ export const navigationGroups: NavGroup[] = [
         label: 'Count returns',
         permissions: ['GRN_POST'],
       },
-    ],
-    label: 'Inventory',
-    section: 'Operations',
-  },
-  {
-    icon: ChefHat,
-    items: [
+      // Ready-made stock, as in the user's old app (2026-12-17; the kitchen screens are gone): Add
+      // stock into the pool, distribute it to a counter's operator, and each shift's handover.
       {
-        href: '/kitchen/tablet',
-        icon: Tablet,
-        label: 'Kitchen tablet',
-        permissions: ['KITCHEN_PRODUCTION_CREATE'],
-      },
-      {
-        badge: 'productions',
-        href: '/kitchen/productions',
-        icon: CookingPot,
-        label: 'Kitchen production',
-        permissions: ['KITCHEN_PRODUCTION_VIEW'],
-        record: 'id',
-      },
-      {
-        href: '/kitchen/stock',
+        href: '/inventory/stock',
         icon: ChefHat,
-        label: 'Kitchen stock',
+        label: 'Inventory stock',
         permissions: ['KITCHEN_STOCK_VIEW'],
       },
       {
-        // A steward's own room orders, marked delivered at the bed: the Delivery Operator role's
-        // phone screen. By role, not permission: admins hold ORDER_DELIVER too (they hold all).
-        href: '/deliveries',
-        icon: BedDouble,
-        label: 'My deliveries',
-        permissions: ['role:Delivery Operator'],
+        href: '/inventory/distribute',
+        icon: Truck,
+        label: 'Distribute stock',
+        permissions: ['KITCHEN_TRANSFER_CREATE', 'KITCHEN_TRANSFER_VIEW'],
+      },
+      {
+        // Every counter's stock at the location (the till's POS → Counter stock shows one).
+        href: '/inventory/counter-stock',
+        icon: Store,
+        label: 'Counter stock',
+        permissions: ['COUNTER_STOCK_VIEW'],
+      },
+      {
+        // The old app's Counter shifts: shift numbers, login sessions and handover sheets.
+        href: '/inventory/counter-shifts',
+        icon: ClipboardList,
+        label: 'Counter shifts',
+        permissions: ['STOCK_VIEW', 'SHIFT_RECONCILE', 'SHIFT_APPROVE'],
       },
     ],
-    label: 'Kitchen',
+    label: 'Inventory',
     section: 'Operations',
   },
   {
@@ -503,12 +503,6 @@ export const subRoutes: SubRoute[] = [
       'RESTAURANT_TRANSFER_RECEIVE',
       'GRN_POST',
     ],
-  },
-  {
-    label: 'New production',
-    parent: '/kitchen/productions',
-    pattern: '/kitchen/productions/new',
-    permissions: ['KITCHEN_PRODUCTION_CREATE'],
   },
   {
     label: 'New location',

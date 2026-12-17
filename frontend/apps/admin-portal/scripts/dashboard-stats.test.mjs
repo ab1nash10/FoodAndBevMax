@@ -326,7 +326,8 @@ assert.deepEqual(
 );
 assert.match(cards[0].title, /18% faster than the previous week/);
 assert.match(cards[1].title, /Main Kitchen, Max Saket wasted 8\.0% on Tuesday/);
-assert.equal(cards[1].href, '/kitchen/productions?view=POSTED&kitchen=k1');
+// The kitchen screens are gone (the user, 2026-12-17): ready-made stock lives on Inventory stock.
+assert.equal(cards[1].href, '/inventory/stock');
 assert.match(cards[2].title, /Bad Farms: 10% of quantity rejected/);
 assert.equal(insights({ period: 7 }).length, 0, 'no data, no cards');
 const quiet = insights({

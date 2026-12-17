@@ -66,23 +66,6 @@ const firstViews: Record<string, FirstView> = {
       queryKey: queryKeys.transfers(1, '', hospitalId, '', '', '', '', '', '', 'desc'),
     };
   },
-  '/kitchen/productions': (scopedHospitalId) => {
-    const hospitalId = scopedHospitalId ?? '';
-
-    return {
-      queryFn: async () =>
-        (
-          await organizationApi.listKitchenProductions({
-            hospitalId,
-            limit: listLimit,
-            page: 1,
-            sortBy: 'createdAt',
-            sortOrder: 'desc',
-          })
-        ).data,
-      queryKey: queryKeys.kitchenProductions(1, '', hospitalId, '', '', 'desc'),
-    };
-  },
   '/masters/employees': (scopedHospitalId) => ({
     queryFn: async () =>
       (

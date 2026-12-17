@@ -105,6 +105,11 @@ const nextConfig: NextConfig = {
       ...(
         [
           ['/kitchen/deliveries', '/pos/orders?view=room'],
+          // Ready-made stock went to Inventory (the user, 2026-12-17).
+          ['/kitchen/productions', '/inventory/stock'],
+          ['/kitchen/productions/new', '/inventory/stock'],
+          ['/kitchen/stock', '/inventory/stock'],
+          ['/kitchen/tablet', '/inventory/stock'],
           ['/masters/companies', '/masters/hospitals'],
           ['/masters/companies/new', '/masters/hospitals/new'],
           ['/masters/counters', '/masters/pos'],

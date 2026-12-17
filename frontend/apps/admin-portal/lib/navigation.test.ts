@@ -44,6 +44,28 @@ test('My deliveries is a steward’s own screen; room deliveries sit beside the 
   expect(canOpenPath('/kitchen/deliveries', admin)).toBe(false);
 });
 
+test('ready-made stock is Inventory stock, Distribute stock and Counter shifts; no Kitchen screens (the user, 2026-12-17)', () => {
+  const group = (label: string) =>
+    navigationGroups.find((entry) => entry.label === label)?.items.map((page) => page.href);
+
+  expect(navigationGroups.map((entry) => entry.label)).not.toContain('Kitchen');
+  expect(group('Inventory')).toEqual(
+    expect.arrayContaining([
+      '/inventory/stock',
+      '/inventory/distribute',
+      '/inventory/counter-stock',
+      '/inventory/counter-shifts',
+    ]),
+  );
+  expect(
+    navigationGroups
+      .flatMap((entry) => entry.items)
+      .filter((page) => page.href.startsWith('/kitchen')),
+  ).toEqual([]);
+  // A steward's screen is no inventory screen: it sits with the POS, beside the room orders.
+  expect(group('POS')).toContain('/deliveries');
+});
+
 test('Reconciliation is for whoever gives shift reasons, Approvals for the Supervisor', () => {
   const admin = holding('SHIFT_RECONCILE', 'POS_ORDER_VIEW', 'TRANSFER_VIEW');
   const supervisor = holding('SHIFT_APPROVE', 'COUNTER_VIEW', 'RESTAURANT_VIEW');
@@ -95,6 +117,10 @@ test('moved screens forward from their old addresses to a screen that opens', as
     '/masters/companies': '/masters/hospitals',
     '/masters/companies/new': '/masters/hospitals/new',
     '/kitchen/deliveries': '/pos/orders?view=room',
+    '/kitchen/productions': '/inventory/stock',
+    '/kitchen/productions/new': '/inventory/stock',
+    '/kitchen/stock': '/inventory/stock',
+    '/kitchen/tablet': '/inventory/stock',
     '/masters/counters': '/masters/pos',
     '/masters/counters/new': '/masters/pos',
     '/masters/kitchen-items': '/masters/item-mapping?tab=kitchen',

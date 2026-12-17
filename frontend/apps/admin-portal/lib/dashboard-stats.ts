@@ -747,15 +747,15 @@ export function insights(input: {
   if (wastage?.worstKitchenDay) {
     const day = wastage.worstKitchenDay;
     candidates.push({
-      cta: 'Open production',
-      href: `/kitchen/productions?view=POSTED&kitchen=${day.kitchenId}`,
+      cta: 'Open inventory stock',
+      href: '/inventory/stock',
       title: `${day.kitchenName}, ${day.hospitalName} wasted ${day.percent.toFixed(1)}% on ${weekdayLong.format(day.when)} — above the ${WASTAGE_LIMIT}% limit`,
       tone: 'warning',
     });
   } else if (wastage && wastage.avgPercent !== null) {
     candidates.push({
-      cta: 'Open production',
-      href: '/kitchen/productions?view=POSTED',
+      cta: 'Open inventory stock',
+      href: '/inventory/stock',
       title: `Kitchen wastage stayed within the ${WASTAGE_LIMIT}% limit this ${word}`,
       tone: 'good',
     });

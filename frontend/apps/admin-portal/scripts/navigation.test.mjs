@@ -76,11 +76,11 @@ assert.equal(
 );
 assert.equal(
   show(
-    getBreadcrumbTrail('/kitchen/productions', params(`id=${id}&view=DRAFT`), all, {
-      [id]: 'PRD000123',
+    getBreadcrumbTrail('/pos/history', params(`id=${id}&view=PAID`), all, {
+      [id]: 'BILL000123',
     }),
   ),
-  '[Kitchen] › Kitchen production(/kitchen/productions) › PRD000123',
+  '[POS] › Bill history(/pos/history) › BILL000123',
 );
 assert.equal(
   show(getBreadcrumbTrail('/masters/items', params(`id=${id}`), all, { [id]: 'Masala chai' })),
@@ -94,7 +94,7 @@ assert.equal(
 );
 
 // A record crumb on a list is the current crumb: a placeholder until named, then the label.
-const loading = getBreadcrumbTrail('/kitchen/productions', params(`id=${id}`), all);
+const loading = getBreadcrumbTrail('/masters/items', params(`id=${id}`), all);
 assert.deepEqual(loading.at(-1), { current: true, label: '', loading: true });
 // ?id= on a page without a detail view is ignored; ?q= never adds a crumb.
 assert.equal(
@@ -125,10 +125,7 @@ assert.equal(
   '[Inventory] › Transfers(/inventory/transfers) › Details',
 );
 // A trailing slash is the same page.
-assert.equal(
-  show(getBreadcrumbTrail('/kitchen/productions/', null, all)),
-  '[Kitchen] › Kitchen production',
-);
+assert.equal(show(getBreadcrumbTrail('/masters/items/', null, all)), '[Item & menu] › Items');
 
 // Without permission a page crumb is plain text, and so is a named record on it.
 assert.equal(
@@ -137,10 +134,10 @@ assert.equal(
   ),
   '[Inventory] › Transfers › TRF0043 › Acknowledge',
 );
-const onlyProductions = (permission) => [permission].flat().includes('KITCHEN_PRODUCTION_VIEW');
+const onlyItems = (permission) => [permission].flat().includes('ITEM_VIEW');
 assert.equal(
-  show(getBreadcrumbTrail('/kitchen/productions/new', null, onlyProductions)),
-  '[Kitchen] › Kitchen production(/kitchen/productions) › New production',
+  show(getBreadcrumbTrail('/masters/items/new', null, onlyItems)),
+  '[Item & menu] › Items(/masters/items) › New item',
 );
 assert.equal(
   show(getBreadcrumbTrail('/masters/stores/abc/def', null, none)),
@@ -185,7 +182,7 @@ assert.equal(getActiveNavHref('/roles'), '/users');
 assert.equal(getActiveNavHref('/nope'), null);
 
 // Record and location links.
-assert.equal(recordHref('/kitchen/productions', { id }), `/kitchen/productions?id=${id}`);
+assert.equal(recordHref('/masters/items', { id }), `/masters/items?id=${id}`);
 assert.equal(recordHref('/masters/stores', { id, name: 'Main Store' }), '/masters/stores');
 assert.equal(recordHref('/masters/stores', {}), '/masters/stores');
 assert.equal(locationHref('STORE', 'STR0001'), '/masters/stores');
@@ -193,8 +190,8 @@ assert.equal(locationHref('RESTAURANT', 'RST0001'), '/masters/restaurants');
 assert.equal(locationHref('COUNTER', 'C1'), null);
 
 // Permission checks by path, with query strings and sub-routes.
-assert.equal(canOpenPath('/kitchen/productions?view=DRAFT', onlyProductions), true);
-assert.equal(canOpenPath('/kitchen/productions/new', onlyProductions), false);
+assert.equal(canOpenPath('/masters/items?view=ACTIVE', onlyItems), true);
+assert.equal(canOpenPath('/masters/items/new', onlyItems), false);
 assert.equal(canOpenPath(`/masters/restaurants/${id}/edit`, none), false);
 // The shell sends users to /forbidden on these answers, so they must match the API: the
 // acknowledge page reads a transfer like the list (TRANSFER_VIEW or KITCHEN_TRANSFER_VIEW).

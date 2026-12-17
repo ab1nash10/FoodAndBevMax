@@ -130,12 +130,6 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
     });
   }
 
-  await test.step('kitchen/tablet opens', async () => {
-    await page.goto('kitchen/tablet');
-    // Titled with the kitchen's name, so the prompt above it is what is checked.
-    await expect.soft(page.getByText('What did you make?')).toBeVisible();
-  });
-
   await test.step('bill an item and find it on the board and in the history', async () => {
     await page.goto('pos/billing');
     // The till opens once a shift is started; one this test starts, it ends again below.

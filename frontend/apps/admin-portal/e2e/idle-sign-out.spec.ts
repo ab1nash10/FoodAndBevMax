@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 /**
- * 8 hours without activity signs a screen out (the user, 2026-11-23); the POS till is exempt
- * (covered in components/auth-provider.test.tsx). Made-up tokens: a real sign-in here would end
+ * 8 hours without activity signs a screen out (the user, 2026-11-23), the POS till too since
+ * 2026-12-16 (covered in components/auth-provider.test.tsx). Made-up tokens: a real sign-in here would end
  * the session the other specs hold (one browser per user), and the sign-out call is answered here.
  */
 test.use({ storageState: { cookies: [], origins: [] } });
