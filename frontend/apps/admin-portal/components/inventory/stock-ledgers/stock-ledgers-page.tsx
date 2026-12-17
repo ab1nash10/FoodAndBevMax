@@ -133,7 +133,7 @@ const referenceLabels: Partial<Record<StockReferenceType, string>> = {
 const referencePages: Partial<
   Record<NonNullable<StockLedger['referenceDocument']>['type'], string>
 > = {
-  KITCHEN_PRODUCTION: '/kitchen/productions',
+  KITCHEN_PRODUCTION: '/inventory/stock',
   ORDER: '/pos/history',
   TRANSFER: '/inventory/transfers',
 };

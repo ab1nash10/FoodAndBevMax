@@ -202,12 +202,17 @@ export function OperatorsPageClient() {
               key: 'type',
             },
             {
-              cell: (operator) =>
-                operator.hospitals.length ? (
-                  operator.hospitals.map((hospital) => hospital.name).join(', ')
-                ) : (
-                  <Badge variant="warning">None assigned</Badge>
-                ),
+              // An admin who is also an operator operates at one location of theirs (2026-12-17).
+              cell: (operator) => {
+                const at = operator.hospitals.filter(
+                  (hospital) => hospital.id === operator.operatorHospitalId,
+                );
+                const shown = (at.length ? at : operator.hospitals)
+                  .map((hospital) => hospital.name)
+                  .join(', ');
+
+                return shown || <Badge variant="warning">None assigned</Badge>;
+              },
               cellClassName: 'text-ds-text-2',
               header: 'Location',
               key: 'location',
@@ -236,13 +241,13 @@ export function OperatorsPageClient() {
             },
             {
               cell: (operator) =>
-                operator.lastLoginAt ? (
-                  <DateTimeCell value={operator.lastLoginAt} />
+                operator.lastActiveAt ? (
+                  <DateTimeCell value={operator.lastActiveAt} />
                 ) : (
-                  <span className="text-ds-muted">Never</span>
+                  <span className="text-ds-muted">Signed out</span>
                 ),
-              header: 'Last login at',
-              key: 'lastLogin',
+              header: 'Last active',
+              key: 'lastActive',
             },
             {
               align: 'end',

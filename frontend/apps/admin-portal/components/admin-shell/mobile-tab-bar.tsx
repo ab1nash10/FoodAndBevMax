@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  ChefHat,
-  LayoutGrid,
-  MoreHorizontal,
-  Package,
-  Receipt,
-  type LucideIcon,
-} from 'lucide-react';
+import { LayoutGrid, MoreHorizontal, Package, Receipt, type LucideIcon } from 'lucide-react';
 import Link, { useLinkStatus } from 'next/link';
 import { getActiveNavHref } from '@/lib/navigation';
 import { usePrefetchOnIntent } from '@/lib/prefetch';
@@ -38,7 +31,6 @@ const tabs: Array<{ group: string; icon: LucideIcon; label: string }> = [
   { group: 'Dashboard', icon: LayoutGrid, label: 'Today' },
   { group: 'POS', icon: Receipt, label: 'POS' },
   { group: 'Inventory', icon: Package, label: 'Inventory' },
-  { group: 'Kitchen', icon: ChefHat, label: 'Kitchen' },
 ];
 
 /**

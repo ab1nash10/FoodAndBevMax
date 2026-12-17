@@ -148,6 +148,50 @@ export function UserDialog({
     user?.hospitals.find((hospital) => hospital.id === id)?.name ??
     id;
 
+  // The one location an operator role beside an admin role works at (the user, 2026-12-17): one
+  // of their locations, or any for an all-locations role. With only one to pick, it is that one.
+  const [operatorHospitalId, setOperatorHospitalId] = useState(
+    () => user?.operatorHospitalId ?? '',
+  );
+  const operatorPlaces = alsoAdmin
+    ? target.locationScope === 'ALL'
+      ? hospitals.map((hospital) => ({ id: hospital.id, name: hospital.hospitalName }))
+      : target.hospitals
+    : scope === 'ALL'
+      ? hospitals.map((hospital) => ({ id: hospital.id, name: hospital.hospitalName }))
+      : (homeId ? [homeId, ...accessIds.filter((id) => id !== homeId)] : accessIds).map((id) => ({
+          id,
+          name: nameOf(id),
+        }));
+  const operatorLocation = operatorPlaces.some((place) => place.id === operatorHospitalId)
+    ? operatorHospitalId
+    : operatorPlaces.length === 1
+      ? operatorPlaces[0]!.id
+      : '';
+  const operatorLocationField = (
+    <Field label="Operator location" name="operatorHospitalId" required>
+      <Select
+        id="operatorHospitalId"
+        onChange={(event) => setOperatorHospitalId(event.target.value)}
+        value={operatorLocation}
+      >
+        <option value="">Select the operator location</option>
+        {operatorPlaces.map((place) => (
+          <option key={place.id} value={place.id}>
+            {place.name}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
+  const needsOperatorLocation = () => {
+    showToast({
+      description: 'An operator works at one location: choose where they work as an operator.',
+      title: 'Choose the operator location',
+      variant: 'error',
+    });
+  };
+
   const notSaved = (error: unknown) =>
     showToast({
       description: getApiErrorMessage(error),
@@ -185,6 +229,7 @@ export function UserDialog({
       }
 
       setLinked(found);
+      setOperatorHospitalId(found.operatorHospitalId ?? found.defaultLocationId ?? '');
       setAccess(found.access);
       setTicked(false);
       update(
@@ -259,8 +304,14 @@ export function UserDialog({
         return;
       }
 
+      if (values.operatorRoleId && !operatorLocation) {
+        needsOperatorLocation();
+        return;
+      }
+
       saveMutation.mutate({
         ...(ticked && values.operatorRoleId ? { access } : {}),
+        operatorHospitalId: values.operatorRoleId ? operatorLocation : null,
         operatorRoleId: values.operatorRoleId || null,
       });
       return;
@@ -313,6 +364,12 @@ export function UserDialog({
       return;
     }
 
+    const besideAdmin = operatorRoles.length > 0 && offersOperatorRole && values.operatorRoleId;
+    if (besideAdmin && !operatorLocation) {
+      needsOperatorLocation();
+      return;
+    }
+
     // No avatarUrl: the field was removed from this dialog, and leaving it out means an edit
     // keeps whatever avatar a user already has.
     const payload: AccessUserInput = {
@@ -326,6 +383,9 @@ export function UserDialog({
       // Not offered (an operator role chosen as the main role): any held beside it comes off.
       operatorRoleId: operatorRoles.length
         ? (offersOperatorRole && values.operatorRoleId) || null
+        : undefined,
+      operatorHospitalId: operatorRoles.length
+        ? (besideAdmin && operatorLocation) || null
         : undefined,
       roleId: values.roleId,
       status: values.isActive ? 'ACTIVE' : 'DISABLED',
@@ -408,9 +468,12 @@ export function UserDialog({
                 </Select>
               </Field>
               {values.operatorRoleId ? (
-                <p className="text-xs text-ds-muted">
-                  One sign-in: these ticks apply to their admin work too.
-                </p>
+                <>
+                  {operatorLocationField}
+                  <p className="text-xs text-ds-muted">
+                    One sign-in: these ticks apply to their admin work too.
+                  </p>
+                </>
               ) : null}
             </>
           ) : (
@@ -536,6 +599,7 @@ export function UserDialog({
                   </Select>
                 </Field>
               ) : null}
+              {offersOperatorRole && values.operatorRoleId ? operatorLocationField : null}
 
               {/* Required for an all-locations role; otherwise the first assigned location is the default. */}
               <Field label="Default location" name="location" required={scope === 'ALL'}>

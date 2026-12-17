@@ -62,9 +62,7 @@ export function TrendsRow({ stats }: Readonly<{ stats: DashboardStats }>) {
             subtitle={
               <>
                 Average{' '}
-                <InlineLink href="/kitchen/productions?view=POSTED">
-                  {formatPercent(wastage.avgPercent)}
-                </InlineLink>{' '}
+                <InlineLink href="/inventory/stock">{formatPercent(wastage.avgPercent)}</InlineLink>{' '}
                 · limit {WASTAGE_LIMIT}%
               </>
             }
@@ -82,10 +80,7 @@ export function TrendsRow({ stats }: Readonly<{ stats: DashboardStats }>) {
               {wastage.highest ? (
                 <>
                   Highest:{' '}
-                  <RecordLink
-                    className="font-bold text-ds-text"
-                    href={recordHref('/kitchen/productions', { id: wastage.highest.productionId })}
-                  >
+                  <RecordLink className="font-bold text-ds-text" href={'/inventory/stock'}>
                     {wastage.highest.itemName}
                   </RecordLink>{' '}
                   · {formatPercent(wastage.highest.percent)} on{' '}

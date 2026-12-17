@@ -45,6 +45,7 @@ const admin = role('r-admin', 'Admin', false);
 const operator = (patch: Partial<AccessUser>): AccessUser => ({
   access: [],
   avatarUrl: null,
+  operatorHospitalId: null,
   createdAt: '2026-10-01T00:00:00Z',
   credentialsLockedUntil: null,
   defaultLocationId: 'h-ppg',
@@ -53,6 +54,7 @@ const operator = (patch: Partial<AccessUser>): AccessUser => ({
   employeeCode: '8569',
   hospitals: [{ id: 'h-ppg', name: 'Patparganj' }],
   id: 'u-anu',
+  lastActiveAt: '2026-12-17T09:30:00Z',
   lastLoginAt: '2026-11-18T10:20:32Z',
   locationScope: 'SINGLE',
   mobile: '6006625862',
@@ -67,6 +69,7 @@ const monika = operator({
   email: 'monika@max.in',
   employeeCode: '7615',
   id: 'u-monika',
+  lastActiveAt: null,
   lastLoginAt: null,
   mobile: '7651904472',
   name: 'Monika Kesarwani',
@@ -101,19 +104,21 @@ describe('Operators', () => {
       'Type',
       'Location',
       'Status',
-      'Last login at',
+      'Last active',
       'Actions',
     ]);
     const anuRow = within(row('Anu Bala'));
     for (const text of ['anu@max.in', '6006625862', '8569', 'Delivery Operator', 'Patparganj']) {
       expect(anuRow.getByText(text)).toBeInTheDocument();
     }
-    expect(anuRow.getByText('18 Nov 2026')).toBeInTheDocument();
+    expect(anuRow.queryByText('18 Nov 2026')).not.toBeInTheDocument();
     expect(anuRow.getByRole('img', { name: 'Active' })).toBeInTheDocument();
     const monikaRow = within(row('Monika Kesarwani'));
     expect(monikaRow.getByText('Restaurant/POS Operator')).toBeInTheDocument();
     expect(monikaRow.getByRole('img', { name: 'Disabled' })).toBeInTheDocument();
-    expect(monikaRow.getByText('Never')).toBeInTheDocument();
+    // Their last use of the portal while signed in; none once they signed out.
+    expect(anuRow.getByText('17 Dec 2026')).toBeInTheDocument();
+    expect(monikaRow.getByText('Signed out')).toBeInTheDocument();
     expect(lastListQuery()).toMatchObject({ group: 'OPERATORS', hospitalId: 'h-ppg', page: 1 });
   });
 
@@ -121,8 +126,13 @@ describe('Operators', () => {
     userApi.listUsers.mockImplementation(() =>
       page([
         operator({
+          hospitals: [
+            { id: 'h-ppg', name: 'Patparganj' },
+            { id: 'h-smart', name: 'Smart' },
+          ],
           id: 'u-ravi',
           name: 'Ravi Mehta',
+          operatorHospitalId: 'h-smart',
           roles: [admin, { ...cashier, isAddOn: true }],
         }),
       ]),
@@ -133,6 +143,9 @@ describe('Operators', () => {
     const ravi = within(row('Ravi Mehta'));
     expect(ravi.getByText('Restaurant/POS Operator')).toBeInTheDocument();
     expect(ravi.getByText('Also Admin')).toBeInTheDocument();
+    // An admin at two locations, an operator at one (the user, 2026-12-17).
+    expect(ravi.getByText('Smart')).toBeInTheDocument();
+    expect(ravi.queryByText(/Patparganj/)).toBeNull();
   });
 
   it('filters by type: only the operator types are offered', async () => {

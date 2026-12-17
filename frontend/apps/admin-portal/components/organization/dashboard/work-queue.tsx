@@ -103,14 +103,14 @@ const kindAbbr: Record<TaskKind, string> = { grn: 'GRN', production: 'PRD', tran
 
 const taskListHref: Record<TaskKind, string> = {
   grn: '/inventory/erp-grns',
-  production: '/kitchen/productions',
+  production: '/inventory/stock',
   transfer: '/inventory/transfers',
 };
 
 // The list filtered to the same queue the tasks count.
 const taskQueueHref: Record<TaskKind, string> = {
   grn: '/inventory/erp-grns?view=PENDING',
-  production: '/kitchen/productions?view=DRAFT',
+  production: '/inventory/stock',
   transfer: pendingHref,
 };
 

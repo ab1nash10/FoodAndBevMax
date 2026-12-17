@@ -65,6 +65,7 @@ const kitchenOperator: AccessRole = {
 const person = (patch: Partial<AccessUser>): AccessUser => ({
   access: [],
   avatarUrl: null,
+  operatorHospitalId: null,
   createdAt: '2026-10-01T00:00:00Z',
   credentialsLockedUntil: null,
   defaultLocationId: 'h-ppg',
@@ -73,6 +74,7 @@ const person = (patch: Partial<AccessUser>): AccessUser => ({
   employeeCode: 'E100',
   hospitals: [{ id: 'h-ppg', name: 'Patparganj' }],
   id: 'u-asha',
+  lastActiveAt: '2026-12-17T09:30:00Z',
   lastLoginAt: null,
   locationScope: 'MULTI',
   mobile: '9800000001',
@@ -97,6 +99,7 @@ const meena = person({
   email: null,
   hospitals: [],
   id: 'u-meena',
+  lastActiveAt: null,
   mobile: '9800000003',
   name: 'Meena Das',
   status: 'DISABLED',
@@ -153,6 +156,9 @@ describe('Admins', () => {
     expect(within(row('Meena Das')).getByText('9800000003')).toBeInTheDocument();
     expect(within(row('Meena Das')).getByText('None assigned')).toBeInTheDocument();
     expect(within(row('Meena Das')).getByText('disabled')).toBeInTheDocument();
+    // Their last use of the portal while signed in; none once they signed out.
+    expect(ashaRow.getByText('17 Dec 2026')).toBeInTheDocument();
+    expect(within(row('Meena Das')).getByText('Signed out')).toBeInTheDocument();
     expect(lastListQuery()).toMatchObject({
       group: 'ADMINS',
       hospitalId: 'h-ppg',

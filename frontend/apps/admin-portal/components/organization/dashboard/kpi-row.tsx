@@ -228,7 +228,7 @@ export function NewKpiRow({ stats }: Readonly<{ stats: DashboardStats }>) {
                 ? `${lastProduction.productionNumber} posted on ${dayMonthFormatter.format(new Date(lastProduction.productionDate))}`
                 : 'No production posted yet'
             }
-            href="/kitchen/productions?view=POSTED"
+            href="/inventory/stock"
             icon={ChefHat}
             label="Kitchen production"
             error={stats.productions.isError}
@@ -373,7 +373,7 @@ export function KpiRow({ stats }: Readonly<{ stats: DashboardStats }>) {
               ? `Target ${WASTAGE_LIMIT}% or less across ${plural(wastage.kitchens, 'kitchen')}`
               : `Target ${WASTAGE_LIMIT}% or less · nothing posted in this period`
           }
-          href="/kitchen/productions?view=POSTED"
+          href="/inventory/stock"
           icon={Scale}
           label="Kitchen wastage"
           error={stats.productions.isError}

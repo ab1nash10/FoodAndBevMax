@@ -68,12 +68,12 @@ export const createCommands: Array<Command & { permissions: string[] }> = [
     tone: 'stores',
   },
   {
-    abbr: '+P',
-    hint: 'Record produced and wasted quantity',
-    href: '/kitchen/productions/new',
-    keys: 'N P',
-    label: 'New kitchen production',
-    permissions: routePermissions('/kitchen/productions/new'),
+    abbr: 'DS',
+    hint: 'Send ready-made stock to a counter operator',
+    href: '/inventory/distribute',
+    keys: 'N D',
+    label: 'Distribute stock',
+    permissions: routePermissions('/inventory/distribute'),
     tone: 'kitchens',
   },
 ];
@@ -81,8 +81,8 @@ export const createCommands: Array<Command & { permissions: string[] }> = [
 /** Two-key shortcuts: N then a letter creates, G then a letter goes to a page. */
 const sequences: Record<'g' | 'n', Record<string, string>> = {
   // Go-to order is the order the palette lists them in.
-  g: { d: '/dashboard', t: '/inventory/transfers', i: '/masters/items', p: '/kitchen/productions' },
-  n: { g: '/inventory/erp-grns', p: '/kitchen/productions/new', t: '/inventory/transfers/new' },
+  g: { d: '/dashboard', t: '/inventory/transfers', i: '/masters/items', p: '/inventory/stock' },
+  n: { d: '/inventory/distribute', g: '/inventory/erp-grns', t: '/inventory/transfers/new' },
 };
 const goToKeys = Object.fromEntries(
   Object.entries(sequences.g).map(([letter, href]) => [href, `G ${letter.toUpperCase()}`]),
@@ -161,7 +161,6 @@ function useRecordSearch(term: string): { isFetching: boolean; records: Command[
     employees: hasPermission('EMPLOYEE_VIEW'),
     grns: hasPermission('GRN_VIEW'),
     items: hasPermission('ITEM_VIEW'),
-    productions: hasPermission('KITCHEN_PRODUCTION_VIEW'),
     kitchens: hasPermission('KITCHEN_VIEW'),
     restaurants: hasPermission('RESTAURANT_VIEW'),
     stores: hasPermission('STORE_VIEW'),
@@ -173,7 +172,7 @@ function useRecordSearch(term: string): { isFetching: boolean; records: Command[
       const base = { hospitalId: scopedHospitalId, limit: 3, search: term };
       // Masters are looked up by name more than worked through, so fewer of each.
       const masters = { ...base, limit: 2 };
-      const [bills, transfers, grns, productions, items, employees, stores, kitchens, restaurants] =
+      const [bills, transfers, grns, items, employees, stores, kitchens, restaurants] =
         await Promise.all([
           // The bill list also matches order no., mobile, employee code and room.
           listIf(canSee.bills, () =>
@@ -181,7 +180,6 @@ function useRecordSearch(term: string): { isFetching: boolean; records: Command[
           ),
           listIf(canSee.transfers, () => organizationApi.listTransfers(base)),
           listIf(canSee.grns, () => grnEntriesApi.listGrnEntries(base)),
-          listIf(canSee.productions, () => organizationApi.listKitchenProductions(base)),
           listIf(canSee.items, () => organizationApi.listItems({ limit: 3, search: term })),
           listIf(canSee.employees, () => organizationApi.listEmployees(masters)),
           listIf(canSee.stores, () => organizationApi.listStores(masters)),
@@ -224,17 +222,6 @@ function useRecordSearch(term: string): { isFetching: boolean; records: Command[
             hint: `ERP GRN · ${status.label} · ${grn.store_name}`,
             href: erpGrnHref(grn.grn_No),
             label: grn.grn_No,
-            tone: status.tone,
-          };
-        }),
-        ...productions.map((production): Command => {
-          const status = statusPresentation(production.status);
-
-          return {
-            abbr: 'KP',
-            hint: `${status.label} · ${production.kitchen.kitchenName}`,
-            href: `/kitchen/productions?id=${production.id}`,
-            label: production.productionNumber,
             tone: status.tone,
           };
         }),

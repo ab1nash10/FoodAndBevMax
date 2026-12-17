@@ -141,7 +141,7 @@ function LocationsCard({ stats }: Readonly<{ stats: DashboardStats }>) {
               'rounded-sm hover:underline',
               attention(row.wastagePercent > NEAR_WASTAGE_LIMIT),
             )}
-            href={`/kitchen/productions?hospital=${encodeURIComponent(row.id)}&view=POSTED`}
+            href="/inventory/stock"
           >
             {formatPercent(row.wastagePercent)}
           </Link>

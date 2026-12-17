@@ -71,10 +71,12 @@ const asha: AccessUser = {
   employeeCode: 'E100',
   hospitals: [{ id: 'h-ppg', name: 'Patparganj' }],
   id: 'u-asha',
+  lastActiveAt: null,
   lastLoginAt: null,
   locationScope: 'MULTI',
   mobile: '9800000001',
   name: 'Asha Rao',
+  operatorHospitalId: null,
   roles: [storeManager],
   status: 'ACTIVE',
   updatedAt: '2026-10-01T00:00:00Z',
@@ -364,8 +366,38 @@ describe('the operator role beside the main role', () => {
 
     await user.click(screen.getByRole('button', { name: 'Add user' }));
 
+    // Their one location is the one they operate at (the user, 2026-12-17: one location each).
+    expect(field(/^Operator location/)).toHaveValue('h-ppg');
     expect(userApi.createUser).toHaveBeenCalledWith(
-      expect.objectContaining({ operatorRoleId: 'r-pos', roleId: 'r-store' }),
+      expect.objectContaining({
+        operatorHospitalId: 'h-ppg',
+        operatorRoleId: 'r-pos',
+        roleId: 'r-store',
+      }),
+    );
+  });
+
+  it('beside an all-locations role, asks which one location they operate at', async () => {
+    const { user } = renderScreen(
+      <UserDialog onClose={onClose} operatorRoles={operatorRoles} roles={roles} user={null} />,
+    );
+    await fillNewUser(user, 'Super Admin');
+    await user.selectOptions(field(/^Default location/), 'h-ppg');
+    await user.selectOptions(field(/^Operator role/), 'Restaurant/POS Operator');
+
+    await user.click(screen.getByRole('button', { name: 'Add user' }));
+    expect(await screen.findByText('Choose the operator location')).toBeInTheDocument();
+    expect(userApi.createUser).not.toHaveBeenCalled();
+
+    expect(
+      within(field(/^Operator location/))
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Select the operator location', 'Patparganj', 'Saket']);
+    await user.selectOptions(field(/^Operator location/), 'Saket');
+    await user.click(screen.getByRole('button', { name: 'Add user' }));
+    expect(userApi.createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ operatorHospitalId: 'h-skt', operatorRoleId: 'r-pos' }),
     );
   });
 
@@ -509,7 +541,10 @@ describe('an admin who is also an operator (Operators screen)', () => {
 
     // Ticks untouched are not sent: their admin role keeps what it gives.
     await waitFor(() => expect(userApi.updateUser).toHaveBeenCalled());
-    expect(userApi.updateUser.mock.calls[0]).toEqual(['u-asha', { operatorRoleId: 'r-del' }]);
+    expect(userApi.updateUser.mock.calls[0]).toEqual([
+      'u-asha',
+      { operatorHospitalId: 'h-ppg', operatorRoleId: 'r-del' },
+    ]);
   });
 
   it('sends the ticks once changed there', async () => {
@@ -521,7 +556,7 @@ describe('an admin who is also an operator (Operators screen)', () => {
     await waitFor(() => expect(userApi.updateUser).toHaveBeenCalled());
     expect(userApi.updateUser.mock.calls[0]).toEqual([
       'u-asha',
-      { access: ['POS_COUNTER_ORDER'], operatorRoleId: 'r-pos' },
+      { access: ['POS_COUNTER_ORDER'], operatorHospitalId: 'h-ppg', operatorRoleId: 'r-pos' },
     ]);
   });
 
@@ -533,7 +568,10 @@ describe('an admin who is also an operator (Operators screen)', () => {
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => expect(userApi.updateUser).toHaveBeenCalled());
-    expect(userApi.updateUser.mock.calls[0]).toEqual(['u-asha', { operatorRoleId: null }]);
+    expect(userApi.updateUser.mock.calls[0]).toEqual([
+      'u-asha',
+      { operatorHospitalId: null, operatorRoleId: null },
+    ]);
   });
 
   it('adds an admin as an operator on their own sign-in when their mobile is already theirs', async () => {
@@ -561,7 +599,10 @@ describe('an admin who is also an operator (Operators screen)', () => {
     await user.click(screen.getByRole('button', { name: 'Add operator' }));
 
     await waitFor(() => expect(userApi.updateUser).toHaveBeenCalled());
-    expect(userApi.updateUser.mock.calls[0]).toEqual(['u-asha', { operatorRoleId: 'r-pos' }]);
+    expect(userApi.updateUser.mock.calls[0]).toEqual([
+      'u-asha',
+      { operatorHospitalId: 'h-ppg', operatorRoleId: 'r-pos' },
+    ]);
     expect(userApi.createUser).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('Operator added')).toBeInTheDocument();
   });

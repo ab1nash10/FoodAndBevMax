@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import {
   AppPageHeader,
+  DateTimeCell,
   EmptyState,
   ListPager,
   RecordAvatar,
@@ -399,6 +400,16 @@ export function UsersRolesPageClient() {
               ),
               header: 'Status',
               key: 'status',
+            },
+            {
+              cell: (user) =>
+                user.lastActiveAt ? (
+                  <DateTimeCell value={user.lastActiveAt} />
+                ) : (
+                  <span className="text-ds-muted">Signed out</span>
+                ),
+              header: 'Last active',
+              key: 'lastActive',
             },
             {
               cell: (user) => {

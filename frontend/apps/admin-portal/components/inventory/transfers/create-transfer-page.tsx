@@ -80,11 +80,7 @@ function emptyHeader(hospitalId: string): TransferHeaderFormValues {
 
 const sourceTypeChoices = [
   { label: 'Store', permissions: ['TRANSFER_CREATE'], value: 'STORE' },
-  {
-    label: 'Kitchen',
-    permissions: ['TRANSFER_CREATE', 'KITCHEN_TRANSFER_CREATE'],
-    value: 'KITCHEN',
-  },
+  // No Kitchen: ready-made stock goes out from Inventory -> Distribute stock (the user, 2026-12-17).
   // A restaurant passes its ready-made leftovers to another restaurant.
   {
     label: 'Restaurant',

@@ -31,7 +31,9 @@ type ReceiveView = 'ACKNOWLEDGED' | 'PENDING_ACKNOWLEDGEMENT';
 
 /** Transfers sent to this counter: the ones waiting to be checked in, and those already in. */
 export function ReceiveInventoryPageClient() {
-  const { hasPermission } = useAuth();
+  const { currentUser, hasPermission, roles } = useAuth();
+  // Stock distributed to an operator is theirs alone to receive; a Super Admin sees it all.
+  const forReceiverId = roles.includes('Super Admin') ? undefined : currentUser?.id;
   const locationName = useLocationNames(hasPermission);
   const { counter, counters, query: countersQuery, setCounterId } = usePosCounter();
   const [view, setView] = useUrlParam<ReceiveView>('view', 'PENDING_ACKNOWLEDGEMENT', [
@@ -52,6 +54,7 @@ export function ReceiveInventoryPageClient() {
         await organizationApi.listTransfers({
           destinationId: counterId,
           destinationType: 'COUNTER',
+          forReceiverId,
           limit,
           page,
           sortBy: 'transferDate',
@@ -59,7 +62,7 @@ export function ReceiveInventoryPageClient() {
           status: view,
         })
       ).data,
-    queryKey: queryKeys.transfers('counter', counterId, view, page, limit),
+    queryKey: queryKeys.transfers('counter', counterId, view, page, limit, forReceiverId),
   });
   const items = transfersQuery.data?.items ?? [];
   const meta = transfersQuery.data?.meta ?? { limit, page, total: 0, totalPages: 1 };

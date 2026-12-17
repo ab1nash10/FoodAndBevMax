@@ -20,7 +20,6 @@ const grnEntriesApi = vi.hoisted(() => ({
 const organizationApi = vi.hoisted(() => ({
   listEmployees: vi.fn<OrganizationApi['listEmployees']>(),
   listItems: vi.fn<OrganizationApi['listItems']>(),
-  listKitchenProductions: vi.fn<OrganizationApi['listKitchenProductions']>(),
   listKitchens: vi.fn<OrganizationApi['listKitchens']>(),
   listPosBills: vi.fn<OrganizationApi['listPosBills']>(),
   listRestaurants: vi.fn<OrganizationApi['listRestaurants']>(),

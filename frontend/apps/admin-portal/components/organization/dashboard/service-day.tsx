@@ -666,7 +666,7 @@ function NeedsAction({
     counts.productions
       ? {
           dot: 'bg-ds-primary',
-          href: '/kitchen/productions',
+          href: '/inventory/stock',
           icon: ChefHat,
           sub: 'Drafts not yet posted',
           title: `${plural(counts.productions, 'production', 'productions')} to post`,
@@ -740,17 +740,7 @@ function KitchenQueue({
   kitchen,
 }: Readonly<{ kitchen: NonNullable<DashboardServiceDay['kitchen']> }>) {
   return (
-    <Panel
-      action={
-        <Link
-          className="text-[13px] font-semibold text-ds-link hover:underline"
-          href="/kitchen/tablet"
-        >
-          Open kitchen tablet
-        </Link>
-      }
-      title="Kitchen queue"
-    >
+    <Panel title="Kitchen queue">
       <div className="grid gap-3 p-3 sm:grid-cols-2 xl:grid-cols-4">
         {kitchen.lanes.map((lane) => {
           const look = lanes[lane.status];
