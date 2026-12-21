@@ -35,6 +35,8 @@ export interface RestaurantOrder {
   stewardMachineId?: string | null;
   /** Why the last steward could not deliver it (kitchen screen); cleared once given again. */
   undeliveredReason?: string | null;
+  /** Kitchen screen: when it should be ready (its slowest dish after it was placed); past it, Delayed. */
+  readyBy?: string | null;
 }
 
 /** Why a steward could not hand a room order over: they pick one at the bed. */
@@ -863,6 +865,8 @@ export interface QrCheckout {
 
 /** A guest's QR order as their phone sees it. */
 export interface QrOrderView {
+  /** When the kitchen took it; until then the guest may cancel it. */
+  acceptedAt?: string | null;
   billNumber: string | null;
   channel: OrderChannel;
   /** Razorpay's checkout on this page, while it waits for payment; else the payment page. */
@@ -888,6 +892,8 @@ export interface QrOrderView {
   readyAt: string | null;
   /** When it should be ready: the slowest dish's time after it was paid. */
   readyBy: string | null;
+  /** The restaurant's phone, for the guest's Call restaurant button. */
+  restaurantMobile?: string | null;
   restaurantName: string;
   roomNumber: string | null;
   /** The dine-in table of a TABLE order. */
@@ -903,6 +909,10 @@ export interface QrOrderView {
  */
 export interface RefundOwed {
   amount: number;
+  /** Asked for by someone who may not approve refunds; waiting for an approver (2026-12-21). */
+  approval?: { at: string; by: string | null; send: boolean } | null;
+  /** The last request's rejection, with why; it stays owed and may be asked for again. */
+  rejected?: { by: string | null; reason: string } | null;
   /** The cancelled bill that had taken it; null when no bill did. */
   billNumber: string | null;
   channel: OrderChannel | null;

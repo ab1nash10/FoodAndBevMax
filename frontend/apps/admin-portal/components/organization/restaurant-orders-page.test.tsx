@@ -105,6 +105,44 @@ describe("a restaurant's live orders", () => {
     expect(screen.getByText('Cafe Max')).toBeInTheDocument();
   });
 
+  // The old app's card tags (the user, 2026-12-21): paid or not, how, and late past its dishes' time.
+  it('tags each card paid and how, and Delayed once past its ready-by time', async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const later = new Date(Date.now() + 600_000).toISOString();
+    api.listRestaurantOrders.mockImplementation(() =>
+      reply([
+        order({ paymentMode: 'UPI', readyBy: past }),
+        order({ id: 'o3', orderNumber: '103', paymentMode: 'CASH', readyBy: later, source: 'POS' }),
+        { ...payLater, id: 'o4', orderNumber: '104' },
+        order({ id: 'o5', orderNumber: '105', paymentMode: null }),
+      ]),
+    );
+    renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+
+    const card = async (number: string) =>
+      within((await screen.findByText(number)).closest('li') as HTMLElement);
+    const qr = await card('101');
+    expect(qr.getByText('Paid')).toBeInTheDocument();
+    expect(qr.getByText('UPI (online)')).toBeInTheDocument();
+    expect(qr.getByText('Delayed')).toBeInTheDocument();
+
+    const till = await card('103');
+    expect(till.getByText('Paid')).toBeInTheDocument();
+    expect(till.getByText('Cash')).toBeInTheDocument();
+    expect(till.queryByText('Delayed')).not.toBeInTheDocument();
+
+    const due = await card('104');
+    expect(due.getByText('Not paid')).toBeInTheDocument();
+    expect(due.queryByText('Paid')).not.toBeInTheDocument();
+    // Ready already: never late.
+    expect(due.queryByText('Delayed')).not.toBeInTheDocument();
+
+    // Sent by another system with no payment on it: no tag to guess.
+    const other = await card('105');
+    expect(other.queryByText('Paid')).not.toBeInTheDocument();
+    expect(other.queryByText('Not paid')).not.toBeInTheDocument();
+  });
+
   it('says there are no open orders, or why they failed to load', async () => {
     api.listRestaurantOrders.mockImplementation(() => reply([]));
     const first = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
@@ -145,6 +183,28 @@ describe("a restaurant's live orders", () => {
 
     await waitFor(() =>
       expect(api.setRestaurantOrderStatus).toHaveBeenCalledWith('o1', 'CANCELLED'),
+    );
+  });
+
+  // The old app's Cancel Order & Refund on a ready order (the user, 2026-12-21); its payment then
+  // waits on Refunds owed for an admin's Refund.
+  it('cancels a ready order too, beside Not ready', async () => {
+    api.listRestaurantOrders.mockImplementation(() => reply([roomOrder]));
+    api.setRestaurantOrderStatus.mockImplementation(() =>
+      reply({ ...roomOrder, status: 'CANCELLED' }),
+    );
+    const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+
+    expect(await screen.findByRole('button', { name: /Not ready/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Cancel order 102?' })).getByRole('button', {
+        name: 'Cancel order',
+      }),
+    );
+
+    await waitFor(() =>
+      expect(api.setRestaurantOrderStatus).toHaveBeenCalledWith('o2', 'CANCELLED'),
     );
   });
 

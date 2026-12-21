@@ -6,7 +6,7 @@ import {
   type RefundOwed,
   type PosBill,
 } from '@aahar/api-client';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { todayInIndia } from '@/lib/today-in-india';
 import { signedIn } from '@/test/auth';
@@ -38,6 +38,8 @@ const api = vi.hoisted(() => ({
   listRefunds: vi.fn<Client['listRefunds']>(),
   markPaymentRefunded: vi.fn<Client['markPaymentRefunded']>(),
   refundPayment: vi.fn<Client['refundPayment']>(),
+  approveRefund: vi.fn<Client['approveRefund']>(),
+  rejectRefund: vi.fn<Client['rejectRefund']>(),
   listPosDevices: vi.fn<Client['listPosDevices']>(),
   listRestaurants: vi.fn<Client['listRestaurants']>(),
 }));
@@ -358,7 +360,7 @@ describe('Orders & reports', () => {
   });
 
   it('marks a refunded payment, once confirmed, and it leaves the list', async () => {
-    signedIn(['ORDER_AMEND']);
+    signedIn(['ORDER_AMEND', 'REFUND_APPROVE']);
     let items: RefundOwed[] = [
       {
         amount: 210,
@@ -377,7 +379,7 @@ describe('Orders & reports', () => {
     api.listRefunds.mockImplementation(() => reply({ items }));
     api.markPaymentRefunded.mockImplementation(() => {
       items = [];
-      return reply({ refunded: true });
+      return reply({ refunded: true, requested: false });
     });
     const { user } = renderScreen(<OrdersReportsPageClient />);
 
@@ -393,7 +395,7 @@ describe('Orders & reports', () => {
 
   // The user, 2026-12-09: Refund sends it back through PayU or Razorpay itself.
   it('refunds a PayU or Razorpay payment through its gateway, once confirmed', async () => {
-    signedIn(['ORDER_AMEND']);
+    signedIn(['ORDER_AMEND', 'REFUND_APPROVE']);
     const owed = (id: string, provider: RefundOwed['provider'], reason: string): RefundOwed => ({
       amount: 210,
       billNumber: null,
@@ -411,7 +413,7 @@ describe('Orders & reports', () => {
     api.listRefunds.mockImplementation(() => reply({ items }));
     api.refundPayment.mockImplementation(() => {
       items = items.filter((item) => item.id !== 'q1');
-      return reply({ refunded: true });
+      return reply({ refunded: true, requested: false });
     });
     const { user } = renderScreen(<OrdersReportsPageClient />);
 
@@ -435,8 +437,103 @@ describe('Orders & reports', () => {
     ).toBeInTheDocument();
   });
 
+  // The user, 2026-12-21: refunds are approved like IHC meals. Whoever approves them refunds at
+  // once; anyone else asks, and an approver approves (which sends it) or rejects it with why.
+  describe('refund approval', () => {
+    const owed = (patch: Partial<RefundOwed> = {}): RefundOwed => ({
+      amount: 210,
+      billNumber: 'MAX/0035',
+      channel: 'ROOM',
+      createdAt: '2026-12-21T06:06:00.000Z',
+      id: 'q1',
+      paidAt: '2026-12-21T06:06:00.000Z',
+      paymentReference: 'pay_9',
+      provider: 'PAYU',
+      reason: 'Bill MAX/0035 was cancelled: guest cancelled',
+      restaurantName: 'Room Service',
+      roomNumber: 'LKW-GW-2546-A',
+      ...patch,
+    });
+
+    it('sends the refund for approval when the user may not approve refunds', async () => {
+      signedIn(['ORDER_AMEND']);
+      let items = [owed()];
+      api.listRefunds.mockImplementation(() => reply({ items }));
+      api.refundPayment.mockImplementation(() => {
+        items = [owed({ approval: { at: '2026-12-21T06:10:00.000Z', by: 'Vaibhav', send: true } })];
+        return reply({ refunded: false, requested: true });
+      });
+      const { user } = renderScreen(<OrdersReportsPageClient />);
+
+      const row = () => screen.getByText(/guest cancelled/).closest('tr')!;
+      await screen.findByText(/guest cancelled/);
+      expect(within(row()).queryByRole('button', { name: 'Refund' })).toBeNull();
+      await user.click(within(row()).getByRole('button', { name: 'Ask to refund' }));
+      const prompt = await screen.findByRole('dialog', {
+        name: 'Send ₹210.00 refund for approval?',
+      });
+      await user.click(within(prompt).getByRole('button', { name: 'Send for approval' }));
+
+      expect(api.refundPayment).toHaveBeenCalledWith('q1');
+      await screen.findByText('Sent for approval.');
+      await waitFor(() =>
+        expect(row()).toHaveTextContent('Waiting for approval · asked by Vaibhav'),
+      );
+      // Asked: nothing more to press until an approver decides.
+      expect(within(row()).queryByRole('button')).toBeNull();
+    });
+
+    it('lets an approver approve a refund asked for, which sends it', async () => {
+      signedIn(['ORDER_AMEND', 'REFUND_APPROVE']);
+      let items = [
+        owed({ approval: { at: '2026-12-21T06:10:00.000Z', by: 'Vaibhav', send: true } }),
+      ];
+      api.listRefunds.mockImplementation(() => reply({ items }));
+      api.approveRefund.mockImplementation(() => {
+        items = [];
+        return reply({ refunded: true, requested: false });
+      });
+      const { user } = renderScreen(<OrdersReportsPageClient />);
+
+      const row = (await screen.findByText(/guest cancelled/)).closest('tr')!;
+      await user.click(within(row).getByRole('button', { name: 'Approve refund' }));
+      const prompt = await screen.findByRole('dialog', { name: 'Approve ₹210.00 refund?' });
+      expect(prompt).toHaveTextContent('PayU sends ₹210.00 back to how the guest paid');
+      await user.click(within(prompt).getByRole('button', { name: 'Approve and refund' }));
+
+      expect(api.approveRefund).toHaveBeenCalledWith('q1');
+      await screen.findByText('Refund approved and sent.');
+    });
+
+    it('lets an approver reject it with why; it stays owed and says so', async () => {
+      signedIn(['ORDER_AMEND', 'REFUND_APPROVE']);
+      let items = [
+        owed({ approval: { at: '2026-12-21T06:10:00.000Z', by: 'Vaibhav', send: true } }),
+      ];
+      api.listRefunds.mockImplementation(() => reply({ items }));
+      api.rejectRefund.mockImplementation(() => {
+        items = [owed({ rejected: { by: 'Admin', reason: 'Guest ate it' } })];
+        return reply({ rejected: true });
+      });
+      const { user } = renderScreen(<OrdersReportsPageClient />);
+
+      const row = () => screen.getByText(/guest cancelled/).closest('tr')!;
+      await screen.findByText(/guest cancelled/);
+      await user.click(within(row()).getByRole('button', { name: 'Reject' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Reject ₹210.00 refund?' });
+      // A reason is needed.
+      await user.click(within(dialog).getByRole('button', { name: 'Reject refund' }));
+      expect(api.rejectRefund).not.toHaveBeenCalled();
+      await user.type(within(dialog).getByLabelText(/Why it is rejected/), 'Guest ate it');
+      await user.click(within(dialog).getByRole('button', { name: 'Reject refund' }));
+
+      expect(api.rejectRefund).toHaveBeenCalledWith('q1', 'Guest ate it');
+      await waitFor(() => expect(row()).toHaveTextContent('Rejected by Admin: Guest ate it'));
+    });
+  });
+
   it('says why a gateway refused the refund, and keeps the payment on the list', async () => {
-    signedIn(['ORDER_AMEND']);
+    signedIn(['ORDER_AMEND', 'REFUND_APPROVE']);
     api.listRefunds.mockImplementation(() =>
       reply({
         items: [

@@ -5,6 +5,7 @@ import { useBreadcrumbLabel } from '@/components/breadcrumbs';
 import { useConfirm } from '@/components/confirm-provider';
 import { AppPageHeader, EmptyState } from '@/components/design-system';
 import { OrderKeyButton } from '@/components/order-key-button';
+import { paymentModeLabels } from '@/components/point-of-sale/shared';
 import { KioskCounterPicker } from '@/components/organization/kiosk-counter-picker';
 import { useToast } from '@/components/toast-provider';
 import { Panel, Select, Skeleton } from '@/components/ui';
@@ -66,6 +67,15 @@ const sourceLabels: Record<OrderSource, string> = {
  */
 const payLaterDue = (order: RestaurantOrder) =>
   order.channel === 'ROOM' && order.paymentMode === 'PAY_LATER' && !order.collectedAt;
+
+/** Taken by the guest themselves (QR, kiosk, an app): paid online, not at a till. */
+const paidOnline = (order: RestaurantOrder) => order.source !== 'COUNTER' && order.source !== 'POS';
+
+/** Still in the kitchen past when its slowest dish should be done. */
+const delayed = (order: RestaurantOrder, now: number) =>
+  (order.status === 'PLACED' || order.status === 'PREPARING') &&
+  Boolean(order.readyBy) &&
+  now > new Date(order.readyBy!).getTime();
 
 function minutesSince(iso: string, now: number): string {
   const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000));
@@ -376,6 +386,33 @@ function OrderCard({
       {order.billNumber ? (
         <p className="font-mono text-[11px] text-ds-muted">{order.billNumber}</p>
       ) : null}
+      {/* The old app's tags (the user, 2026-12-21): paid or not, how, and late. */}
+      {order.paymentMode || delayed(order, now) ? (
+        <p className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+          {order.paymentMode ? (
+            <>
+              {order.paymentMode === 'PAY_LATER' && !order.collectedAt ? (
+                <span className="rounded bg-ds-status-bad-bg px-1.5 py-0.5 text-ds-status-bad-fg">
+                  Not paid
+                </span>
+              ) : (
+                <span className="rounded bg-ds-status-ok-bg px-1.5 py-0.5 text-ds-status-ok-fg">
+                  Paid
+                </span>
+              )}
+              <span className="rounded bg-ds-subtle px-1.5 py-0.5 text-ds-text">
+                {paymentModeLabels[order.paymentMode]}
+                {paidOnline(order) ? ' (online)' : ''}
+              </span>
+            </>
+          ) : null}
+          {delayed(order, now) ? (
+            <span className="rounded bg-ds-status-pending-bg px-1.5 py-0.5 text-ds-status-pending-fg">
+              Delayed
+            </span>
+          ) : null}
+        </p>
+      ) : null}
       {order.items.length ? (
         <ul className="mt-2 space-y-0.5 text-sm text-ds-text">
           {order.items.map((item, index) => (
@@ -499,7 +536,9 @@ function OrderCard({
               <Undo2 aria-hidden="true" className="h-4 w-4" />
               Not ready
             </Button>
-          ) : order.source === 'COUNTER' ? null : (
+          ) : null}
+          {/* Ready too (the user, 2026-12-21): its payment then waits on Refunds owed. */}
+          {order.source === 'COUNTER' ? null : (
             // A counter bill is cancelled from Bill history, with a reason and a restock.
             <Button
               disabled={isPending}

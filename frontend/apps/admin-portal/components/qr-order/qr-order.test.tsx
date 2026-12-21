@@ -16,6 +16,7 @@ type Client = typeof ApiModule.publicOrganizationApi;
 
 // The API calls the screen makes, each a typed stand-in.
 const api = vi.hoisted(() => ({
+  cancelQrPlacedOrder: vi.fn<Client['cancelQrPlacedOrder']>(),
   createQrOrder: vi.fn<Client['createQrOrder']>(),
   getQrGuestDiscount: vi.fn<Client['getQrGuestDiscount']>(),
   getQrMenu: vi.fn<Client['getQrMenu']>(),
@@ -702,6 +703,80 @@ describe('a placed QR order', () => {
       await screen.findByText('Please ask at the counter about your refund.'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Order progress' })).not.toBeInTheDocument();
+  });
+
+  // The old app's order page (the user, 2026-12-21): cancel before the kitchen takes it, call the
+  // restaurant, and when each step happened.
+  it('lets the guest cancel until the kitchen accepts it; the payment is then owed back', async () => {
+    api.cancelQrPlacedOrder.mockImplementation(() =>
+      reply(view({ kitchenStatus: 'CANCELLED', settled: true })),
+    );
+    const { user } = open();
+
+    expect(
+      await screen.findByText('You can still cancel it until the kitchen accepts it.'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }));
+    // Asked once more on the page, so a slip of the thumb cancels nothing.
+    expect(api.cancelQrPlacedOrder).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Yes, cancel my order' }));
+
+    expect(api.cancelQrPlacedOrder).toHaveBeenCalledWith('order-1', 'key-1');
+    expect(
+      await screen.findByText('Please ask at the counter about your refund.'),
+    ).toBeInTheDocument();
+  });
+
+  it('can keep the order after asking to cancel it', async () => {
+    const { user } = open();
+
+    await user.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    await user.click(screen.getByRole('button', { name: 'Keep my order' }));
+
+    expect(api.cancelQrPlacedOrder).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Cancel order' })).toBeInTheDocument();
+  });
+
+  it('shows why a cancel came too late', async () => {
+    api.cancelQrPlacedOrder.mockRejectedValue(
+      new ApiClientError(409, 'The kitchen has already started on your order.'),
+    );
+    const { user } = open();
+
+    await user.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, cancel my order' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The kitchen has already started on your order.',
+    );
+  });
+
+  it('has no cancel once the kitchen accepted it, and says when it did', async () => {
+    api.getQrOrder.mockImplementation(() =>
+      reply(view({ acceptedAt: '2026-11-19T05:01:00.000Z', kitchenStatus: 'PREPARING' })),
+    );
+    open();
+
+    const steps = await screen.findByRole('list', { name: 'Order progress' });
+    expect(steps.children[1]).toHaveTextContent(/Being prepared · \d/);
+    expect(screen.queryByRole('button', { name: 'Cancel order' })).not.toBeInTheDocument();
+  });
+
+  it('calls the restaurant from the page, when it has a phone number', async () => {
+    api.getQrOrder.mockImplementation(() => reply(view({ restaurantMobile: '9811111111' })));
+    open();
+
+    expect(await screen.findByRole('link', { name: /Call restaurant/ })).toHaveAttribute(
+      'href',
+      'tel:9811111111',
+    );
+  });
+
+  it('says which gateway took the payment', async () => {
+    api.getQrOrder.mockImplementation(() => reply(view({ grandTotal: 6, provider: 'PAYU' })));
+    open();
+
+    expect(await screen.findByText(/Paid ₹6.00 · PayU/)).toBeInTheDocument();
   });
 
   it('lists the billed dishes and the invoice', async () => {

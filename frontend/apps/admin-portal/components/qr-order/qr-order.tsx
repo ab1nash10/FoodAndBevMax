@@ -21,6 +21,7 @@ import {
   Loader2,
   MessageSquare,
   Minus,
+  Phone,
   Plus,
   ReceiptText,
   Search,
@@ -41,6 +42,7 @@ import {
   type RefObject,
 } from 'react';
 import { FoodTypeMarker, MaxHealthcareMark } from '@/components/design-system';
+import { providerLabels } from '@/components/point-of-sale/online-payment-dialog';
 import { useToast } from '@/components/toast-provider';
 import { getApiErrorMessage, publicOrganizationApi } from '@/lib/api';
 import { withBasePath } from '@/lib/base-path';
@@ -1512,6 +1514,16 @@ function OrderProgress({
   payNow?: boolean;
 }>) {
   const [payError, setPayError] = useState('');
+  // Cancel asks once more on the page; its refusal (too late) shows under it.
+  const [askCancel, setAskCancel] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const queryClient = useQueryClient();
+  const cancelMutation = useMutation({
+    mutationFn: async () =>
+      (await publicOrganizationApi.cancelQrPlacedOrder(order.id, order.key)).data,
+    onError: (failure) => setCancelError(getApiErrorMessage(failure)),
+    onSuccess: (cancelled) => queryClient.setQueryData(['qr-order', order.id], cancelled),
+  });
   const opened = useRef(false);
   const [shownAt] = useState(Date.now);
   const orderQuery = useQuery({
@@ -1655,7 +1667,9 @@ function OrderProgress({
 
   const cancelled = view.kitchenStatus === 'CANCELLED';
   const steps = progressSteps(view);
-  const times = [view.paidAt, null, view.readyAt, view.deliveredAt];
+  const times = [view.paidAt, view.acceptedAt ?? null, view.readyAt, view.deliveredAt];
+  // The old app's Cancel Order: only until the kitchen accepts it (the user, 2026-12-21).
+  const cancellable = view.status === 'BILLED' && view.kitchenStatus === 'PLACED';
   const settled = view.settled;
 
   return (
@@ -1665,7 +1679,7 @@ function OrderProgress({
         <section className="grid gap-2 rounded-[18px] bg-ds-surface p-5">
           <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-ds-status-ok-bg px-2.5 py-1 text-[13px] font-bold text-ds-status-ok-fg">
             <Check aria-hidden="true" className="h-4 w-4" strokeWidth={3} /> Paid{' '}
-            {money(view.grandTotal)} by UPI
+            {money(view.grandTotal)} · {providerLabels[view.provider] ?? view.provider}
           </span>
           <h2 className="mt-1 text-[28px] font-extrabold leading-tight tracking-tight">
             {orderStatus(view)}
@@ -1687,6 +1701,80 @@ function OrderProgress({
             )}
           </div>
         </section>
+        {cancellable || view.restaurantMobile ? (
+          <section
+            aria-label="Change or ask about your order"
+            className="grid gap-2.5 rounded-[18px] bg-ds-surface p-4"
+          >
+            {cancellable ? (
+              askCancel ? (
+                <>
+                  <p className="text-base font-semibold">Cancel this order?</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      className={cn(
+                        'min-h-11 rounded-xl border-[1.5px] border-ds-border text-[15px] font-bold',
+                        focusRing,
+                      )}
+                      disabled={cancelMutation.isPending}
+                      onClick={() => setAskCancel(false)}
+                      type="button"
+                    >
+                      Keep my order
+                    </button>
+                    <button
+                      className={cn(
+                        'min-h-11 rounded-xl bg-ds-danger text-[15px] font-bold text-white',
+                        focusRing,
+                      )}
+                      disabled={cancelMutation.isPending}
+                      onClick={() => {
+                        setCancelError('');
+                        cancelMutation.mutate();
+                      }}
+                      type="button"
+                    >
+                      Yes, cancel my order
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-[15px] text-ds-muted">
+                    You can still cancel it until the kitchen accepts it.
+                  </p>
+                  <button
+                    className={cn(
+                      'min-h-11 rounded-xl border-[1.5px] border-ds-danger text-[15px] font-bold text-ds-danger',
+                      focusRing,
+                    )}
+                    onClick={() => setAskCancel(true)}
+                    type="button"
+                  >
+                    Cancel order
+                  </button>
+                </>
+              )
+            ) : null}
+            {cancelError ? (
+              <p className="text-sm font-semibold text-ds-status-bad-fg" role="alert">
+                {cancelError}
+              </p>
+            ) : null}
+            {view.restaurantMobile ? (
+              <a
+                className={cn(
+                  'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-ds-subtle text-[15px] font-bold text-ds-link',
+                  focusRing,
+                )}
+                href={`tel:${view.restaurantMobile}`}
+              >
+                <Phone aria-hidden="true" className="h-4 w-4" />
+                Call restaurant
+              </a>
+            ) : null}
+          </section>
+        ) : null}
         {view.deliveryCode ? <DeliveryCode code={view.deliveryCode} /> : null}
         {cancelled ? null : (
           <ol aria-label="Order progress" className="rounded-[18px] bg-ds-surface px-5 py-[18px]">

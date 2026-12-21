@@ -111,16 +111,37 @@ function RefundsOwed() {
     queryFn: async () => (await organizationApi.listRefunds(scopedHospitalId)).data.items,
     queryKey,
   });
+  // Refunds are approved like IHC meals (the user, 2026-12-21): an approver refunds at once;
+  // anyone else's Refund or Mark refunded asks, and waits on this list for an approver.
+  const mayApprove = hasPermission('REFUND_APPROVE');
+  const mayAct = mayApprove || hasPermission('ORDER_AMEND');
+  const [rejecting, setRejecting] = useState<RefundOwed | null>(null);
+  const asked = () => showToast({ title: 'Sent for approval.', variant: 'success' });
   const refunded = useMutation({
-    mutationFn: (id: string) => organizationApi.markPaymentRefunded(id),
+    mutationFn: async (id: string) => (await organizationApi.markPaymentRefunded(id)).data,
     onError: (error) =>
       showToast({ description: getApiErrorMessage(error), title: 'Not marked', variant: 'error' }),
     // Also when another admin marked it first (409): the list shows what is still owed.
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
-    onSuccess: () => showToast({ title: 'Marked refunded.', variant: 'success' }),
+    onSuccess: (done) =>
+      done.requested ? asked() : showToast({ title: 'Marked refunded.', variant: 'success' }),
   });
   const sent = useMutation({
-    mutationFn: (item: RefundOwed) => organizationApi.refundPayment(item.id),
+    mutationFn: async (item: RefundOwed) => (await organizationApi.refundPayment(item.id)).data,
+    onError: (error) =>
+      showToast({
+        description: getApiErrorMessage(error),
+        title: 'Not refunded',
+        variant: 'error',
+      }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+    onSuccess: (done, item) =>
+      done.requested
+        ? asked()
+        : showToast({ title: `Refunded through ${providerLabel(item)}.`, variant: 'success' }),
+  });
+  const approved = useMutation({
+    mutationFn: (item: RefundOwed) => organizationApi.approveRefund(item.id),
     onError: (error) =>
       showToast({
         description: getApiErrorMessage(error),
@@ -129,12 +150,118 @@ function RefundsOwed() {
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
     onSuccess: (_, item) =>
-      showToast({ title: `Refunded through ${providerLabel(item)}.`, variant: 'success' }),
+      showToast({
+        title: item.approval?.send ? 'Refund approved and sent.' : 'Refund approved and marked.',
+        variant: 'success',
+      }),
   });
-  const busy = refunded.isPending || sent.isPending;
+  const busy = refunded.isPending || sent.isPending || approved.isPending;
   const items = query.data ?? [];
 
   if (items.length === 0) return null;
+
+  /** The gateway sends it, or it was given back by hand: what Refund / Mark refunded would do. */
+  const whatHappens = (item: RefundOwed, send: boolean) =>
+    send
+      ? `${providerLabel(item)} sends ${formatMoney(item.amount)} back to how the guest paid (payment ${item.paymentReference ?? ''}). It leaves this list.`
+      : item.provider === 'PINELABS'
+        ? `Only once ${formatMoney(item.amount)} is given back to the guest in cash. It leaves this list.`
+        : 'Only once the gateway has refunded it, using its payment reference. It leaves this list.';
+
+  const ask = (item: RefundOwed, send: boolean) =>
+    void confirm({
+      confirmLabel: 'Send for approval',
+      description: `An approver approves it first. Then: ${whatHappens(item, send)}`,
+      title: `Send ${formatMoney(item.amount)} refund for approval?`,
+    }).then((ok) => {
+      if (!ok) return;
+      if (send) sent.mutate(item);
+      else refunded.mutate(item.id);
+    });
+
+  const actions = (item: RefundOwed) => {
+    if (item.approval) {
+      return mayApprove ? (
+        <div className="flex gap-2 whitespace-nowrap">
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void confirm({
+                confirmLabel: item.approval?.send
+                  ? 'Approve and refund'
+                  : 'Approve and mark refunded',
+                description: whatHappens(item, Boolean(item.approval?.send)),
+                title: `Approve ${formatMoney(item.amount)} refund?`,
+              }).then((ok) => {
+                if (ok) approved.mutate(item);
+              })
+            }
+            size="sm"
+            type="button"
+          >
+            <CircleCheck className="h-3.5 w-3.5" />
+            Approve refund
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() => setRejecting(item)}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <CircleX className="h-3.5 w-3.5" />
+            Reject
+          </Button>
+        </div>
+      ) : null;
+    }
+
+    return (
+      <div className="flex gap-2 whitespace-nowrap">
+        {sendsRefunds(item) ? (
+          <Button
+            disabled={busy}
+            onClick={() =>
+              mayApprove
+                ? void confirm({
+                    confirmLabel: 'Refund',
+                    description: whatHappens(item, true),
+                    title: `Refund ${formatMoney(item.amount)} to the guest?`,
+                  }).then((ok) => {
+                    if (ok) sent.mutate(item);
+                  })
+                : ask(item, true)
+            }
+            size="sm"
+            type="button"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+            {mayApprove ? 'Refund' : 'Ask to refund'}
+          </Button>
+        ) : null}
+        <Button
+          disabled={busy}
+          onClick={() =>
+            mayApprove
+              ? void confirm({
+                  confirmLabel: 'Mark refunded',
+                  description: whatHappens(item, false),
+                  title: `Mark ${formatMoney(item.amount)} refunded?`,
+                }).then((ok) => {
+                  if (ok) refunded.mutate(item.id);
+                })
+              : ask(item, false)
+          }
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          <CircleCheck className="h-3.5 w-3.5" />
+          {mayApprove ? 'Mark refunded' : 'Ask to mark refunded'}
+        </Button>
+      </div>
+    );
+  };
 
   return (
     <Panel className="overflow-hidden border-ds-status-bad-fg/30">
@@ -145,7 +272,7 @@ function RefundsOwed() {
         <p className="text-xs">
           The guest paid online, but no bill took the money or its bill was cancelled. Refund sends
           a PayU or Razorpay payment back to the guest. Give a Pine Labs payment back in cash, then
-          mark it refunded.
+          mark it refunded. A refund waits for an approver unless you approve refunds yourself.
         </p>
       </div>
       <DataTable
@@ -180,54 +307,28 @@ function RefundsOwed() {
             header: 'Payment reference',
             key: 'reference',
           },
-          { cell: (item) => item.reason ?? '–', header: 'Why it is owed', key: 'reason' },
-          ...(hasPermission('ORDER_AMEND')
+          {
+            cell: (item) => (
+              <>
+                {item.reason ?? '–'}
+                {item.approval ? (
+                  <span className="mt-1 block text-xs font-semibold text-ds-status-pending-fg">
+                    Waiting for approval · asked by {item.approval.by ?? 'someone'}
+                  </span>
+                ) : item.rejected ? (
+                  <span className="mt-1 block text-xs font-semibold text-ds-status-bad-fg">
+                    Rejected by {item.rejected.by ?? 'an approver'}: {item.rejected.reason}
+                  </span>
+                ) : null}
+              </>
+            ),
+            header: 'Why it is owed',
+            key: 'reason',
+          },
+          ...(mayAct
             ? [
                 {
-                  cell: (item: (typeof items)[number]) => (
-                    <div className="flex gap-2 whitespace-nowrap">
-                      {sendsRefunds(item) ? (
-                        <Button
-                          disabled={busy}
-                          onClick={() =>
-                            void confirm({
-                              confirmLabel: 'Refund',
-                              description: `${providerLabel(item)} sends ${formatMoney(item.amount)} back to how the guest paid (payment ${item.paymentReference ?? ''}). It leaves this list.`,
-                              title: `Refund ${formatMoney(item.amount)} to the guest?`,
-                            }).then((ok) => {
-                              if (ok) sent.mutate(item);
-                            })
-                          }
-                          size="sm"
-                          type="button"
-                        >
-                          <Undo2 className="h-3.5 w-3.5" />
-                          Refund
-                        </Button>
-                      ) : null}
-                      <Button
-                        disabled={busy}
-                        onClick={() =>
-                          void confirm({
-                            confirmLabel: 'Mark refunded',
-                            description:
-                              item.provider === 'PINELABS'
-                                ? `Only once ${formatMoney(item.amount)} is given back to the guest in cash. It leaves this list.`
-                                : 'Only once the gateway has refunded it, using its payment reference. It leaves this list.',
-                            title: `Mark ${formatMoney(item.amount)} refunded?`,
-                          }).then((ok) => {
-                            if (ok) refunded.mutate(item.id);
-                          })
-                        }
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                      >
-                        <CircleCheck className="h-3.5 w-3.5" />
-                        Mark refunded
-                      </Button>
-                    </div>
-                  ),
+                  cell: (item: (typeof items)[number]) => actions(item),
                   header: 'Actions',
                   key: 'actions',
                 },
@@ -237,7 +338,91 @@ function RefundsOwed() {
         rowKey={(item) => item.id}
         rows={items}
       />
+      {rejecting ? (
+        <RejectRefund
+          item={rejecting}
+          onClose={() => setRejecting(null)}
+          onDone={() => {
+            setRejecting(null);
+            void queryClient.invalidateQueries({ queryKey });
+          }}
+        />
+      ) : null}
     </Panel>
+  );
+}
+
+/** Why an approver turns a refund down: it stays owed, and may be asked for again. */
+function RejectRefund({
+  item,
+  onClose,
+  onDone,
+}: Readonly<{ item: RefundOwed; onClose: () => void; onDone: () => void }>) {
+  const { showToast } = useToast();
+  const [reason, setReason] = useState('');
+  const [tried, setTried] = useState(false);
+  const reject = useMutation({
+    mutationFn: () => organizationApi.rejectRefund(item.id, reason.trim()),
+    onError: (error) =>
+      showToast({
+        description: getApiErrorMessage(error),
+        title: 'Not rejected',
+        variant: 'error',
+      }),
+    onSuccess: () => {
+      showToast({ title: 'Refund rejected: it stays owed.', variant: 'success' });
+      onDone();
+    },
+  });
+
+  return (
+    <Modal
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose} type="button" variant="outline">
+            Back
+          </Button>
+          <Button
+            className="bg-ds-status-bad-fg hover:bg-ds-status-bad-fg/90"
+            disabled={reject.isPending}
+            onClick={() => {
+              setTried(true);
+              if (reason.trim()) reject.mutate();
+            }}
+            type="button"
+          >
+            {reject.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            Reject refund
+          </Button>
+        </div>
+      }
+      onClose={onClose}
+      open
+      title={`Reject ${formatMoney(item.amount)} refund?`}
+    >
+      <div className="space-y-2">
+        <p className="text-[13px] text-ds-text-2">
+          Asked by {item.approval?.by ?? 'someone'}. It stays on this list as owed, and can be asked
+          for again.
+        </p>
+        <Label htmlFor="refund-reject-reason">
+          Why it is rejected <span className="text-ds-status-bad-fg">*</span>
+        </Label>
+        <textarea
+          aria-invalid={tried && !reason.trim()}
+          className="mt-1 min-h-20 w-full rounded-control border border-ds-input bg-ds-surface px-3 py-2 text-sm text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary"
+          id="refund-reject-reason"
+          maxLength={200}
+          onChange={(event) => setReason(event.target.value)}
+          value={reason}
+        />
+        {tried && !reason.trim() ? (
+          <p className="text-sm font-semibold text-ds-status-bad-fg" role="alert">
+            Say why it is rejected.
+          </p>
+        ) : null}
+      </div>
+    </Modal>
   );
 }
 

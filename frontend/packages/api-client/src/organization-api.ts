@@ -430,6 +430,13 @@ export function createOrganizationApi(options: ApiClientOptions) {
     getQrOrder(id: string, key: string) {
       return client.request<ApiResponse<QrOrderView>>(`/qr/orders/${id}`, { query: { key } });
     },
+    /** Public: the guest cancels their paid order while the kitchen has not accepted it. */
+    cancelQrPlacedOrder(id: string, key: string) {
+      return client.request<ApiResponse<QrOrderView>>(`/qr/orders/${id}/cancel-order`, {
+        method: 'POST',
+        query: { key },
+      });
+    },
     /** Public: a billed QR order's tax invoice, for the guest who holds its key. */
     getQrOrderInvoice(id: string, key: string) {
       return client.request<ApiResponse<PosBill>>(`/qr/orders/${id}/invoice`, { query: { key } });
@@ -464,16 +471,30 @@ export function createOrganizationApi(options: ApiClientOptions) {
     },
     /** Refunded through the provider by hand (id: the payment's): it leaves the refund list. */
     markPaymentRefunded(id: string) {
-      return client.request<ApiResponse<{ refunded: boolean }>>(
+      return client.request<ApiResponse<{ refunded: boolean; requested: boolean }>>(
         `/order-reports/refunds/${id}/refunded`,
         { method: 'POST' },
       );
     },
     /** Sent back through the gateway that took it (PayU, Razorpay), then marked refunded. */
     refundPayment(id: string) {
-      return client.request<ApiResponse<{ refunded: boolean }>>(
+      return client.request<ApiResponse<{ refunded: boolean; requested: boolean }>>(
         `/order-reports/refunds/${id}/refund`,
         { method: 'POST' },
+      );
+    },
+    /** An approver approves a refund waiting for approval: done as it was asked. */
+    approveRefund(id: string) {
+      return client.request<ApiResponse<{ refunded: boolean }>>(
+        `/order-reports/refunds/${id}/approve`,
+        { method: 'POST' },
+      );
+    },
+    /** An approver rejects a refund waiting for approval, with why: it stays owed. */
+    rejectRefund(id: string, reason: string) {
+      return client.request<ApiResponse<{ rejected: boolean }>>(
+        `/order-reports/refunds/${id}/reject`,
+        { body: { reason }, method: 'POST' },
       );
     },
     /** The restaurant's TV board secret, made on first use; regenerate turns the old link off. */
