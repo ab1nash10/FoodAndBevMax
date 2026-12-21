@@ -52,7 +52,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
   /** Soup: rooms only, 180 + 5% GST. */
   const soup = { itemId: '', menuId: '', name: '' };
   const staff = { ineligible: '', onRoll: '', onRollMobile: mobile(), outsourced: '' };
-  const users = { cashier: '', cashierId: '', kitchen: '' };
+  const users = { cashier: '', cashierId: '', kitchen: '', noPos: '' };
   let shiftId = '';
   let boardToken = '';
 
@@ -286,6 +286,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     await listOnTill(h, h.tillKey, cashier.id);
     await h.ok('POST', '/pos/till', { computerName: `INT-TILL-${run}` }, cashier.token);
     users.kitchen = (await newUser('Kitchen Operator', 'IK')).token;
+    users.noPos = (await newUser('Inventory Manager', 'IV')).token;
   }, 120_000);
 
   afterAll(() => h?.app.close());
@@ -302,7 +303,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     ];
     for (const [method, path, body] of calls) {
       expect([path, (await h.api(method, path, body, '')).status]).toEqual([path, 401]);
-      const refused = await h.api(method, path, body, users.kitchen);
+      const refused = await h.api(method, path, body, users.noPos);
       expect([path, refused.status, refused.body.message]).toEqual([
         path,
         403,

@@ -62,7 +62,11 @@ export const OPERATIONAL_ROLES: Array<{
     description: 'Kitchen production entry and order preparation status',
     locationScope: LocationScope.SINGLE,
     name: 'Kitchen Operator',
+    // POS menu as in the old app (2026-12-17): Orders, Bill history, Complimentary, Counter menu,
+    // Counter stock, Receive inventory; no Billing, no Day summary (POS_ORDER_CREATE).
     permissionCodes: [
+      'COUNTER_STOCK_RECEIVE',
+      'COUNTER_STOCK_VIEW',
       'ITEM_VIEW',
       'KITCHEN_ITEM_VIEW',
       'KITCHEN_PRODUCTION_CREATE',
@@ -79,7 +83,10 @@ export const OPERATIONAL_ROLES: Array<{
       'ORDER_VIEW',
       // Every kind of order on the Orders board (2026-12-07); without POS_ORDER_CREATE they bill none.
       'POS_COUNTER_ORDER',
+      'POS_MENU_UPDATE',
       'POS_ONLINE_ORDER',
+      'POS_ORDER_HISTORY',
+      'POS_ORDER_VIEW',
       'POS_ROOM_ORDER',
       'POS_TABLE_ORDER',
       'RESTAURANT_VIEW',

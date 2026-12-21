@@ -406,7 +406,8 @@ export class DashboardService {
   /**
    * A day's service (India time; today when no date is given): sales by hour and by channel
    * beside the same weekday last week, each counter's open shift and takings, and the kitchen's
-   * queue. Sales need ORDER_REPORT_VIEW or POS_ORDER_VIEW and the queue ORDER_VIEW.
+   * queue. Sales need ORDER_REPORT_VIEW or POS_ORDER_CREATE (cashiers, not kitchen operators),
+   * the queue ORDER_VIEW.
    */
   serviceDay(query: DashboardServiceQueryDto, permissions: readonly string[]) {
     return this.serviceCache.get(
@@ -424,7 +425,7 @@ export class DashboardService {
     const day = query.date ?? istDay(new Date());
     const [sales, kitchen] = await Promise.all([
       // Like the old per-counter takings row: either report or POS bill viewers.
-      can('ORDER_REPORT_VIEW') || can('POS_ORDER_VIEW')
+      can('ORDER_REPORT_VIEW') || can('POS_ORDER_CREATE')
         ? this.loadSales(day, compareDay(day, query.compare ?? 'week'), query.hospitalId)
         : undefined,
       can('ORDER_VIEW') ? this.loadKitchenQueue(day, query.hospitalId) : undefined,
