@@ -420,6 +420,7 @@ describe.skipIf(!databaseUrl)(
           "paymentMode": null,
           "placedAt": "string",
           "readyAt": null,
+          "readyBy": null,
           "roomNumber": null,
           "source": "string",
           "status": "string",
@@ -477,7 +478,8 @@ describe.skipIf(!databaseUrl)(
       // READY -> PREPARING undoes a mistaken tap.
       expect((await setStatus('PREPARING')).data.status).toBe('PREPARING');
       expect((await setStatus('READY')).data.status).toBe('READY');
-      expect((await setStatus('CANCELLED')).status).toBe(409);
+      // The kitchen may cancel a ready order too (the user, 2026-12-21: the unit spec covers it);
+      // handed over, it is final.
       expect((await setStatus('COLLECTED')).data.status).toBe('COLLECTED');
       const after = await setStatus('CANCELLED');
       expect([after.status, after.body.message]).toEqual([

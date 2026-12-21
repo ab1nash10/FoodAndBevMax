@@ -180,6 +180,13 @@ const defaultPermissions = [
     'AMEND',
     "Change a bill's payment mode or cancel it within 48 hours",
   ],
+  // Refunds wait for an approver, like complimentary meals (the user, 2026-12-21).
+  [
+    'REFUND_APPROVE',
+    'ORDER_REPORT',
+    'REFUND_APPROVE',
+    'Approve and send refunds of online payments owed back',
+  ],
   // AAHAR's own POS, at a counter.
   ['POS_ORDER_CREATE', 'POS_ORDER', 'CREATE', 'Bill orders at a counter'],
   ['POS_ORDER_VIEW', 'POS_ORDER', 'VIEW', 'View counter bills and their history'],

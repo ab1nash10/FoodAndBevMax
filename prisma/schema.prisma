@@ -1095,6 +1095,14 @@ model OnlinePayment {
   /// kept: it is worked out from the payment and its bill (order-reports refundsOwed).
   refundedAt         DateTime?             @map("refunded_at")
   refundedBy         String?               @map("refunded_by") @db.Uuid
+  /// Refunds are approved like complimentary meals (the user, 2026-12-21): someone without
+  /// REFUND_APPROVE asks (Refund or Mark refunded); an approver approves, which does what was
+  /// asked (refundRequestSend: through the gateway), or rejects it with why (it stays owed).
+  refundRequestedAt  DateTime?             @map("refund_requested_at")
+  refundRequestedBy  String?               @map("refund_requested_by") @db.Uuid
+  refundRequestSend  Boolean?              @map("refund_request_send")
+  refundRejectedBy   String?               @map("refund_rejected_by") @db.Uuid
+  refundRejectReason String?               @map("refund_reject_reason")
   createdBy          String?               @map("created_by") @db.Uuid
   createdAt          DateTime              @default(now()) @map("created_at")
   updatedAt          DateTime              @updatedAt @map("updated_at")

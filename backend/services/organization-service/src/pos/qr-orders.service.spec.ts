@@ -1082,3 +1082,75 @@ test('a cancelled PayU link is asked again every run for 30 minutes, then once a
     vi.useRealTimers();
   }
 });
+
+test('a guest cancels their paid order only while the kitchen has not accepted it; the payment is then owed back', async () => {
+  const updates: Array<{ data: Record<string, unknown>; where: Record<string, unknown> }> = [];
+  let kitchen = 'PLACED';
+  const prisma = {
+    qrOrder: {
+      findUnique: () =>
+        Promise.resolve({ billedOrderId: 'bill-1', id: 'order-1', status: 'BILLED' }),
+      findUniqueOrThrow: () =>
+        Promise.resolve({
+          billedOrder: {
+            acceptedAt: null,
+            billNumber: 'MAX/0019',
+            deliveredAt: null,
+            deliveryCode: null,
+            lines: [],
+            orderNumber: '19',
+            placedAt: new Date('2026-12-21T06:06:00Z'),
+            readyAt: null,
+            status: kitchen,
+          },
+          grandTotal: 6,
+          id: 'order-1',
+          onlinePayment: { paymentUrl: '', provider: 'PAYU', providerRef: 'p1', status: 'PAID' },
+          restaurant: { mobile: '9811111111', restaurantName: 'Room Service' },
+          status: 'BILLED',
+        }),
+    },
+    restaurantOrder: {
+      updateMany: (args: { data: Record<string, unknown>; where: Record<string, unknown> }) => {
+        updates.push(args);
+        const hit = args.where.status === kitchen;
+        if (hit) kitchen = String(args.data.status);
+        return Promise.resolve({ count: hit ? 1 : 0 });
+      },
+    },
+  };
+  const audits: unknown[] = [];
+  const service = new QrOrdersService(
+    { get: () => undefined, getOrThrow: () => 'secret' } as unknown as ConfigService,
+    {} as OnlinePaymentsService,
+    {} as PosService,
+    prisma as unknown as PrismaService,
+    {} as SmsService,
+    {} as RedisService,
+    {
+      record: (entry: unknown) => Promise.resolve(void audits.push(entry)),
+    } as unknown as AuditLogService,
+  );
+  const key = createHmac('sha256', 'secret').update('qr-order:order-1').digest('base64url');
+
+  const view = await service.cancelPlaced('order-1', key);
+
+  // Only from PLACED: a kitchen that accepted it meanwhile wins.
+  assert.equal(updates[0]!.where.id, 'bill-1');
+  assert.equal(updates[0]!.where.status, 'PLACED');
+  assert.equal(updates[0]!.data.status, 'CANCELLED');
+  assert.ok(updates[0]!.data.cancelledAt instanceof Date);
+  assert.equal(view.kitchenStatus, 'CANCELLED');
+  assert.equal(audits.length, 1);
+  // The page has the restaurant's number for its Call restaurant button.
+  assert.equal(view.restaurantMobile, '9811111111');
+
+  // Accepted by the kitchen: too late to cancel from the phone.
+  kitchen = 'PREPARING';
+  await assert.rejects(
+    service.cancelPlaced('order-1', key),
+    (error) => error instanceof ConflictException && /call the restaurant/i.test(error.message),
+  );
+  // A wrong key finds nothing.
+  await assert.rejects(service.cancelPlaced('order-1', 'nope'), NotFoundException);
+});

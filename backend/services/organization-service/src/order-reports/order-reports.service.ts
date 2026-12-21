@@ -325,9 +325,39 @@ export class OrderReportsService {
       },
     });
 
+    // Who asked for each refund waiting for approval, and who rejected one.
+    const userIds = [
+      ...new Set(
+        payments.flatMap((payment) => [payment.refundRequestedBy, payment.refundRejectedBy]),
+      ),
+    ].filter(Boolean) as string[];
+    const names = new Map(
+      (userIds.length
+        ? await this.prisma.user.findMany({
+            select: { id: true, name: true },
+            where: { id: { in: userIds } },
+          })
+        : []
+      ).map((user) => [user.id, user.name]),
+    );
+
     return {
       items: payments.map((payment) => ({
         amount: toNumber(payment.amount),
+        /** Asked for and waiting for an approver (the user, 2026-12-21). */
+        approval: payment.refundRequestedAt
+          ? {
+              at: payment.refundRequestedAt,
+              by: names.get(payment.refundRequestedBy ?? '') ?? null,
+              send: Boolean(payment.refundRequestSend),
+            }
+          : null,
+        rejected: payment.refundRejectReason
+          ? {
+              by: names.get(payment.refundRejectedBy ?? '') ?? null,
+              reason: payment.refundRejectReason,
+            }
+          : null,
         billNumber: payment.order?.billNumber ?? null,
         channel: payment.qrOrder?.channel ?? payment.order?.channel ?? null,
         createdAt: payment.createdAt,
@@ -342,6 +372,123 @@ export class OrderReportsService {
         roomNumber: payment.qrOrder?.roomNumber ?? payment.order?.roomNumber ?? null,
       })),
     };
+  }
+
+  /**
+   * Refund or Mark refunded, approved like complimentary meals (the user, 2026-12-21): whoever may
+   * approve refunds (REFUND_APPROVE) does it at once; anyone else's waits for an approver.
+   */
+  async refundOrAsk(id: string, context: ActorContext, { send = false } = {}) {
+    if (context.permissions?.includes('REFUND_APPROVE')) {
+      await this.markRefunded(id, context, { send });
+      return { refunded: true, requested: false };
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const payment = await this.owedUnderLock(tx, id);
+
+      if (payment.refundRequestedAt) {
+        throw new ConflictException('This refund is already waiting for approval.');
+      }
+
+      const now = new Date();
+      await tx.onlinePayment.update({
+        data: {
+          refundRejectReason: null,
+          refundRejectedBy: null,
+          refundRequestSend: send,
+          refundRequestedAt: now,
+          refundRequestedBy: context.actorId ?? null,
+        },
+        where: { id },
+      });
+      await this.auditLog.record(
+        {
+          action: 'UPDATE',
+          actorId: context.actorId,
+          entityId: id,
+          entityName: 'online_payments',
+          hospitalId: payment.hospitalId,
+          ipAddress: context.ipAddress,
+          newValue: { refundRequestSend: send, refundRequestedAt: now },
+          summary: `Refund of ${toNumber(payment.amount)} (${payment.provider}) sent for approval`,
+        },
+        tx,
+      );
+    });
+
+    return { refunded: false, requested: true };
+  }
+
+  /** The approver approves a refund asked for: it is done as asked (gateway, or by hand). */
+  async approveRefund(id: string, context: ActorContext) {
+    const payment = await this.prisma.onlinePayment.findFirst({
+      select: { refundRequestSend: true, refundRequestedAt: true },
+      where: { id, refundedAt: null },
+    });
+
+    if (!payment?.refundRequestedAt) {
+      throw new ConflictException('There is nothing waiting for approval on this payment.');
+    }
+
+    await this.markRefunded(id, context, { send: Boolean(payment.refundRequestSend) });
+  }
+
+  /** The approver rejects it, with why: it stays owed, and may be asked for again. */
+  async rejectRefund(id: string, reason: string, context: ActorContext) {
+    const found = await this.prisma.onlinePayment.findFirst({
+      select: { hospitalId: true },
+      where: { id },
+    });
+
+    if (!found) throw new NotFoundException('Payment not found.');
+
+    const { count } = await this.prisma.onlinePayment.updateMany({
+      data: {
+        refundRejectReason: reason,
+        refundRejectedBy: context.actorId ?? null,
+        refundRequestSend: null,
+        refundRequestedAt: null,
+        refundRequestedBy: null,
+      },
+      where: { id, refundRequestedAt: { not: null }, refundedAt: null },
+    });
+
+    if (count === 0) {
+      throw new ConflictException('There is nothing waiting for approval on this payment.');
+    }
+
+    await this.auditLog.record({
+      action: 'UPDATE',
+      actorId: context.actorId,
+      entityId: id,
+      entityName: 'online_payments',
+      hospitalId: found.hospitalId,
+      ipAddress: context.ipAddress,
+      newValue: { refundRejectReason: reason },
+      summary: `Refund rejected: ${reason}`,
+    });
+  }
+
+  /** Read through the location scope, then locked and read again as still owed back. */
+  private async owedUnderLock(tx: Prisma.TransactionClient, id: string) {
+    const found = await tx.onlinePayment.findFirst({ select: { id: true }, where: { id } });
+
+    if (!found) throw new NotFoundException('Payment not found.');
+
+    await lockRow(tx, 'online_payments', id);
+    const payment = await tx.onlinePayment.findFirst({
+      select: { amount: true, hospitalId: true, provider: true, refundRequestedAt: true },
+      where: { id, ...refundOwed(new Date()) },
+    });
+
+    if (!payment) {
+      throw new ConflictException(
+        'This payment is no longer owed back: a bill took it, or it is already marked refunded.',
+      );
+    }
+
+    return payment;
   }
 
   /**

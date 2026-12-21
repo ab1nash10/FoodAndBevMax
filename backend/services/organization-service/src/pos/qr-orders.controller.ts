@@ -124,6 +124,18 @@ export class QrOrdersController {
     return ok(await this.qr.cancel(id, query.key));
   }
 
+  @Post('orders/:id/cancel-order')
+  @Public()
+  @Throttle(sharedAddressLimit)
+  @ApiOperation({ summary: 'The guest cancels their paid order before the kitchen accepts it' })
+  @ApiOkResponse({ description: 'Order returned, cancelled.' })
+  async cancelPlaced(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: QrOrderStatusQueryDto,
+  ) {
+    return ok(await this.qr.cancelPlaced(id, query.key));
+  }
+
   @Get('orders/:id')
   @Public()
   @Throttle(sharedAddressLimit)

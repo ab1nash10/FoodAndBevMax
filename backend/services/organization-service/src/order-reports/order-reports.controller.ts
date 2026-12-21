@@ -56,11 +56,13 @@ export class OrderReportsController {
     @CurrentUser() user: JwtRequestUser | undefined,
     @Req() request: RequestContextLike,
   ) {
-    await this.reports.markRefunded(id, {
+    // Without REFUND_APPROVE it waits for an approver (the user, 2026-12-21).
+    const done = await this.reports.refundOrAsk(id, {
       actorId: getActorId(user),
       ipAddress: getIpAddress(request),
+      permissions: user?.permissions,
     });
-    return ok({ refunded: true }, 'Marked refunded');
+    return ok(done, done.refunded ? 'Marked refunded' : 'Sent for approval');
   }
 
   @Post('refunds/:id/refund')
@@ -74,12 +76,50 @@ export class OrderReportsController {
     @CurrentUser() user: JwtRequestUser | undefined,
     @Req() request: RequestContextLike,
   ) {
-    await this.reports.markRefunded(
+    const done = await this.reports.refundOrAsk(
       id,
-      { actorId: getActorId(user), ipAddress: getIpAddress(request) },
+      {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+        permissions: user?.permissions,
+      },
       { send: true },
     );
+    return ok(done, done.refunded ? 'Refunded' : 'Sent for approval');
+  }
+
+  @Post('refunds/:id/approve')
+  @Permissions('REFUND_APPROVE')
+  @ApiOperation({ summary: 'Approve a refund waiting for approval: it is done as it was asked' })
+  @ApiOkResponse({ description: 'Refunded.' })
+  async approveRefund(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    await this.reports.approveRefund(id, {
+      actorId: getActorId(user),
+      ipAddress: getIpAddress(request),
+      permissions: user?.permissions,
+    });
     return ok({ refunded: true }, 'Refunded');
+  }
+
+  @Post('refunds/:id/reject')
+  @Permissions('REFUND_APPROVE')
+  @ApiOperation({ summary: 'Reject a refund waiting for approval, with why: it stays owed' })
+  @ApiOkResponse({ description: 'Rejected.' })
+  async rejectRefund(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: CancelPosOrderDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    await this.reports.rejectRefund(id, body.reason.trim(), {
+      actorId: getActorId(user),
+      ipAddress: getIpAddress(request),
+    });
+    return ok({ rejected: true }, 'Rejected');
   }
 
   @Get('amendments')

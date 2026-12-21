@@ -930,6 +930,39 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
   }
 
   /**
+   * The guest cancels their paid order (the old app's Cancel Order), only while the kitchen has
+   * not accepted it. Its bill is cancelled as the kitchen's Cancel does, so the payment shows on
+   * Refunds owed for an admin to send back; nothing is refunded from here.
+   */
+  async cancelPlaced(id: string, key: string) {
+    const order = await this.ownOrder(id, key);
+    const tooLate = new ConflictException(
+      'The kitchen has already started on your order, so it can no longer be cancelled here. Please call the restaurant.',
+    );
+
+    if (!order.billedOrderId) throw tooLate;
+
+    // Only from Placed: a kitchen accepting it at the same moment wins.
+    const { count } = await this.prisma.restaurantOrder.updateMany({
+      data: { cancelledAt: new Date(), status: OrderStatus.CANCELLED },
+      where: { id: order.billedOrderId, status: OrderStatus.PLACED },
+    });
+
+    if (count === 0) throw tooLate;
+
+    await this.auditLog?.record({
+      action: 'STATUS_CHANGE',
+      entityId: order.billedOrderId,
+      entityName: 'restaurant_orders',
+      newValue: { by: 'guest', status: OrderStatus.CANCELLED },
+      oldValue: { status: OrderStatus.PLACED },
+      summary: 'Guest cancelled their QR order before the kitchen accepted it',
+    });
+
+    return this.view(id);
+  }
+
+  /**
    * Settles waiting orders without the guest's page, as status() does: billed once paid (so the
    * kitchen hears of it after the guest closed the page), closed once the payment ended, and let
    * go as the kiosk's Cancel does when still unpaid after 3 minutes; the tills' payments the same
@@ -1137,6 +1170,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       include: {
         billedOrder: {
           select: {
+            acceptedAt: true,
             billNumber: true,
             deliveredAt: true,
             deliveryCode: true,
@@ -1165,7 +1199,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
             updatedAt: true,
           },
         },
-        restaurant: { select: { restaurantName: true } },
+        restaurant: { select: { mobile: true, restaurantName: true } },
       },
       where: { id },
     });
@@ -1191,6 +1225,8 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     );
 
     return {
+      /** When the kitchen took it (its first Preparing). */
+      acceptedAt: billed?.acceptedAt?.toISOString() ?? null,
       billNumber: billed?.billNumber ?? null,
       channel: order.channel,
       checkout: keyId
@@ -1241,6 +1277,8 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
         billed && prepMinutes
           ? new Date(billed.placedAt.valueOf() + prepMinutes * 60_000).toISOString()
           : null,
+      /** The restaurant's phone, for the guest's Call restaurant button. */
+      restaurantMobile: order.restaurant.mobile || null,
       restaurantName: order.restaurant.restaurantName,
       roomNumber: order.roomNumber,
       /**

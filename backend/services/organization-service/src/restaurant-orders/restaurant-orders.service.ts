@@ -43,14 +43,19 @@ export const NEXT_STATUSES: Record<OrderStatus, OrderStatus[]> = {
 };
 
 /**
- * Who may cancel an order, in one place. The kitchen, or the channel that sent it, only before it
- * is ready: NEXT_STATUSES above (setStatus, pushOrder). A counter bill only at the till
+ * Who may cancel an order, in one place. The channel that sent it only before it is ready:
+ * NEXT_STATUSES above (pushOrder). The kitchen also once it is ready, until handed over (the user,
+ * 2026-12-21): kitchenMay (setStatus). A counter bill only at the till
  * (PosService.cancel), with a reason that restocks the counter, at any status but cancelled: one
  * already handed over is a refund.
  */
 export function tillCancelRefusal(status: OrderStatus): string | null {
   return status === OrderStatus.CANCELLED ? 'This bill is already cancelled.' : null;
 }
+
+/** The kitchen's moves: the channel's, plus cancelling an order that is ready. */
+const kitchenMay = (from: OrderStatus, to: OrderStatus) =>
+  NEXT_STATUSES[from].includes(to) || (from === OrderStatus.READY && to === OrderStatus.CANCELLED);
 
 const orderSelect = {
   bedNumber: true,
@@ -331,12 +336,30 @@ export class RestaurantOrdersService {
 
   /** The kitchen screen: today's open orders, oldest first. */
   async listActive(restaurantId: string) {
+    const orders = await this.prisma.restaurantOrder.findMany({
+      orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
+      select: {
+        ...kitchenSelect,
+        lines: { select: { restaurantMenu: { select: { preparationTimeMinutes: true } } } },
+      },
+      take: 300,
+      where: { placedAt: { gte: activeSince() }, restaurantId, status: { in: ACTIVE_STATUSES } },
+    });
+
+    // When it should be ready (the slowest dish after it was placed), for the card's Delayed.
     return this.withStewardNames(
-      await this.prisma.restaurantOrder.findMany({
-        orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
-        select: kitchenSelect,
-        take: 300,
-        where: { placedAt: { gte: activeSince() }, restaurantId, status: { in: ACTIVE_STATUSES } },
+      orders.map(({ lines, ...order }) => {
+        const minutes = Math.max(
+          0,
+          ...lines.map((line) => line.restaurantMenu?.preparationTimeMinutes ?? 0),
+        );
+
+        return {
+          ...order,
+          readyBy: minutes
+            ? new Date(order.placedAt.valueOf() + minutes * 60_000).toISOString()
+            : null,
+        };
       }),
     );
   }
@@ -844,7 +867,7 @@ export class RestaurantOrdersService {
       );
     }
 
-    if (!NEXT_STATUSES[order.status].includes(status)) {
+    if (!kitchenMay(order.status, status)) {
       throw new ConflictException(`An order that is ${order.status} cannot be marked ${status}.`);
     }
 

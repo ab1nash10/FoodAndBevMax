@@ -148,3 +148,131 @@ test('a refund the gateway refuses stays owed; Pine Labs is refunded in cash', a
   );
   assert.equal(machine.update.mock.calls.length, 0);
 });
+
+/**
+ * Refunds are approved like complimentary meals (the user, 2026-12-21): whoever may approve them
+ * (REFUND_APPROVE: whoever approves IHC) refunds at once; anyone else's Refund waits for them.
+ */
+function approvals(payment: Record<string, unknown> | null = {}) {
+  const writes: Array<{ data: Record<string, unknown>; where: Record<string, unknown> }> = [];
+  const audits: Array<Record<string, unknown>> = [];
+  const row = payment && {
+    amount: 53,
+    hospitalId: 'h1',
+    id: 'pay-1',
+    paidReference: 'pay_9',
+    provider: 'RAZORPAY',
+    qrOrder: null,
+    refundRequestSend: null,
+    refundRequestedAt: null,
+    ...payment,
+  };
+  const tx = {
+    $queryRaw: () => Promise.resolve([]),
+    onlinePayment: {
+      findFirst: () => Promise.resolve(row),
+      update: (args: { data: Record<string, unknown>; where: Record<string, unknown> }) => {
+        writes.push(args);
+        return Promise.resolve({});
+      },
+      updateMany: (args: { data: Record<string, unknown>; where: Record<string, unknown> }) => {
+        writes.push(args);
+        return Promise.resolve({ count: row?.refundRequestedAt ? 1 : 0 });
+      },
+    },
+    qrOrder: { updateMany: () => Promise.resolve({ count: 0 }) },
+  };
+  const prisma = {
+    ...tx,
+    $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+  };
+  const service = new OrderReportsService(
+    {
+      record: (entry: Record<string, unknown>) => Promise.resolve(void audits.push(entry)),
+    } as unknown as AuditLogService,
+    {} as PosService,
+    prisma as unknown as PrismaService,
+    {} as ConfigService,
+  );
+  return { audits, service, writes };
+}
+
+const approver = { actorId: 'admin-1', permissions: ['ORDER_AMEND', 'REFUND_APPROVE'] };
+const supervisor = { actorId: 'sup-1', permissions: ['ORDER_AMEND'] };
+
+test('an approver refunds at once; anyone else sends it for approval and nothing is refunded', async () => {
+  const direct = approvals();
+  assert.deepEqual(await direct.service.refundOrAsk('pay-1', approver, { send: true }), {
+    refunded: true,
+    requested: false,
+  });
+  assert.equal(gatewayRefund.mock.calls.length, 1);
+  assert.ok(direct.writes[0]!.data.refundedAt instanceof Date);
+
+  gatewayRefund.mockClear();
+  const asked = approvals();
+  assert.deepEqual(await asked.service.refundOrAsk('pay-1', supervisor, { send: true }), {
+    refunded: false,
+    requested: true,
+  });
+  assert.equal(gatewayRefund.mock.calls.length, 0);
+  const request = asked.writes[0]!.data;
+  assert.equal(request.refundRequestedBy, 'sup-1');
+  assert.equal(request.refundRequestSend, true);
+  assert.ok(request.refundRequestedAt instanceof Date);
+  assert.equal(request.refundRejectReason, null);
+  assert.equal(request.refundedAt, undefined);
+  assert.equal(asked.audits.length, 1);
+
+  // Asked already: asking again changes nothing.
+  const twice = approvals({ refundRequestedAt: new Date() });
+  await assert.rejects(
+    twice.service.refundOrAsk('pay-1', supervisor, { send: true }),
+    (error: unknown) =>
+      error instanceof ConflictException && /waiting for approval/.test(error.message),
+  );
+});
+
+test('approving does what was asked: sent through the gateway, or marked refunded by hand', async () => {
+  const sent = approvals({ refundRequestSend: true, refundRequestedAt: new Date() });
+  await sent.service.approveRefund('pay-1', approver);
+  assert.equal(gatewayRefund.mock.calls.length, 1);
+  assert.ok(sent.writes.at(-1)!.data.refundedAt instanceof Date);
+
+  gatewayRefund.mockClear();
+  const byHand = approvals({
+    provider: 'PINELABS',
+    refundRequestSend: false,
+    refundRequestedAt: new Date(),
+  });
+  await byHand.service.approveRefund('pay-1', approver);
+  assert.equal(gatewayRefund.mock.calls.length, 0);
+  assert.ok(byHand.writes.at(-1)!.data.refundedAt instanceof Date);
+
+  // Nothing waiting: nothing to approve.
+  await assert.rejects(
+    approvals().service.approveRefund('pay-1', approver),
+    (error: unknown) =>
+      error instanceof ConflictException && /nothing waiting/i.test(error.message),
+  );
+});
+
+test('a rejected refund stays owed, with why, and can be asked for again', async () => {
+  const { audits, service, writes } = approvals({ refundRequestedAt: new Date() });
+
+  await service.rejectRefund('pay-1', 'Guest took the meal after all', approver);
+
+  assert.deepEqual(writes[0]!.data, {
+    refundRejectReason: 'Guest took the meal after all',
+    refundRejectedBy: 'admin-1',
+    refundRequestSend: null,
+    refundRequestedAt: null,
+    refundRequestedBy: null,
+  });
+  assert.equal(writes[0]!.where.refundedAt, null);
+  assert.equal(audits.length, 1);
+  await assert.rejects(
+    approvals().service.rejectRefund('pay-1', 'x', approver),
+    (error: unknown) => error instanceof ConflictException,
+  );
+});

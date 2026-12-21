@@ -675,3 +675,52 @@ test('the steward’s list says what to collect on which machine, until it is co
   );
   assert.equal(JSON.stringify(orders).includes('machine-1'), false);
 });
+
+test('the kitchen screen says when each order should be ready: its slowest dish after it was placed', async () => {
+  const { listed, service } = setUp();
+  listed.push(
+    {
+      id: 'order-1',
+      lines: [
+        { restaurantMenu: { preparationTimeMinutes: 10 } },
+        { restaurantMenu: { preparationTimeMinutes: 25 } },
+      ],
+      placedAt: new Date('2026-12-21T06:00:00Z'),
+      stewardId: null,
+    },
+    // Sent by another system, with no dish times: no time to be late against.
+    { id: 'order-2', lines: [], placedAt: new Date('2026-12-21T06:00:00Z'), stewardId: null },
+  );
+
+  const [timed, untimed] = (await service.listActive('restaurant-1')) as Array<
+    Record<string, unknown>
+  >;
+
+  assert.equal(timed!.readyBy, '2026-12-21T06:25:00.000Z');
+  assert.equal(untimed!.readyBy, null);
+  // The dishes' times stay on the server.
+  assert.equal('lines' in timed!, false);
+});
+
+test('the kitchen cancels a ready order too (the user, 2026-12-21); the channel that sent it cannot', async () => {
+  const ready = setUp({ channel: 'ROOM', status: 'READY', stewardId: 'steward-1' });
+  await ready.service.setStatus('order-1', 'CANCELLED', admin);
+  assert.equal(ready.updates[0]?.status, 'CANCELLED');
+  assert.equal(ready.conditions[0]?.status, 'READY');
+  assert.equal(ready.updates[0]?.stewardId, null);
+
+  const pushed = setUp({ status: 'READY' });
+  await assert.rejects(
+    pushed.service.pushOrder('order-key', {
+      orderId: 'ext-1',
+      orderNumber: 'A-1',
+      status: 'CANCELLED',
+    }),
+    ConflictException,
+  );
+  // Handed over is still final.
+  await assert.rejects(
+    setUp({ status: 'COLLECTED' }).service.setStatus('order-1', 'CANCELLED', admin),
+    ConflictException,
+  );
+});
