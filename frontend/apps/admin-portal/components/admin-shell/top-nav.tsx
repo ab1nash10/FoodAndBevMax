@@ -140,7 +140,9 @@ export function ModulePills({
               <Link
                 aria-current={active?.group === group ? 'page' : undefined}
                 className={cn(
-                  'relative isolate flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[14px] transition-colors duration-150',
+                  // Ten modules (a Super Admin's, since the 2026-12-21 stock split) fit from 1280px, and at
+                  // 2xl beside the full logo.
+                  'relative isolate flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[14px] transition-colors duration-150 2xl:px-3',
                   focusRing,
                   isChosen
                     ? cn('font-semibold text-white', !box && chosenPill)

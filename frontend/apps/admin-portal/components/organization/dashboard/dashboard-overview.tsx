@@ -63,7 +63,7 @@ function NewWorkspaceRow({ stats }: Readonly<{ stats: DashboardStats }>) {
 export function DashboardOverview() {
   const { hasPermission } = useAuth();
 
-  return hasPermission(['ORDER_REPORT_VIEW', 'POS_ORDER_VIEW']) ? (
+  return hasPermission(['ORDER_REPORT_VIEW', 'POS_ORDER_CREATE']) ? (
     <ServiceDashboard />
   ) : (
     <StockDashboard />

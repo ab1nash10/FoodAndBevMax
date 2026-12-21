@@ -76,7 +76,10 @@ export function FiltersMenu({
       const above = anchor.top - gap - margin;
       const flip = below < 240 && above > below;
 
-      panel.style.left = `${Math.max(margin, Math.min(preferred, window.innerWidth - margin - width))}px`;
+      const left = Math.max(margin, Math.min(preferred, window.innerWidth - margin - width));
+      panel.style.left = `${left}px`;
+      // Origin-aware: it grows out of (and shrinks back into) its button's side, above or below.
+      panel.style.transformOrigin = `${anchor.left + anchor.width / 2 - left}px ${flip ? '100%' : '0'}`;
       panel.style.top = flip ? '' : `${anchor.bottom + gap}px`;
       panel.style.bottom = flip ? `${window.innerHeight - anchor.top + gap}px` : '';
       panel.style.maxHeight = `${flip ? above : below}px`;

@@ -3,6 +3,7 @@
 import { Button } from '@aahar/ui';
 import { Moon, Sun } from 'lucide-react';
 import { useSavePreferences } from '@/components/preferences/use-preferences';
+import { IconSwap } from '@/components/swiss-motion';
 import { useTheme } from '@/components/theme-provider';
 
 export function ThemeToggle() {
@@ -24,11 +25,11 @@ export function ThemeToggle() {
       type="button"
       variant="outline"
     >
-      {isDark ? (
-        <Sun className="h-[18px] w-[18px]" strokeWidth={1.8} />
-      ) : (
-        <Moon className="h-[18px] w-[18px]" strokeWidth={1.8} />
-      )}
+      <IconSwap
+        first={<Moon className="h-[18px] w-[18px]" strokeWidth={1.8} />}
+        second={<Sun className="h-[18px] w-[18px]" strokeWidth={1.8} />}
+        showSecond={isDark}
+      />
     </Button>
   );
 }

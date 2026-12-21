@@ -1265,7 +1265,7 @@ export function BillingPageClient() {
                           ) : null}
                         </div>
                         {inCart > 0 ? (
-                          <div className="flex h-10 items-center justify-between rounded-control bg-ds-primary text-white">
+                          <div className="expand-in flex h-10 items-center justify-between rounded-control bg-ds-primary text-white">
                             <button
                               aria-label={`One less ${item.itemName}`}
                               className="grid h-full w-12 place-items-center rounded-l-control hover:bg-ds-primary-hover"

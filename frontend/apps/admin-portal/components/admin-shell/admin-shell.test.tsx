@@ -192,7 +192,7 @@ describe('the portal shell', () => {
     renderShell();
 
     const pills = within(screen.getByRole('navigation', { name: 'Modules' }));
-    expect(await pills.findByRole('link', { name: /Inventory\s*3\s*waiting/ })).toBeInTheDocument();
+    expect(await pills.findByRole('link', { name: /Store\s*3\s*waiting/ })).toBeInTheDocument();
   });
 
   it('sends a user away from a page they may not open, without showing it', async () => {

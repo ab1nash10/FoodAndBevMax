@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useScreenEnter } from './swiss-motion';
+import { IconSwap, useScreenEnter } from './swiss-motion';
 import { SavedViewTabs, SegmentedControl } from './ui-controls';
 
 // jsdom lays nothing out: each item's box is given by its text; the row itself sits at 0, 0.
@@ -137,5 +137,27 @@ describe('Swiss motion: a new screen slides in from where it was opened', () => 
     rerender(<Screen path="/b" rank={1} />);
 
     expect(animate).not.toHaveBeenCalled();
+  });
+});
+
+describe('IconSwap: two icons in one spot (2026-12-20)', () => {
+  it('keeps both icons mounted and marks which one shows, so CSS can crossfade them', () => {
+    const { container, rerender } = render(
+      <IconSwap
+        first={<i data-testid="sun" />}
+        second={<i data-testid="moon" />}
+        showSecond={false}
+      />,
+    );
+    const swap = container.querySelector('.icon-swap');
+    expect(swap).toHaveAttribute('aria-hidden', 'true');
+    expect(swap).not.toHaveAttribute('data-second');
+
+    rerender(
+      <IconSwap first={<i data-testid="sun" />} second={<i data-testid="moon" />} showSecond />,
+    );
+    expect(swap).toHaveAttribute('data-second');
+    expect(screen.getByTestId('sun')).toBeInTheDocument();
+    expect(screen.getByTestId('moon')).toBeInTheDocument();
   });
 });

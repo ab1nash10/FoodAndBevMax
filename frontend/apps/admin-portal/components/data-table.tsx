@@ -93,6 +93,13 @@ export function DataTable<Row>({
 }>) {
   // A list holding every row sorts here instead, when its columns say how.
   const [localSort, setLocalSort] = useState<Sorted | null>(null);
+  // Skeleton handoff: rows that replace the loading rows fade in (globals.css); cached rows don't.
+  const [wasLoading, setWasLoading] = useState(loading);
+  const [handoff, setHandoff] = useState(false);
+  if (Boolean(loading) !== Boolean(wasLoading)) {
+    setWasLoading(loading);
+    if (!loading) setHandoff(true);
+  }
   const current = sort ?? localSort;
   const shown = useMemo(() => {
     const column = sort ? undefined : columns.find((each) => each.key === localSort?.by);
@@ -232,7 +239,7 @@ export function DataTable<Row>({
             })}
           </tr>
         </thead>
-        <tbody>
+        <tbody className={handoff && !loading ? 'skeleton-handoff' : undefined}>
           {loading ? (
             <TableSkeletonRows
               cells={columns.slice(1).map((column) => column.className)}

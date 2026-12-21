@@ -66,13 +66,13 @@ for (const route of subRoutes) {
 // Spec trails.
 assert.equal(
   show(getBreadcrumbTrail('/inventory/transfers', params(`id=${id}`), all, { [id]: 'TRF0043' })),
-  '[Inventory] › Transfers(/inventory/transfers) › TRF0043',
+  '[Store] › Transfers(/inventory/transfers) › TRF0043',
 );
 assert.equal(
   show(
     getBreadcrumbTrail(`/inventory/transfers/${id}/acknowledge`, null, all, { [id]: 'TRF0043' }),
   ),
-  `[Inventory] › Transfers(/inventory/transfers) › TRF0043(/inventory/transfers?id=${id}) › Acknowledge`,
+  `[Store] › Transfers(/inventory/transfers) › TRF0043(/inventory/transfers?id=${id}) › Acknowledge`,
 );
 assert.equal(
   show(
@@ -103,7 +103,7 @@ assert.equal(
 );
 assert.equal(
   show(getBreadcrumbTrail('/inventory/transfers', params('q=TRF'), all)),
-  '[Inventory] › Transfers',
+  '[Store] › Transfers',
 );
 
 // Unknown paths fall back to the nearest known parent; a UUID segment reads "Details".
@@ -122,7 +122,7 @@ assert.equal(
 );
 assert.equal(
   show(getBreadcrumbTrail(`/inventory/transfers/${id}`, null, all)),
-  '[Inventory] › Transfers(/inventory/transfers) › Details',
+  '[Store] › Transfers(/inventory/transfers) › Details',
 );
 // A trailing slash is the same page.
 assert.equal(show(getBreadcrumbTrail('/masters/items/', null, all)), '[Item & menu] › Items');
@@ -132,7 +132,7 @@ assert.equal(
   show(
     getBreadcrumbTrail(`/inventory/transfers/${id}/acknowledge`, null, none, { [id]: 'TRF0043' }),
   ),
-  '[Inventory] › Transfers › TRF0043 › Acknowledge',
+  '[Store] › Transfers › TRF0043 › Acknowledge',
 );
 const onlyItems = (permission) => [permission].flat().includes('ITEM_VIEW');
 assert.equal(

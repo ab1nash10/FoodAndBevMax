@@ -222,7 +222,7 @@ export default function LoginPage() {
 
   return (
     // The brand panel on the left, the form on plain white beside it.
-    <main className="flex min-h-screen flex-wrap bg-ds-surface text-ds-text">
+    <main className="flex min-h-svh flex-wrap bg-ds-surface text-ds-text">
       <section
         aria-label="About F&B"
         className="relative isolate hidden max-w-[640px] flex-[1_1_520px] flex-col gap-8 overflow-hidden bg-[linear-gradient(150deg,#09336b_0%,#0b57a4_55%,#6e73fa_100%)] px-14 py-12 text-white lg:flex [@media(max-height:760px)]:gap-5 [@media(max-height:760px)]:py-8"

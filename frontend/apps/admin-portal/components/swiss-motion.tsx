@@ -7,7 +7,7 @@
  * Nothing waits on it: the indicator is placed before the first paint without sliding.
  * Reduced motion turns it off (globals.css).
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface IndicatorBox {
@@ -139,4 +139,22 @@ export function useScreenEnter<T extends HTMLElement>(pathname: string, rank: nu
   }, [pathname, rank]);
 
   return ref;
+}
+
+/**
+ * Two icons in one spot (show / hide, sun / moon): the shown one blurs and shrinks away as the
+ * other blurs in (globals.css .icon-swap), instead of one snapping to the other. Decorative: the
+ * button it sits in carries the name.
+ */
+export function IconSwap({
+  first,
+  second,
+  showSecond,
+}: Readonly<{ first: ReactNode; second: ReactNode; showSecond: boolean }>) {
+  return (
+    <span aria-hidden="true" className="icon-swap" data-second={showSecond ? '' : undefined}>
+      {first}
+      {second}
+    </span>
+  );
 }

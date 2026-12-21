@@ -27,10 +27,12 @@ interface TabPage {
   href: string;
 }
 
-const tabs: Array<{ group: string; icon: LucideIcon; label: string }> = [
-  { group: 'Dashboard', icon: LayoutGrid, label: 'Today' },
-  { group: 'POS', icon: Receipt, label: 'POS' },
-  { group: 'Inventory', icon: Package, label: 'Inventory' },
+// Stock is one tab for the three stock modules (Store, Kitchen, Restaurant): a phone's bar keeps
+// to a few thumb-sized tabs.
+const tabs: Array<{ groups: string[]; icon: LucideIcon; label: string }> = [
+  { groups: ['Dashboard'], icon: LayoutGrid, label: 'Today' },
+  { groups: ['POS'], icon: Receipt, label: 'POS' },
+  { groups: ['Store', 'Kitchen', 'Restaurant'], icon: Package, label: 'Stock' },
 ];
 
 /**
@@ -47,7 +49,7 @@ export function MobileTabBar({
   const prefetchProps = usePrefetchOnIntent();
   const activeGroup = pages.find((page) => page.href === activeHref)?.group;
   const items = tabs.flatMap((tab) => {
-    const first = pages.find((page) => page.group === tab.group);
+    const first = pages.find((page) => tab.groups.includes(page.group));
 
     return first ? [{ ...tab, href: first.href }] : [];
   });
@@ -59,15 +61,15 @@ export function MobileTabBar({
       aria-label="Sections"
       className="fixed inset-x-0 bottom-0 z-30 flex h-[68px] select-none border-t border-ds-border bg-ds-surface pb-[env(safe-area-inset-bottom)] nav:hidden"
     >
-      {items.map(({ group, href, icon: Icon, label }) => {
-        const isActive = group === activeGroup;
+      {items.map(({ groups, href, icon: Icon, label }) => {
+        const isActive = activeGroup !== undefined && groups.includes(activeGroup);
 
         return (
           <Link
             aria-current={isActive ? 'page' : undefined}
             className={cn(itemClass, isActive ? 'text-ds-link' : 'text-ds-muted')}
             href={href}
-            key={group}
+            key={label}
             {...prefetchProps(href)}
           >
             <span

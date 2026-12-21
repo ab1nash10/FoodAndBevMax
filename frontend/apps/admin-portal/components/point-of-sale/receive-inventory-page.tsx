@@ -177,7 +177,7 @@ export function ReceiveInventoryPageClient() {
                     error={transfersQuery.error}
                     hint={
                       view === 'PENDING_ACKNOWLEDGEMENT'
-                        ? 'Nothing is on its way. Stock is sent to a counter from Inventory → Transfers.'
+                        ? 'Nothing is on its way. Stock is sent to a counter from Store → Transfers.'
                         : 'Transfers this counter has checked in show here.'
                     }
                     isError={transfersQuery.isError}

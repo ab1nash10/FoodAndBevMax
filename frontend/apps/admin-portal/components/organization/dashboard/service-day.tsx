@@ -411,8 +411,15 @@ function HourChart({
             ))}
             {view === 'hourly' ? (
               <div className="absolute inset-0 flex items-end gap-1.5">
-                {rows.map((row) => {
+                {rows.map((row, index) => {
                   const now = (row.now / top) * 100;
+                  // Edge bars line their tip up with the chart's edge, so it never pokes past it.
+                  const tipSide =
+                    index < rows.length / 3
+                      ? 'left-0'
+                      : index >= (rows.length * 2) / 3
+                        ? 'right-0'
+                        : 'left-1/2 -translate-x-1/2';
                   const before = (row.before / top) * 100;
 
                   return (
@@ -434,7 +441,10 @@ function HourChart({
                       {/* The hour's numbers, shown on hover. */}
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-[8px] bg-[#0b1730] px-2.5 py-1.5 text-[11.5px] leading-4 text-white opacity-0 shadow-lg transition-opacity duration-100 group-hover:opacity-100"
+                        className={cn(
+                          'pointer-events-none absolute z-10 whitespace-nowrap rounded-[8px] bg-[#0b1730] px-2.5 py-1.5 text-[11.5px] leading-4 text-white opacity-0 shadow-lg transition-opacity duration-100 group-hover:opacity-100',
+                          tipSide,
+                        )}
                         style={{ bottom: `calc(${Math.min(Math.max(now, before), 70)}% + 8px)` }}
                       >
                         <span className="block font-semibold">
@@ -806,7 +816,7 @@ export function ServiceDay() {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(dayParam) && dayParam < today ? dayParam : today;
   const isToday = day === today;
   const [metric, setMetric] = useState<Metric>('sales');
-  const mayAsk = hasPermission(['ORDER_REPORT_VIEW', 'POS_ORDER_VIEW', 'ORDER_VIEW']);
+  const mayAsk = hasPermission(['ORDER_REPORT_VIEW', 'POS_ORDER_CREATE', 'ORDER_VIEW']);
   const service = useQuery({
     enabled: mayAsk && !isLoadingLocations,
     // Keeps the day on screen while another day or comparison loads, so nothing jumps.

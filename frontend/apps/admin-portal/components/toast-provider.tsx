@@ -220,8 +220,9 @@ function ToastCard({
   toast: ToastItem;
 }>) {
   const ref = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ pointerId: number; x: number } | null>(null);
+  const drag = useRef<{ at: number; pointerId: number; x: number } | null>(null);
   const [dragX, setDragX] = useState(0);
+  const [tilt, setTilt] = useState(0);
   const Icon = variantIcons[toast.variant];
   const { action } = toast;
   const isFront = index === 0;
@@ -240,6 +241,7 @@ function ToastCard({
   function endDrag(event: ReactPointerEvent) {
     if (drag.current?.pointerId !== event.pointerId) return;
     drag.current = null;
+    setTilt(0);
     if (Math.abs(dragX) > swipeAway) onClose(dragX > 0 ? 'right' : 'left');
     else setDragX(0);
   }
@@ -253,6 +255,7 @@ function ToastCard({
     ...(isTucked && frontHeight ? { height: frontHeight } : {}),
     opacity: isHidden ? 0 : dragX ? 1 - Math.min(Math.abs(dragX) / 240, 0.6) : 1,
     pointerEvents: isHidden ? 'none' : undefined,
+    rotate: tilt ? `${tilt}deg` : undefined,
     zIndex: 100 - index,
     ['--toast-leave-x' as string]:
       toast.leaving === 'right' ? '110%' : toast.leaving === 'left' ? '-110%' : '0',
@@ -264,17 +267,30 @@ function ToastCard({
       className={cn(
         'toast-enter absolute inset-x-0 top-0 origin-top touch-pan-y overflow-hidden rounded-card border border-ds-border bg-ds-surface/95 shadow-[0_16px_36px_-14px_rgb(14_26_43/0.32)] backdrop-blur-md select-none',
         // Dragging follows the finger; otherwise every move eases.
-        dragX ? 'transition-none' : 'transition-[transform,opacity,height] duration-200 ease-out',
+        // The tilt eases even mid-drag, so a jerky finger doesn't shake the card.
+        dragX
+          ? 'transition-[rotate] duration-150 ease-out'
+          : 'transition-[transform,opacity,height,rotate] duration-200 ease-out',
         toast.leaving && 'toast-leave',
       )}
       onPointerCancel={endDrag}
       onPointerDown={(event) => {
         if ((event.target as HTMLElement).closest('a, button')) return;
-        drag.current = { pointerId: event.pointerId, x: event.clientX - dragX };
+        drag.current = {
+          at: event.timeStamp,
+          pointerId: event.pointerId,
+          x: event.clientX - dragX,
+        };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
-        if (drag.current?.pointerId === event.pointerId) setDragX(event.clientX - drag.current.x);
+        if (drag.current?.pointerId !== event.pointerId) return;
+        const x = event.clientX - drag.current.x;
+        // Velocity tilt: leans the way it is flung, harder the faster (px/ms), up to 8deg.
+        const speed = (x - dragX) / Math.max(1, event.timeStamp - drag.current.at);
+        drag.current.at = event.timeStamp;
+        setTilt(Math.max(-8, Math.min(8, speed * 6)));
+        setDragX(x);
       }}
       onPointerUp={endDrag}
       ref={ref}

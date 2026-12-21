@@ -41,8 +41,10 @@ import {
   Tags,
   UserCog,
   Utensils,
+  UtensilsCrossed,
   UsersRound,
   Wallet,
+  Warehouse,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -57,13 +59,15 @@ export type NavBadge = 'grns' | 'productions' | 'transfers';
 
 export type NavGroupLabel =
   | 'Access'
-  | 'Inventory'
   | 'Item & menu'
+  | 'Kitchen'
   | 'Logs'
   | 'Organization'
   | 'Dashboard'
   | 'POS'
-  | 'Reports';
+  | 'Reports'
+  | 'Restaurant'
+  | 'Store';
 
 export interface NavPage {
   /** Hidden pages highlight this sidebar entry instead (same screen under another URL). */
@@ -258,7 +262,8 @@ export const navigationGroups: NavGroup[] = [
         href: '/pos/day',
         icon: Wallet,
         label: 'Day summary',
-        permissions: ['POS_ORDER_VIEW'],
+        // A cashier's takings: kitchen operators view the till's screens but bill nothing.
+        permissions: ['POS_ORDER_CREATE'],
       },
       // Back-office screens, not the till's (lib/pos-paths.ts): each closed shift's money check,
       // the restaurant admin's reasons, and the Supervisor's approval (2026-11-26).
@@ -304,8 +309,10 @@ export const navigationGroups: NavGroup[] = [
     label: 'POS',
     section: 'Operations',
   },
+  // Stock work, one module per kind of location (2026-12-21, was one 13-page Inventory module):
+  // Store, Kitchen and Restaurant. The pages keep their /inventory/ addresses.
   {
-    icon: Package,
+    icon: Warehouse,
     items: [
       {
         href: '/inventory/today',
@@ -352,6 +359,41 @@ export const navigationGroups: NavGroup[] = [
         record: 'id',
       },
       {
+        // The store counts a return in, which the API allows to those who post GRNs.
+        href: '/inventory/returns',
+        icon: PackagePlus,
+        label: 'Count returns',
+        permissions: ['GRN_POST'],
+      },
+    ],
+    label: 'Store',
+    section: 'Operations',
+  },
+  {
+    // Ready-made stock, as in the user's old app (2026-12-17): the kitchen adds stock into the
+    // pool and distributes it to a counter's operator.
+    icon: ChefHat,
+    items: [
+      {
+        href: '/inventory/stock',
+        icon: Package,
+        label: 'Inventory stock',
+        permissions: ['KITCHEN_STOCK_VIEW'],
+      },
+      {
+        href: '/inventory/distribute',
+        icon: Truck,
+        label: 'Distribute stock',
+        permissions: ['KITCHEN_TRANSFER_CREATE', 'KITCHEN_TRANSFER_VIEW'],
+      },
+    ],
+    label: 'Kitchen',
+    section: 'Operations',
+  },
+  {
+    icon: UtensilsCrossed,
+    items: [
+      {
         href: '/inventory/restaurant-stock',
         icon: Utensils,
         label: 'Restaurant stock',
@@ -363,27 +405,6 @@ export const navigationGroups: NavGroup[] = [
         icon: PackageMinus,
         label: 'Return to store',
         permissions: ['RESTAURANT_TRANSFER_SEND', 'TRANSFER_CREATE'],
-      },
-      {
-        // The store counts a return in, which the API allows to those who post GRNs.
-        href: '/inventory/returns',
-        icon: PackagePlus,
-        label: 'Count returns',
-        permissions: ['GRN_POST'],
-      },
-      // Ready-made stock, as in the user's old app (2026-12-17; the kitchen screens are gone): Add
-      // stock into the pool, distribute it to a counter's operator, and each shift's handover.
-      {
-        href: '/inventory/stock',
-        icon: ChefHat,
-        label: 'Inventory stock',
-        permissions: ['KITCHEN_STOCK_VIEW'],
-      },
-      {
-        href: '/inventory/distribute',
-        icon: Truck,
-        label: 'Distribute stock',
-        permissions: ['KITCHEN_TRANSFER_CREATE', 'KITCHEN_TRANSFER_VIEW'],
       },
       {
         // Every counter's stock at the location (the till's POS → Counter stock shows one).
@@ -400,7 +421,7 @@ export const navigationGroups: NavGroup[] = [
         permissions: ['STOCK_VIEW', 'SHIFT_RECONCILE', 'SHIFT_APPROVE'],
       },
     ],
-    label: 'Inventory',
+    label: 'Restaurant',
     section: 'Operations',
   },
   {

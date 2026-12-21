@@ -19,7 +19,7 @@ const todayInIndia = () =>
 /**
  * Add stock, as in the user's old app (2026-12-17): every ready-made item of a kitchen with
  * − / + and one Add stock. It is saved as a production posted at once, so the stock is in the
- * pool, ready to distribute to a counter's operator (Inventory → Distribute stock).
+ * pool, ready to distribute to a counter's operator (Kitchen → Distribute stock).
  */
 export function AddStockPanel({
   hospitalId,
@@ -74,7 +74,7 @@ export function AddStockPanel({
     onSuccess: (added) => {
       invalidateKitchenProductionQueries(queryClient);
       showToast({
-        description: 'Distribute it to a counter from Inventory → Distribute stock.',
+        description: 'Distribute it to a counter from Kitchen → Distribute stock.',
         title: `Stock added for ${added} ${added === 1 ? 'item' : 'items'}`,
         variant: 'success',
       });
@@ -181,7 +181,7 @@ export function QtyStepper({
     onChange(Math.min(max ?? Infinity, Math.max(0, Math.floor(next) || 0)));
 
   return (
-    <div className="flex h-10 items-stretch overflow-hidden rounded-control border border-ds-border">
+    <div className="flex h-10 items-stretch overflow-hidden rounded-control border border-ds-border focus-within:ring-2 focus-within:ring-ds-primary">
       <button
         aria-label={`One less ${name}`}
         className="grid w-10 place-items-center bg-ds-primary text-white hover:bg-ds-primary-hover disabled:opacity-40"

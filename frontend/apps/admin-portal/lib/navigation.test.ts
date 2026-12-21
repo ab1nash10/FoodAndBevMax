@@ -31,6 +31,32 @@ test('lands each role on the screen its permissions point to', () => {
   expect(canOpenPath('/deliveries', holding('ORDER_VIEW', 'ORDER_UPDATE'))).toBe(false);
 });
 
+test('a kitchen operator’s POS menu is the old app’s: no Billing, no Day summary (2026-12-17)', () => {
+  // The Kitchen Operator role's POS codes in prisma/seed-roles.ts.
+  const kitchen = holding(
+    'COUNTER_STOCK_RECEIVE',
+    'COUNTER_STOCK_VIEW',
+    'ORDER_VIEW',
+    'POS_MENU_UPDATE',
+    'POS_ORDER_HISTORY',
+    'POS_ORDER_VIEW',
+  );
+  const pos = navigationGroups.find((group) => group.label === 'POS')!;
+
+  expect(
+    pos.items.filter((page) => kitchen(page.permissions ?? [])).map((page) => page.label),
+  ).toEqual([
+    'Orders',
+    'Bill history',
+    'Complimentary',
+    'Counter menu',
+    'Counter stock',
+    'Receive inventory',
+  ]);
+  // A cashier still has both.
+  expect(canOpenPath('/pos/day', holding('POS_ORDER_CREATE', 'POS_ORDER_VIEW'))).toBe(true);
+});
+
 test('My deliveries is a steward’s own screen; room deliveries sit beside the POS orders', () => {
   // Admins hold every permission, ORDER_DELIVER included: still not a steward's phone screen.
   const admin = holding('ORDER_DELIVER', 'ORDER_VIEW', 'ORDER_STEWARD_ASSIGN');
@@ -44,19 +70,29 @@ test('My deliveries is a steward’s own screen; room deliveries sit beside the 
   expect(canOpenPath('/kitchen/deliveries', admin)).toBe(false);
 });
 
-test('ready-made stock is Inventory stock, Distribute stock and Counter shifts; no Kitchen screens (the user, 2026-12-17)', () => {
+test('stock work is split by kind of location: Store, Kitchen, Restaurant (the user, 2026-12-21)', () => {
   const group = (label: string) =>
     navigationGroups.find((entry) => entry.label === label)?.items.map((page) => page.href);
 
-  expect(navigationGroups.map((entry) => entry.label)).not.toContain('Kitchen');
-  expect(group('Inventory')).toEqual(
-    expect.arrayContaining([
-      '/inventory/stock',
-      '/inventory/distribute',
-      '/inventory/counter-stock',
-      '/inventory/counter-shifts',
-    ]),
-  );
+  expect(navigationGroups.map((entry) => entry.label)).not.toContain('Inventory');
+  expect(group('Store')).toEqual([
+    '/inventory/today',
+    '/inventory/erp-grns',
+    '/inventory/store-stock',
+    '/inventory/stock-levels',
+    '/inventory/stock-ledgers',
+    '/inventory/transfers',
+    '/inventory/returns',
+  ]);
+  // Ready-made stock as in the old app (2026-12-17): the kitchen adds it and distributes it.
+  expect(group('Kitchen')).toEqual(['/inventory/stock', '/inventory/distribute']);
+  expect(group('Restaurant')).toEqual([
+    '/inventory/restaurant-stock',
+    '/inventory/returns/new',
+    '/inventory/counter-stock',
+    '/inventory/counter-shifts',
+  ]);
+  // The old kitchen screens (tablet, production, kitchen stock) stay gone.
   expect(
     navigationGroups
       .flatMap((entry) => entry.items)

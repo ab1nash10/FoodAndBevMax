@@ -223,3 +223,22 @@ describe('the shared list table', () => {
     expect(screen.queryByText('No dishes yet')).toBeNull();
   });
 });
+
+describe('skeleton handoff (2026-12-20)', () => {
+  it('fades the rows in only when they replace the loading rows', () => {
+    const { container, rerender } = render(
+      <DataTable columns={columns} loading rowKey={(dish) => dish.id} rows={[]} />,
+    );
+    expect(container.querySelector('tbody.skeleton-handoff')).toBeNull();
+
+    rerender(<DataTable columns={columns} rowKey={(dish) => dish.id} rows={dishes} />);
+    expect(container.querySelector('tbody.skeleton-handoff')).not.toBeNull();
+  });
+
+  it('shows cached rows straight away, with no fade', () => {
+    const { container } = render(
+      <DataTable columns={columns} rowKey={(dish) => dish.id} rows={dishes} />,
+    );
+    expect(container.querySelector('tbody.skeleton-handoff')).toBeNull();
+  });
+});

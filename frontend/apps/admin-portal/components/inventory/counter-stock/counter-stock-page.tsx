@@ -36,7 +36,7 @@ import { cn } from '@/lib/utils';
 type ItemTypeChoice = '' | 'MRP' | 'READYMADE';
 
 /**
- * Inventory → Counter stock (the user, 2026-12-17): what every counter at a location holds, the
+ * Restaurant → Counter stock (the user, 2026-12-17): what every counter at a location holds, the
  * ready-made stock distributed to it and its MRP batches, each counter named by its restaurant.
  * The till's own POS → Counter stock shows one counter; this is the store's view of them all.
  */

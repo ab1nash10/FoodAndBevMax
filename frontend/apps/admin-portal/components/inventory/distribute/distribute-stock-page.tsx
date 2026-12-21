@@ -421,7 +421,7 @@ function DistributePanel({
           <p className="text-sm text-ds-muted">Loading stock…</p>
         ) : items.length === 0 ? (
           <p className="text-sm text-ds-muted">
-            No ready-made stock today. Add it from Inventory → Inventory stock.
+            No ready-made stock today. Add it from Kitchen → Inventory stock.
           </p>
         ) : (
           <ul className="divide-y divide-ds-border">

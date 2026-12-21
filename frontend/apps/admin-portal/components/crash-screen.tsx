@@ -22,7 +22,7 @@ export function CrashScreen({ error, retry }: Readonly<{ error: unknown; retry: 
   }, [digest, error]);
 
   return (
-    <main className="grid min-h-screen place-items-center bg-background px-4 py-10 text-foreground">
+    <main className="grid min-h-svh place-items-center bg-background px-4 py-10 text-foreground">
       <section className="w-full max-w-lg rounded-xl border border-ds-border bg-ds-surface p-8 text-center shadow-xl shadow-ds-text/10">
         <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-ds-status-pending-bg text-ds-status-pending-fg">
           <AlertTriangle aria-hidden="true" className="h-7 w-7" />

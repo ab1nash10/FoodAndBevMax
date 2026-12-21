@@ -2,7 +2,7 @@
 
 // Interactive primitives live apart from ui.tsx so server-rendered pages can keep importing the
 // static pieces (Panel, Field, Badge...) without being pulled into the client bundle.
-import { SlideIndicator, useSlidingIndicator } from '@/components/swiss-motion';
+import { IconSwap, SlideIndicator, useSlidingIndicator } from '@/components/swiss-motion';
 import { matches } from '@/components/select-search';
 import { Input } from '@/components/ui';
 import { cn } from '@/lib/utils';
@@ -43,11 +43,11 @@ export const PasswordInput = forwardRef<
         onClick={() => setIsVisible((current) => !current)}
         type="button"
       >
-        {isVisible ? (
-          <EyeOff aria-hidden="true" className="h-4 w-4" />
-        ) : (
-          <Eye aria-hidden="true" className="h-4 w-4" />
-        )}
+        <IconSwap
+          first={<Eye className="h-4 w-4" />}
+          second={<EyeOff className="h-4 w-4" />}
+          showSecond={isVisible}
+        />
       </button>
     </span>
   );
@@ -286,6 +286,7 @@ export function Toggle({ ariaLabel, checked, disabled = false, id, label, onChan
   const control = (
     <button
       aria-checked={checked}
+      data-toggle=""
       aria-label={label ? undefined : ariaLabel}
       className={cn(
         'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ds-surface disabled:cursor-not-allowed disabled:opacity-60',
@@ -299,8 +300,8 @@ export function Toggle({ ariaLabel, checked, disabled = false, id, label, onChan
     >
       <span
         className={cn(
-          'inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform',
-          checked ? 'translate-x-[18px]' : 'translate-x-[2px]',
+          'toggle-knob inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs',
+          checked ? 'translate-x-[18px] origin-right' : 'translate-x-[2px] origin-left',
         )}
       />
     </button>

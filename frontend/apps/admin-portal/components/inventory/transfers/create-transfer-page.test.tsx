@@ -191,7 +191,7 @@ describe('a new transfer', () => {
     expect(items.getByText('10')).toBeInTheDocument();
     expect(
       items.getByText(
-        '1 batch at this store is not scanned in yet, so it cannot be sent. Scan it on its ERP GRN (Inventory → ERP GRNs).',
+        '1 batch at this store is not scanned in yet, so it cannot be sent. Scan it on its ERP GRN (Store → ERP GRNs).',
       ),
     ).toBeInTheDocument();
   });

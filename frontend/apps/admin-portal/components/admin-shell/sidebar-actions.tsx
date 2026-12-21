@@ -108,11 +108,12 @@ export function AccountMenu({
       <div
         className={cn(
           'absolute z-50 min-w-56 rounded-card border border-ds-border bg-ds-surface p-1.5 shadow-xl shadow-black/30',
+          'menu-in',
           below
-            ? 'right-0 top-full mt-2'
+            ? 'right-0 top-full mt-2 origin-top-right'
             : compact
-              ? 'bottom-0 left-full ml-2'
-              : 'bottom-full left-0 mb-2 w-full',
+              ? 'bottom-0 left-full ml-2 origin-bottom-left'
+              : 'bottom-full left-0 mb-2 w-full origin-bottom',
         )}
         role="menu"
       >

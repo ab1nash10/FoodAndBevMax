@@ -5,7 +5,7 @@ import { cn } from './utils';
 
 // Colours are the portal's design tokens (ds-*), so they follow its light and dark themes.
 export const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 rounded-control text-[14px] font-semibold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.98] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary focus-visible:ring-offset-2 focus-visible:ring-offset-ds-surface disabled:pointer-events-none disabled:opacity-50',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-control text-[14px] font-semibold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.98] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary focus-visible:ring-offset-2 focus-visible:ring-offset-ds-surface disabled:pointer-events-none disabled:opacity-50',
   {
     defaultVariants: {
       size: 'default',

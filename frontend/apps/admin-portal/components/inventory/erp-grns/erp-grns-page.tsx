@@ -133,7 +133,7 @@ export function ErpGrnsPageClient({ log = false }: Readonly<{ log?: boolean }> =
       <AppPageHeader
         description="GRNs the ERP sent. Goods in go into the location's Main Store as they arrive; a reverse takes what the store holds, and the rest stays owed (Pending) until the batch comes back. A GRN F&B cannot take is on ERP GRN errors."
         action={!log && hasPermission('role:Super Admin') ? <RequiredFieldsButton /> : undefined}
-        eyebrow={log ? 'Logs' : 'Inventory'}
+        eyebrow={log ? 'Logs' : 'Store'}
         title={log ? 'ERP GRN log' : 'ERP GRNs'}
       />
 

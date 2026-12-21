@@ -28,7 +28,7 @@ import { ModulePills, ModuleTabs, pillLabel, useModules } from '@/components/adm
 
 function LoadingShell({ onRetry }: Readonly<{ onRetry?: () => void }>) {
   return (
-    <div className="min-h-screen bg-background p-6">
+    <div className="min-h-svh bg-background p-6">
       <div className="mx-auto max-w-5xl space-y-4">
         {onRetry ? (
           <EmptyState
@@ -190,7 +190,7 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
   );
 
   return (
-    <div className="app-canvas relative isolate min-h-screen text-ds-text">
+    <div className="app-canvas relative isolate min-h-svh text-ds-text">
       <a
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-70 focus:rounded-control focus:bg-ds-surface focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-ds-link focus:shadow-xl focus:outline-hidden focus:ring-2 focus:ring-ds-primary"
         href="#main-content"

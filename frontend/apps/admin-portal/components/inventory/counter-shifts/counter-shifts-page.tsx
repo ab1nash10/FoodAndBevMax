@@ -206,7 +206,7 @@ function SessionsPanel({ id, onClose }: Readonly<{ id: string | null; onClose: (
 }
 
 /**
- * Inventory → Counter shifts, as the user's old app (2026-12-17): every shift by its number, whether
+ * Restaurant → Counter shifts, as the user's old app (2026-12-17): every shift by its number, whether
  * its operator reviewed the handover (they do as they end it), its login sessions, and its handover
  * sheet to view or download.
  */

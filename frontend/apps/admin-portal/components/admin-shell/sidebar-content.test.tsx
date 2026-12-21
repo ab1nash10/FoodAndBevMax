@@ -38,10 +38,7 @@ describe('the side menu', () => {
 
     const menu = within(screen.getByRole('navigation', { name: 'Modules' }));
     expect(menu.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
-    expect(menu.getByRole('button', { name: 'Inventory' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
+    expect(menu.getByRole('button', { name: 'Store' })).toHaveAttribute('aria-expanded', 'true');
     expect(menu.getByRole('button', { name: 'Item & menu' })).toHaveAttribute(
       'aria-expanded',
       'false',
@@ -69,8 +66,8 @@ describe('the side menu', () => {
 
     // ERP GRNs carry the count of GRNs waiting on the store.
     expect(screen.getByRole('link', { name: /ERP GRNs\s*4\s*waiting/ })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Inventory' }));
-    expect(screen.getByRole('button', { name: /Inventory\s*4\s*waiting/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Store' }));
+    expect(screen.getByRole('button', { name: /Store\s*4\s*waiting/ })).toBeInTheDocument();
   });
 
   it('closes the phone menu when a page is picked', async () => {
@@ -113,23 +110,19 @@ describe('the work-waiting counts', () => {
 describe('the phone tab bar', () => {
   const pages = [
     { group: 'Dashboard', href: '/dashboard' },
-    { group: 'Inventory', href: '/inventory/erp-grns' },
-    { group: 'Inventory', href: '/inventory/store-stock' },
+    { group: 'Store', href: '/inventory/erp-grns' },
+    { group: 'Store', href: '/inventory/store-stock' },
+    { group: 'Kitchen', href: '/inventory/stock' },
   ];
 
   it('offers the day-to-day sections the user may open, each at its first page', () => {
-    renderScreen(<MobileTabBar onMore={vi.fn()} pages={pages} pathname="/inventory/store-stock" />);
+    renderScreen(<MobileTabBar onMore={vi.fn()} pages={pages} pathname="/inventory/stock" />);
 
+    // One Stock tab for Store, Kitchen and Restaurant, lit on a page of any of them.
     const bar = within(screen.getByRole('navigation', { name: 'Sections' }));
-    expect(bar.getAllByRole('link').map((link) => link.textContent)).toEqual([
-      'Today',
-      'Inventory',
-    ]);
-    expect(bar.getByRole('link', { name: 'Inventory' })).toHaveAttribute(
-      'href',
-      '/inventory/erp-grns',
-    );
-    expect(bar.getByRole('link', { name: 'Inventory' })).toHaveAttribute('aria-current', 'page');
+    expect(bar.getAllByRole('link').map((link) => link.textContent)).toEqual(['Today', 'Stock']);
+    expect(bar.getByRole('link', { name: 'Stock' })).toHaveAttribute('href', '/inventory/erp-grns');
+    expect(bar.getByRole('link', { name: 'Stock' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('opens the full menu from More', async () => {

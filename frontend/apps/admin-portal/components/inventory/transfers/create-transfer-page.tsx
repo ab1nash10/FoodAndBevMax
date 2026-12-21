@@ -80,7 +80,7 @@ function emptyHeader(hospitalId: string): TransferHeaderFormValues {
 
 const sourceTypeChoices = [
   { label: 'Store', permissions: ['TRANSFER_CREATE'], value: 'STORE' },
-  // No Kitchen: ready-made stock goes out from Inventory -> Distribute stock (the user, 2026-12-17).
+  // No Kitchen: ready-made stock goes out from Kitchen -> Distribute stock (the user, 2026-12-17).
   // A restaurant passes its ready-made leftovers to another restaurant.
   {
     label: 'Restaurant',
@@ -1051,8 +1051,8 @@ export function CreateTransferPageClient() {
                 {awaitingScan > 0 ? (
                   <p className="rounded-xl bg-ds-status-pending-bg px-3 py-2 text-[12.5px] text-ds-status-pending-fg">
                     {awaitingScan === 1
-                      ? '1 batch at this store is not scanned in yet, so it cannot be sent. Scan it on its ERP GRN (Inventory → ERP GRNs).'
-                      : `${awaitingScan} batches at this store are not scanned in yet, so they cannot be sent. Scan them on their ERP GRNs (Inventory → ERP GRNs).`}
+                      ? '1 batch at this store is not scanned in yet, so it cannot be sent. Scan it on its ERP GRN (Store → ERP GRNs).'
+                      : `${awaitingScan} batches at this store are not scanned in yet, so they cannot be sent. Scan them on their ERP GRNs (Store → ERP GRNs).`}
                   </p>
                 ) : null}
                 <div className="relative">
