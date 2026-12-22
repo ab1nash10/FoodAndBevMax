@@ -129,6 +129,19 @@ export class StoreItemsRepository {
     });
   }
 
+  /** The MRP each item's newest goods-in GRN row brought to each store, keyed "itemId|storeId". */
+  async lastMrps(itemIds: string[], storeIds: string[]): Promise<Map<string, number>> {
+    if (!itemIds.length) return new Map();
+    const rows = await this.prisma.$queryRaw<
+      Array<{ item_id: string; mrp: number; store_id: string }>
+    >`SELECT DISTINCT ON (item_id, store_id) item_id::text, store_id::text, mrp::float8 AS mrp
+        FROM grn_entries
+       WHERE flag = 0 AND mrp IS NOT NULL
+         AND item_id = ANY(${itemIds}::uuid[]) AND store_id = ANY(${storeIds}::uuid[])
+       ORDER BY item_id, store_id, created_at DESC`;
+    return new Map(rows.map((row) => [`${row.item_id}|${row.store_id}`, row.mrp]));
+  }
+
   async update(
     id: string,
     data: Prisma.StoreItemUpdateInput,

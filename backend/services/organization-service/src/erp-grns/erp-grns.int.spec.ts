@@ -3,6 +3,7 @@
 // rest owed until the batch comes back, the F&B Admins emailed), the same grn_No again adds to that
 // GRN, a GRN AAHAR cannot take is listed for the store team, and the ERP reads back what moved.
 // Runs only with DATABASE_URL_TEST.
+import { titleCase } from '@aahar/config';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -446,6 +447,24 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     ]);
   });
 
+  // The user (2026-12-22): putting a GRN item on a menu starts from the MRP the GRN brought.
+  it("a store mapping carries the MRP its item's newest GRN brought there", async () => {
+    const mapping = async () =>
+      (
+        (await h.ok('GET', `/store-items?itemId=${fx.item2Id}&storeId=${fx.storeId}`))
+          .items as Body[]
+      )[0]!;
+    const juice = { item_name: 'Juice', part_item_code: fx.item2Code };
+
+    await send(grn(newGrnNumber(), [{ batch: `M1-${run}`, qty: 2 }], { ...juice, MRP: 18.5 }));
+    expect((await mapping()).lastMrp).toBe(18.5);
+
+    // A newer GRN with a new MRP replaces it; one that sent no MRP leaves it.
+    await send(grn(newGrnNumber(), [{ batch: `M2-${run}`, qty: 2 }], { ...juice, MRP: 21 }));
+    await send(grn(newGrnNumber(), [{ batch: `M3-${run}`, qty: 2 }], { ...juice, MRP: null }));
+    expect((await mapping()).lastMrp).toBe(21);
+  });
+
   // The user (2026-12-05): the same GRN again, even the same rows, is received again and adds up.
   it('the same GRN sent twice at once goes into stock twice, one after the other', async () => {
     const grnNumber = newGrnNumber();
@@ -545,7 +564,6 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
       failed([
         'Every row of a GRN must have the same location',
         'Location NO-SUCH-PLACE is not in AAHAR',
-        'Item code NO-SUCH-ITEM is not in AAHAR',
       ]),
     ]);
     expect((await erp('GET', `/erp/grns/${grnNumber}`)).status).toBe(404);
@@ -556,7 +574,6 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
         errors: [
           'Every row of a GRN must have the same location',
           'Location NO-SUCH-PLACE is not in AAHAR',
-          'Item code NO-SUCH-ITEM is not in AAHAR',
         ],
         fixed_at: null,
         fixed_by: null,
@@ -778,7 +795,7 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
 
   it('a refused GRN is fixed on ERP GRN errors and received, once', async () => {
     const grnNumber = newGrnNumber();
-    const [row] = grn(grnNumber, [{ batch: `X-${run}`, qty: 3 }], { part_item_code: 'NO-SUCH' });
+    const [row] = grn(grnNumber, [{ batch: `X-${run}`, qty: 3 }], { location: 'NO-SUCH' });
     expect((await send([row!])).status).toBe(422);
     const refusalId = (
       (await h.ok('GET', `/grn-entries/refusals?search=${grnNumber}`)).items as Body[]
@@ -788,12 +805,12 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
 
     // Still wrong: refused with why, and nothing new on the list.
     const again = await receive([row!]);
-    expect([again.status, again.body.errors]).toEqual([422, ['Item code NO-SUCH is not in AAHAR']]);
+    expect([again.status, again.body.errors]).toEqual([422, ['Location NO-SUCH is not in AAHAR']]);
     expect(
       ((await h.ok('GET', `/grn-entries/refusals?search=${grnNumber}`)).items as Body[]).length,
     ).toBe(1);
 
-    const fixed = await receive([{ ...row, part_item_code: fx.itemCode }]);
+    const fixed = await receive([{ ...row, location: fx.hospitalCode }]);
     expect([fixed.status, fixed.data.transactionNumber]).toEqual([
       200,
       expect.stringMatching(uuid),
@@ -807,8 +824,103 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
       transaction_number: fixed.data.transactionNumber,
     });
     // Received once: fixing it again is refused.
-    expect((await receive([{ ...row, part_item_code: fx.itemCode }])).status).toBe(409);
+    expect((await receive([{ ...row, location: fx.hospitalCode }])).status).toBe(409);
     expect(await storeQty(`X-${run}`)).toBe(3);
+  });
+
+  // The user, 2026-12-22: EAM sends its own item codes (FNB01720 for a Coke can). Each is mapped
+  // to an AAHAR item the first time it comes; one AAHAR never had becomes a new item, mapped to
+  // the code and set up in the Main Store, and the stock goes in.
+  describe('EAM item codes', () => {
+    const codeRows = async (search: string) =>
+      (await h.ok('GET', `/grn-entries/item-codes?search=${search}`)).items as Body[];
+
+    it('a code never seen makes a new item in the Main Store; the next GRN finds it', async () => {
+      const eam = `FNB${run}`.toUpperCase();
+      const name = `EAM COCONUT WATER ${run}`.toUpperCase();
+      const grnNumber = newGrnNumber();
+      const first = await send(
+        grn(grnNumber, [{ batch: `N1-${run}`, qty: 4 }], { item_name: name, part_item_code: eam }),
+      );
+      expect(first.status).toBe(200);
+
+      const [mapping] = await codeRows(eam);
+      expect(mapping).toMatchObject({
+        erpCode: eam,
+        itemCode: expect.stringMatching(/^ITM\d+$/) as unknown,
+        itemCreated: true,
+        // EAM names come in capitals: kept in the same Title Case as typed names.
+        itemName: titleCase(name),
+      });
+      const itemId = mapping!.itemId as string;
+      expect(await storeQty(`N1-${run}`, itemId)).toBe(4);
+      const inStore = await h.rawQuery<{ n: string }>(
+        `SELECT count(*)::text AS n FROM store_items WHERE item_id = $1::uuid AND store_id = $2::uuid AND deleted_at IS NULL`,
+        itemId,
+        fx.storeId,
+      );
+      expect(inStore[0]!.n).toBe('1');
+      // EAM reads its GRN back in its own code.
+      expect(((await readBack(grnNumber)).rows as Body[])[0]).toMatchObject({
+        part_item_code: eam,
+      });
+
+      // Next time, whatever the case or name: the same item, nothing new.
+      const second = await send(
+        grn(newGrnNumber(), [{ batch: `N2-${run}`, qty: 2 }], {
+          item_name: 'Another name',
+          part_item_code: eam.toLowerCase(),
+        }),
+      );
+      expect(second.status).toBe(200);
+      expect(await storeQty(`N2-${run}`, itemId)).toBe(2);
+      expect(await codeRows(eam)).toHaveLength(1);
+    });
+
+    it('a code that is an AAHAR item code lands on that item, and is listed', async () => {
+      await send(grn(newGrnNumber(), [{ batch: `O-${run}`, qty: 1 }]));
+      expect(await codeRows(fx.itemCode)).toEqual([
+        expect.objectContaining({ erpCode: fx.itemCode, itemCreated: false, itemId: fx.itemId }),
+      ]);
+    });
+
+    it('a new code named as an item AAHAR has is mapped to that item', async () => {
+      const eam = `FNBN${run}`.toUpperCase();
+      const sent = await send(
+        grn(newGrnNumber(), [{ batch: `M-${run}`, qty: 2 }], {
+          item_name: fx.itemName.toUpperCase(),
+          part_item_code: eam,
+        }),
+      );
+      expect(sent.status).toBe(200);
+      expect(await codeRows(eam)).toEqual([
+        expect.objectContaining({ itemCreated: false, itemId: fx.itemId }),
+      ]);
+      expect(await storeQty(`M-${run}`)).toBe(2);
+    });
+
+    it('a new code without an item name is refused: the item would have no name', async () => {
+      const eam = `FNBX${run}`.toUpperCase();
+      const sent = await send(
+        grn(newGrnNumber(), [{ batch: 'B', qty: 1 }], { item_name: '', part_item_code: eam }),
+      );
+      expect([sent.status, sent.body.errors]).toEqual([
+        422,
+        [`Item code ${eam} is new to AAHAR: send its item_name so the item can be made`],
+      ]);
+      expect(await codeRows(eam)).toEqual([]);
+    });
+
+    it("the ERP's stock check knows only mapped codes", async () => {
+      const check = await erp(
+        'GET',
+        `/erp/stock?location=${fx.hospitalCode}&part_item_code=FNBNONE${run}&batch=B`,
+      );
+      expect([check.status, check.body.errors]).toEqual([
+        422,
+        [`Item code FNBNONE${run.toUpperCase()} is not in AAHAR`],
+      ]);
+    });
   });
 
   it('one GRN carries several items, each with several batches (the same batch name on both)', async () => {

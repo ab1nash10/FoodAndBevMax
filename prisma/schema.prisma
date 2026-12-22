@@ -1441,6 +1441,7 @@ model Item {
   transferAcknowledgementLines TransferAcknowledgementLine[]
   transferLines                TransferLine[]
   grnEntries                   GrnEntry[]
+  erpItemCodes                 ErpItemCode[]
 
   @@index([categoryId])
   @@index([deletedAt])
@@ -1754,6 +1755,9 @@ model GrnEntry {
   storeCode         String         @map("store_code")
   itemCode          String         @map("item_code")
   itemName          String?        @map("item_name")
+  /// The item code as the ERP (EAM) sent it, given back to it; item_code is AAHAR's. Null on
+  /// rows from before 2026-12-22, when the two were the same.
+  erpItemCode       String?        @map("erp_item_code")
   uom               String?
   hsnCode           String?        @map("hsn_code")
   batchNumber       String         @map("batch_number")
@@ -1837,6 +1841,24 @@ model ErpGrnRefusal {
 /// Which of the ERP GRN row fields that may be left out must be sent after all (the user,
 /// 2026-12-09; a Super Admin sets them). One row; none means every one of them may be left out.
 /// location, part_item_code, transaction_qty and grn_No are always needed.
+/// An EAM item code and the AAHAR item it stands for (the user, 2026-12-22), set the first time a
+/// GRN brings the code: an AAHAR item with that code or name, else a new item made for it. Codes in
+/// capitals.
+model ErpItemCode {
+  erpCode     String   @id @map("erp_code")
+  itemId      String   @map("item_id") @db.Uuid
+  /// Whether AAHAR made the item for this code (else the code named an item it had).
+  itemCreated Boolean  @default(false) @map("item_created")
+  /// The GRN that first brought the code.
+  grnNumber   String?  @map("grn_number")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  item Item @relation(fields: [itemId], references: [id])
+
+  @@index([itemId])
+  @@map("erp_item_codes")
+}
+
 model ErpGrnSetting {
   id             Int      @id @default(1) @map("erp_grn_setting_id") @db.SmallInt
   requiredFields String[] @default([]) @map("required_fields")

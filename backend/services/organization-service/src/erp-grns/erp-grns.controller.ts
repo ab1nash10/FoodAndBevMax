@@ -25,6 +25,7 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
 import { getActorId, getIpAddress, type RequestContextLike } from '../common/request-context';
 import {
   CloseGrnEntryDto,
@@ -179,6 +180,14 @@ export class GrnEntriesController {
       message: 'Success',
       success: true,
     };
+  }
+
+  // Before :grnNumber, which would otherwise take "item-codes" as a GRN number.
+  @Get('item-codes')
+  @Permissions('GRN_VIEW')
+  @ApiOperation({ summary: 'Each EAM item code and the AAHAR item it is mapped to' })
+  async listItemCodes(@Query() query: PaginationQueryDto) {
+    return { data: await this.erpGrns.listItemCodes(query), message: 'Success', success: true };
   }
 
   // Before :grnNumber, which would otherwise take "refusals" as a GRN number.

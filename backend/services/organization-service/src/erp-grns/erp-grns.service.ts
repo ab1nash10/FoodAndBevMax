@@ -27,6 +27,7 @@ import { readScan, type ScanRead } from '../common/gs1';
 import { Mailer } from '../common/mailer';
 import { getPageMeta, getPagination } from '../common/pagination';
 import { worksAt } from '../common/permission-holders';
+import type { PaginationQueryDto } from '../common/dto/pagination-query.dto';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { ActorContext } from '../common/request-context';
 import { StoreArrivals, type StoreArrival } from '../common/store-arrivals';
@@ -48,6 +49,7 @@ import {
 } from './dto/erp-grn.dto';
 import { batchScanKey } from './batch-scans';
 import { remainingOf, round } from './held-batches';
+import { applyCodes, itemNamed, readCodes, type CodeItem, type CodePlan } from './item-codes';
 
 type Tx = Prisma.TransactionClient;
 
@@ -63,7 +65,7 @@ type Entry = Prisma.GrnEntryGetPayload<{ include: typeof entryInclude }>;
 const toShortfall = (row: Entry) => ({
   batch: row.batchNumber,
   owed: remainingOf(row),
-  part_item_code: row.itemCode,
+  part_item_code: row.erpItemCode ?? row.itemCode,
   requested: toNumber(row.sentQty),
   returned: toNumber(row.acceptedQty ?? 0),
 });
@@ -245,11 +247,9 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
         problems.push('Every row of a GRN must have the same location');
       }
 
-      const { hospital, items, store } = await this.resolveCodes(
-        location,
-        rows.map((row) => row.part_item_code!),
-        problems,
-      );
+      const { hospital, items, plan, store } = await this.resolveCodes(location, rows, problems, {
+        make: true,
+      });
       hospitalId = hospital?.id;
       // A portal user (fixing a refused GRN) receives only into their own locations; the ERP's
       // own call has no user and no limit.
@@ -273,7 +273,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
         )
         .map(
           (row) =>
-            `Batch ${batchOf(row)} of item ${items.get(code(row.part_item_code!))!.itemCode} has expired and cannot be received`,
+            `Batch ${batchOf(row)} of item ${code(row.part_item_code!)} has expired and cannot be received`,
         );
       if (expired.length > 0) {
         throw unprocessable(grnNumber, [...new Set(expired)]);
@@ -282,41 +282,53 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
       // AAHAR's number for this request, kept on each of its rows and given back to the ERP.
       const transactionNumber = randomUUID();
       const now = new Date();
-      const data = rows.map((row) => {
-        const item = items.get(code(row.part_item_code!))!;
+      // Each row's item, once new EAM codes have theirs (made in the transaction below).
+      const rowsOf = () =>
+        rows.map((row) => {
+          const item = items.get(code(row.part_item_code!))!;
 
-        return {
-          batchNumber: batchOf(row),
-          discount: row['Discount/Extra Charges'] ?? null,
-          expiryDate: row.expiry_date ? toDateOnly(row.expiry_date) : null,
-          flag: row.flag ?? 0,
-          grnNumber,
-          hospitalCode: hospital.hospitalCode,
-          hospitalId: hospital.id,
-          hsnCode: filled(row['HSN No']) ?? item.hsnCode,
-          issuedBy: filled(row.issued_by),
-          itemCode: item.itemCode,
-          itemId: item.id,
-          itemName: filled(row.item_name) ?? item.itemName,
-          mrp: row.MRP ?? null,
-          purchaseOrder: filled(row.purchase_order),
-          requisitionNumber: filled(row.requisition),
-          sentQty: row.transaction_qty!,
-          storeCode: store.storeCode,
-          storeId: store.id,
-          taxRate: filled(row['Tax Rate']),
-          totalValue: row['Total Value'] ?? null,
-          transactionDate: row.date ? indiaTime(row.date) : now,
-          transactionNumber,
-          unitRate: row['Unit Rate'] ?? null,
-          uom: filled(row.UOM),
-          vendorCode: filled(row.supplier),
-        };
-      });
+          return {
+            batchNumber: batchOf(row),
+            discount: row['Discount/Extra Charges'] ?? null,
+            erpItemCode: code(row.part_item_code!),
+            expiryDate: row.expiry_date ? toDateOnly(row.expiry_date) : null,
+            flag: row.flag ?? 0,
+            grnNumber,
+            hospitalCode: hospital.hospitalCode,
+            hospitalId: hospital.id,
+            hsnCode: filled(row['HSN No']) ?? item.hsnCode,
+            issuedBy: filled(row.issued_by),
+            itemCode: item.itemCode,
+            itemId: item.id,
+            itemName: filled(row.item_name) ?? item.itemName,
+            mrp: row.MRP ?? null,
+            purchaseOrder: filled(row.purchase_order),
+            requisitionNumber: filled(row.requisition),
+            sentQty: row.transaction_qty!,
+            storeCode: store.storeCode,
+            storeId: store.id,
+            taxRate: filled(row['Tax Rate']),
+            totalValue: row['Total Value'] ?? null,
+            transactionDate: row.date ? indiaTime(row.date) : now,
+            transactionNumber,
+            unitRate: row['Unit Rate'] ?? null,
+            uom: filled(row.UOM),
+            vendorCode: filled(row.supplier),
+          };
+        });
+      let data: ReturnType<typeof rowsOf> = [];
 
       await this.prisma.$transaction(async (tx) => {
         // Requests of one GRN number go one after the other, and each adds its rows.
         await lockGrn(tx, grnNumber);
+        const made = await applyCodes(tx, plan, {
+          actorId,
+          auditLog: this.auditLog,
+          grnNumber,
+          storeId: store.id,
+        });
+        for (const [erpCode, item] of made) items.set(erpCode, item);
+        data = rowsOf();
         const earlier = await tx.grnEntry.findFirst({
           orderBy: { createdAt: 'asc' },
           select: { rerunActive: true },
@@ -535,8 +547,9 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
     const location = query.location.trim();
     const { hospital, items, store } = await this.resolveCodes(
       location,
-      [query.part_item_code],
+      [{ part_item_code: query.part_item_code }],
       problems,
+      { make: false },
     );
 
     if (problems.length > 0 || !hospital || !store) {
@@ -567,7 +580,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
       location: hospital.hospitalCode,
       location_name: hospital.hospitalName,
       main_store_qty: round(toNumber(inStore._sum.availableQty ?? 0)),
-      part_item_code: item.itemCode,
+      part_item_code: code(query.part_item_code),
     };
   }
 
@@ -1065,6 +1078,42 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
   }
 
   /** GRNs AAHAR refused (ERP GRN errors), newest first. `search` matches the GRN number. */
+  /** Each EAM item code and the AAHAR item behind it, newest first; searched by either code or the name. */
+  async listItemCodes(query: PaginationQueryDto) {
+    const { limit, page } = getPagination(query);
+    const search = query.search?.trim();
+    const like = { contains: search, mode: 'insensitive' as const };
+    const where: Prisma.ErpItemCodeWhereInput = search
+      ? {
+          OR: [{ erpCode: like }, { item: { itemCode: like } }, { item: { itemName: like } }],
+        }
+      : {};
+    const [rows, total] = await Promise.all([
+      this.prisma.erpItemCode.findMany({
+        include: { item: { select: { isActive: true, itemCode: true, itemName: true } } },
+        orderBy: [{ createdAt: 'desc' }, { erpCode: 'asc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+        where,
+      }),
+      this.prisma.erpItemCode.count({ where }),
+    ]);
+
+    return {
+      items: rows.map((row) => ({
+        createdAt: row.createdAt,
+        erpCode: row.erpCode,
+        grnNumber: row.grnNumber,
+        itemCode: row.item.itemCode,
+        itemCreated: row.itemCreated,
+        itemId: row.itemId,
+        itemIsActive: row.item.isActive,
+        itemName: row.item.itemName,
+      })),
+      meta: getPageMeta(page, limit, total),
+    };
+  }
+
   async listRefusals(query: ListGrnRefusalsQueryDto) {
     const { limit, page } = getPagination(query);
     const where: Prisma.ErpGrnRefusalWhereInput = {
@@ -1367,10 +1416,18 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
   }
 
   /**
-   * The location (by code or name), its Main Store and the items behind the ERP's codes; each
-   * one not found is a problem.
+   * The location (by code or name), its Main Store and the item behind each EAM code; each one
+   * not found is a problem. With `make` (a GRN coming in) a code never seen is no problem: the
+   * plan says which items to make, which codes to map and what to set up in the Main Store
+   * (applyCodes does it, in the GRN's transaction). Without it (the ERP's stock check) nothing
+   * changes and only mapped codes are known.
    */
-  private async resolveCodes(location: string, itemCodes: string[], problems: string[]) {
+  private async resolveCodes(
+    location: string,
+    rows: Array<Pick<ErpGrnRowDto, 'HSN No' | 'flag' | 'item_name' | 'part_item_code'>>,
+    problems: string[],
+    { make }: { make: boolean },
+  ) {
     const named = { equals: location, mode: 'insensitive' as const };
     const matches = await this.prisma.hospital.findMany({
       select: { hospitalCode: true, hospitalName: true, id: true },
@@ -1408,37 +1465,86 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
       problems.push(`Location ${hospital.hospitalCode} has no active ${MAIN_STORE}`);
     }
 
-    const codes = [...new Set(itemCodes.map(code))];
-    const found = await this.prisma.item.findMany({
-      select: { hsnCode: true, id: true, itemCode: true, itemName: true },
-      where: { deletedAt: null, isActive: true, itemCode: { in: codes, mode: 'insensitive' } },
-    });
-    const items = new Map(found.map((item) => [code(item.itemCode), item]));
-    const mapped = store
-      ? new Set(
-          (
-            await this.grns.findActiveStoreMappings(
-              store.id,
-              found.map((item) => item.id),
-              this.prisma,
-            )
-          ).map((mapping) => mapping.itemId),
-        )
-      : undefined;
+    const codes = [...new Set(rows.map((row) => code(row.part_item_code!)))];
+    const { known, off, unknown } = await readCodes(this.prisma, codes);
+    const items = new Map<string, CodeItem>(known);
+    const plan: CodePlan = { link: new Map(), make: new Map(), stock: new Set() };
 
-    for (const itemCode of codes) {
-      const item = items.get(itemCode);
+    for (const { erpCode, itemCode } of off) {
+      problems.push(`Item code ${erpCode} is AAHAR's ${itemCode}, which is switched off`);
+    }
 
-      if (!item) {
-        problems.push(`Item code ${itemCode} is not in AAHAR`);
-      } else if (mapped && !mapped.has(item.id)) {
+    for (const [erpCode, item] of known) {
+      if (make && !item.mapped) plan.link.set(erpCode, item);
+    }
+
+    for (const erpCode of unknown) {
+      if (!make) {
+        problems.push(`Item code ${erpCode} is not in AAHAR`);
+        continue;
+      }
+
+      // Its name: from a goods-in row first.
+      const sent = rows
+        .filter((row) => code(row.part_item_code!) === erpCode)
+        .sort((a, b) => (a.flag ?? 0) - (b.flag ?? 0));
+      const name = sent.map((row) => filled(row.item_name)).find(Boolean);
+
+      if (!name) {
         problems.push(
-          `Item code ${itemCode} is not set up as a stock item of store ${store!.storeCode}`,
+          `Item code ${erpCode} is new to AAHAR: send its item_name so the item can be made`,
         );
+        continue;
+      }
+
+      const same = await itemNamed(this.prisma, name);
+
+      if (same) {
+        items.set(erpCode, same);
+        plan.link.set(erpCode, same);
+      } else {
+        plan.make.set(erpCode, {
+          hsnCode: sent.map((row) => filled(row['HSN No'])).find(Boolean) ?? null,
+          name,
+        });
       }
     }
 
-    return { hospital, items, store };
+    // Stock comes into the Main Store: an item not set up there yet is, unless it is a kitchen's
+    // or the store switched it off.
+    const found = [...items.entries()];
+    const inStore = store
+      ? new Map(
+          (
+            await this.prisma.storeItem.findMany({
+              select: { isActive: true, itemId: true },
+              where: {
+                deletedAt: null,
+                itemId: { in: found.map(([, item]) => item.id) },
+                storeId: store.id,
+              },
+            })
+          ).map((row) => [row.itemId, row.isActive]),
+        )
+      : undefined;
+
+    for (const [erpCode, item] of inStore ? found : []) {
+      const active = inStore!.get(item.id);
+
+      if (item.itemType && item.itemType !== ItemType.MRP) {
+        problems.push(
+          `Item code ${erpCode} is AAHAR's ${item.itemCode}, a kitchen item: it cannot come in to a store`,
+        );
+      } else if (active === false || (active === undefined && !make)) {
+        problems.push(
+          `Item code ${erpCode} is not set up as a stock item of store ${store!.storeCode}`,
+        );
+      } else if (active === undefined) {
+        plan.stock.add(item.id);
+      }
+    }
+
+    return { hospital, items, plan, store };
   }
 }
 
@@ -1514,7 +1620,7 @@ function toRow(row: Entry) {
     issued_by: row.issuedBy,
     item_name: row.itemName,
     location: row.hospitalCode,
-    part_item_code: row.itemCode,
+    part_item_code: row.erpItemCode ?? row.itemCode,
     pending_qty: row.status === GrnEntryStatus.PENDING ? remainingOf(row) : 0,
     purchase_order: row.purchaseOrder,
     rejected_qty: toNumber(row.rejectedQty ?? 0),

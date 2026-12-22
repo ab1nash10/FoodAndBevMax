@@ -75,8 +75,17 @@ export class StoreItemsService {
       this.storeItems.count({ where }),
     ]);
 
+    // A menu putting the item on starts from this price (the user, 2026-12-22).
+    const mrps = await this.storeItems.lastMrps(
+      [...new Set(items.map((mapping) => mapping.itemId))],
+      [...new Set(items.map((mapping) => mapping.storeId))],
+    );
+
     return {
-      items: items.map(toStoreItemResponse),
+      items: items.map((mapping) => ({
+        ...toStoreItemResponse(mapping),
+        lastMrp: mrps.get(`${mapping.itemId}|${mapping.storeId}`) ?? null,
+      })),
       meta: getPageMeta(page, limit, total),
     };
   }
