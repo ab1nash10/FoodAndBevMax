@@ -497,6 +497,34 @@ describe('choosers', () => {
     await user.type(screen.getByRole('searchbox', { name: 'Search options' }), 'x');
     expect(screen.getByText('No matches')).toBeInTheDocument();
   });
+
+  // The user, 2026-12-22: a Done button ends the list, so picking several is plainly finished.
+  it('a multi-select closes from its Done button, keeping what was picked', async () => {
+    const user = userEvent.setup();
+    function Days() {
+      const [value, setValue] = useState<string[]>([]);
+      return (
+        <MultiSelectDropdown
+          id="days"
+          onChange={setValue}
+          options={[
+            { label: 'Monday', value: 'MONDAY' },
+            { label: 'Tuesday', value: 'TUESDAY' },
+          ]}
+          placeholder="Every day"
+          value={value}
+        />
+      );
+    }
+    render(<Days />);
+
+    await user.click(screen.getByRole('button', { name: 'Every day' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Tuesday' }));
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tuesday' })).toHaveFocus();
+  });
 });
 
 describe('list panels', () => {

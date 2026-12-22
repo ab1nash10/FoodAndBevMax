@@ -327,6 +327,13 @@ export const navigationGroups: NavGroup[] = [
         label: 'ERP GRNs',
         permissions: ['GRN_VIEW'],
       },
+      // Which F&B item each EAM item code on a GRN stands for (2026-12-22).
+      {
+        href: '/inventory/eam-item-codes',
+        icon: Link2,
+        label: 'EAM item codes',
+        permissions: ['GRN_VIEW'],
+      },
       {
         href: '/inventory/store-stock',
         icon: Boxes,

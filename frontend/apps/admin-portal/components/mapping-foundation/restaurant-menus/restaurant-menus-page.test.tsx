@@ -432,6 +432,39 @@ describe('Restaurant menus', () => {
 
       expect(dialog.getByLabelText('Preparation Time (In Minutes)')).toHaveValue(12);
     });
+
+    it('starts both prices from the MRP the store item’s GRN brought; they can be changed', async () => {
+      organizationApi.listStoreItems.mockReturnValue(
+        page([
+          {
+            category: packaged,
+            item: chips,
+            itemId: chips.id,
+            lastMrp: 40,
+            store: mainStore,
+            storeId: mainStore.id,
+          } as unknown as StoreItem,
+        ]),
+      );
+      const { user } = renderScreen(<RestaurantMenusPageClient />);
+      const dialog = await openNew(user);
+
+      await user.selectOptions(
+        dialog.getByRole('combobox', { name: /^Food item/ }),
+        dialog.getByRole('option', { name: 'Potato Chips - Packaged · Main Store' }),
+      );
+      expect(dialog.getByLabelText(/^Price/)).toHaveValue(40);
+      expect(dialog.getByLabelText(/^In-Room Price/)).toHaveValue(40);
+
+      await user.clear(dialog.getByLabelText(/^In-Room Price/));
+      await user.type(dialog.getByLabelText(/^In-Room Price/), '45');
+      await user.click(dialog.getByRole('button', { name: 'Add to menu' }));
+      await waitFor(() => expect(organizationApi.createRestaurantMenu).toHaveBeenCalled());
+      expect(organizationApi.createRestaurantMenu.mock.calls[0]![0]).toMatchObject({
+        price: 40,
+        roomPrice: 45,
+      });
+    });
   });
 
   it('shows each of an item’s windows when editing, and removes one', async () => {

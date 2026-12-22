@@ -96,6 +96,22 @@ export interface GrnEntryQuery {
 }
 
 /** A GRN the ERP sent that AAHAR refused: nothing was saved and no stock moved. */
+/**
+ * An EAM item code and the F&B item it is mapped to (2026-12-22): set the first time a GRN brings
+ * the code; a code F&B never had made a new item (`itemCreated`).
+ */
+export interface ErpItemCode {
+  createdAt: string;
+  erpCode: string;
+  /** The GRN that first brought the code (none for codes mapped before 2026-12-22 by migration). */
+  grnNumber: string | null;
+  itemCode: string;
+  itemCreated: boolean;
+  itemId: string;
+  itemIsActive: boolean;
+  itemName: string;
+}
+
 export interface GrnRefusal {
   /** Every reason, in plain words. */
   errors: string[];
@@ -208,6 +224,12 @@ export function createGrnEntriesApi(options: ApiClientOptions) {
     },
     listGrnEntries(query: GrnEntryQuery = {}) {
       return client.request<ApiResponse<ApiList<GrnEntry>>>('/grn-entries', { query });
+    },
+    /** Each EAM item code and the F&B item behind it, newest first. */
+    listErpItemCodes(query: { limit?: number; page?: number; search?: string } = {}) {
+      return client.request<ApiResponse<ApiList<ErpItemCode>>>('/grn-entries/item-codes', {
+        query,
+      });
     },
     /** GRNs AAHAR refused (Logs → ERP GRN errors), with every reason. */
     listGrnRefusals(query: GrnRefusalQuery = {}) {

@@ -159,6 +159,8 @@ export interface StoreItem {
   isActive: boolean;
   item: ItemSummary;
   itemId: string;
+  /** The MRP the item's newest GRN brought to this store; null when none sent one. */
+  lastMrp?: number | null;
   store: Pick<Store, 'id' | 'isActive' | 'storeCode' | 'storeName'> & {
     hospital: HospitalSummary;
   };

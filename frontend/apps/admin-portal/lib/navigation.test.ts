@@ -78,6 +78,8 @@ test('stock work is split by kind of location: Store, Kitchen, Restaurant (the u
   expect(group('Store')).toEqual([
     '/inventory/today',
     '/inventory/erp-grns',
+    // Which F&B item each EAM code on a GRN stands for (2026-12-22).
+    '/inventory/eam-item-codes',
     '/inventory/store-stock',
     '/inventory/stock-levels',
     '/inventory/stock-ledgers',

@@ -519,6 +519,7 @@ export function MultiSelectDropdown<TValue extends string>({
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const picked = options.filter((option) => value.includes(option.value));
   const shown = options.filter((option) => matches(option.label, query));
 
@@ -560,6 +561,7 @@ export function MultiSelectDropdown<TValue extends string>({
           setQuery('');
           setIsOpen((current) => !current);
         }}
+        ref={triggerRef}
         type="button"
       >
         <span className={cn('min-w-0 flex-1 truncate', picked.length === 0 && 'text-ds-muted')}>
@@ -569,49 +571,64 @@ export function MultiSelectDropdown<TValue extends string>({
       </button>
       {isOpen ? (
         <div
-          className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-control border border-ds-border bg-ds-surface p-1 shadow-card"
+          className="absolute z-20 mt-1 flex max-h-80 w-full flex-col rounded-control border border-ds-border bg-ds-surface shadow-card"
           id={`${id}-options`}
           role="group"
         >
-          {options.length ? (
-            // The user, 2026-12-14: every dropdown can be searched.
-            <Input
-              aria-label="Search options"
-              autoComplete="off"
-              className="mb-1 h-9"
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search"
-              type="search"
-              value={query}
-            />
-          ) : null}
-          {options.length && !shown.length ? (
-            <p className="px-2.5 py-2 text-sm text-ds-muted">No matches</p>
-          ) : null}
-          {options.length ? (
-            shown.map((option) => (
-              <label
-                className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-control px-2.5 text-sm text-ds-text hover:bg-ds-subtle"
-                key={option.value}
-              >
-                <input
-                  checked={value.includes(option.value)}
-                  className="h-4 w-4"
-                  onChange={(event) =>
-                    onChange(
-                      event.target.checked
-                        ? [...value, option.value]
-                        : value.filter((selected) => selected !== option.value),
-                    )
-                  }
-                  type="checkbox"
-                />
-                {option.label}
-              </label>
-            ))
-          ) : (
-            <p className="px-2.5 py-2 text-sm text-ds-muted">{emptyText}</p>
-          )}
+          <div className="min-h-0 flex-1 overflow-y-auto p-1">
+            {options.length ? (
+              // The user, 2026-12-14: every dropdown can be searched.
+              <Input
+                aria-label="Search options"
+                autoComplete="off"
+                className="mb-1 h-9"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search"
+                type="search"
+                value={query}
+              />
+            ) : null}
+            {options.length && !shown.length ? (
+              <p className="px-2.5 py-2 text-sm text-ds-muted">No matches</p>
+            ) : null}
+            {options.length ? (
+              shown.map((option) => (
+                <label
+                  className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-control px-2.5 text-sm text-ds-text hover:bg-ds-subtle"
+                  key={option.value}
+                >
+                  <input
+                    checked={value.includes(option.value)}
+                    className="h-4 w-4"
+                    onChange={(event) =>
+                      onChange(
+                        event.target.checked
+                          ? [...value, option.value]
+                          : value.filter((selected) => selected !== option.value),
+                      )
+                    }
+                    type="checkbox"
+                  />
+                  {option.label}
+                </label>
+              ))
+            ) : (
+              <p className="px-2.5 py-2 text-sm text-ds-muted">{emptyText}</p>
+            )}
+          </div>
+          {/* The user, 2026-12-22: picking several ends plainly, not by clicking somewhere else. */}
+          <div className="flex justify-end border-t border-ds-border p-1.5">
+            <button
+              className="h-8 rounded-control bg-ds-primary px-4 text-[13px] font-semibold whitespace-nowrap text-white transition hover:bg-ds-primary-hover"
+              onClick={() => {
+                setIsOpen(false);
+                triggerRef.current?.focus();
+              }}
+              type="button"
+            >
+              Done
+            </button>
+          </div>
         </div>
       ) : null}
     </div>

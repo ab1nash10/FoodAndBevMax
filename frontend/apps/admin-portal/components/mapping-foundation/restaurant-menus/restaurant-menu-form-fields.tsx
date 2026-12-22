@@ -55,6 +55,8 @@ interface MenuSource {
   itemCode: string;
   itemId: string;
   itemName: string;
+  /** Store items: the MRP their newest GRN brought, the price a menu starts from. */
+  lastMrp?: number | null;
   key: string;
   /** The kitchen that makes it (prepared) or the store that stocks it (packaged). */
   kitchenId: string | null;
@@ -101,6 +103,7 @@ function useMenuSources(hospitalId: string | undefined) {
                   itemId: mapping.itemId,
                   itemName: mapping.item.itemName,
                   key: sourceKey(mapping.itemId, null, mapping.storeId, mapping.category.id),
+                  lastMrp: mapping.lastMrp,
                   kitchenId: null,
                   sourceName: mapping.store.storeName,
                   storeId: mapping.storeId,
@@ -293,6 +296,12 @@ export function RestaurantMenuFormFields({
             // Start from the item's own preparation time; the menu can change it.
             if (item?.preparationTimeMinutes != null && !values.preparationTimeMinutes) {
               set('preparationTimeMinutes', String(item.preparationTimeMinutes));
+            }
+            // A store item starts from the MRP its GRN brought (the user, 2026-12-22); a price
+            // already typed is kept.
+            if (source?.lastMrp != null) {
+              if (!values.price) set('price', String(source.lastMrp));
+              if (!values.roomPrice) set('roomPrice', String(source.lastMrp));
             }
           }}
           value={currentKey}
