@@ -16,6 +16,10 @@ export interface RestaurantOrder {
   instructions: string | null;
   items: Array<{ name: string; note?: string; quantity: number }>;
   orderNumber: string;
+  /** The bill's total, on the order board. */
+  grandTotal?: number | null;
+  /** A ready room order that has left the kitchen with its steward. */
+  pickedUpAt?: string | null;
   placedAt: string;
   readyAt: string | null;
   roomNumber: string | null;
@@ -56,6 +60,25 @@ export interface OrderStep {
 }
 
 /** A restaurant's room deliveries, beside its orders (stewards have My deliveries). */
+/** A kitchen's dishes on every order not yet handed over. */
+export interface KitchenBoardFeed {
+  kitchenName: string;
+  orders: Array<{
+    id: string;
+    /** What was typed for the whole order when it was placed. */
+    instructions: string | null;
+    /** A dish's note, typed for it when ordering. */
+    items: Array<{ name: string; note?: string; quantity: number }>;
+    orderNumber: string;
+    placedAt: string;
+    /** When the slowest of this kitchen's dishes on it should be done. */
+    readyBy: string;
+    restaurantName: string;
+    status: 'PLACED' | 'PREPARING' | 'READY';
+  }>;
+  serverTime: string;
+}
+
 export interface RoomDeliveries {
   /** Room orders handed over at the bed today, newest first (the latest 300). */
   delivered: Array<RestaurantOrder & { deliveredAt: string }>;
@@ -501,7 +524,7 @@ export interface PosDaySummary extends PosTakings {
 
 /**
  * Where a closed shift's money check stands (POS → Reconciliation and Approvals): its
- * differences need the restaurant admin's reasons, it waits for a Supervisor, or was decided.
+ * differences need the Kitchen Supervisor's reasons, it waits for a Super Admin, or was decided.
  */
 export type ShiftCheckStatus = 'APPROVED' | 'NEEDS_REASON' | 'SENT_BACK' | 'WAITING';
 
@@ -796,7 +819,7 @@ export interface OrderAmendmentInput {
 
 /** A dish on the QR (room service) menu, at the room price. */
 export interface QrMenuItem extends Omit<KioskMenuItem, 'isFeatured'> {
-  /** False while it is off for now or sold out: listed, not orderable. */
+  /** False while it is off sale or sold out (stock 0): listed, not orderable. */
   available: boolean;
   /** Left at the QR counter; null when it keeps no stock of it. */
   stock: number | null;
@@ -805,6 +828,8 @@ export interface QrMenuItem extends Omit<KioskMenuItem, 'isFeatured'> {
 export interface QrMenu {
   /** The restaurant's address, else its location's. */
   address: string | null;
+  /** The restaurant's cover photo, shown as a banner over the menu; absent when it has none. */
+  coverImageUrl?: string | null;
   items: QrMenuItem[];
   locationName: string;
   /** False while the restaurant's QR counter has no shift open: no orders are taken. */
@@ -839,6 +864,32 @@ export interface QrOrderInput {
   roomId?: string;
   /** Needed for TABLE: the id on the table's QR. */
   tableId?: string;
+}
+
+/** A multi-restaurant QR order: dishes from several of its restaurants, paid once. */
+export interface MultiQrOrderInput {
+  clientOrderId: string;
+  guestToken: string;
+  instructions?: string;
+  /** Each restaurant once, with its dishes. */
+  parts: Array<{ lines: Array<{ menuId: string; quantity: number }>; restaurantId: string }>;
+  returnUrl?: string;
+}
+
+/** The orders a guest placed together from a multi-restaurant QR: one payment, an order each. */
+export interface MultiQrOrderView {
+  checkout: QrCheckout | null;
+  grandTotal: number;
+  id: string;
+  /** Reads it again (GET /qr/multi-orders/:id?key=). */
+  key: string;
+  /** Each restaurant's order, as its own page shows it; picked up at each restaurant. */
+  parts: QrOrderView[];
+  paymentUrl: string | null;
+  provider: OnlinePaymentProvider;
+  settled: boolean;
+  /** AWAITING_PAYMENT until the one payment settles. */
+  status: QrOrderStatus;
 }
 
 /** A QR guest signed in on their phone: name and mobile, confirmed by OTP. */
@@ -894,6 +945,7 @@ export interface QrOrderView {
   readyBy: string | null;
   /** The restaurant's phone, for the guest's Call restaurant button. */
   restaurantMobile?: string | null;
+  restaurantId?: string;
   restaurantName: string;
   roomNumber: string | null;
   /** The dine-in table of a TABLE order. */

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ApiModule from '@/lib/api';
 import { signedIn } from '@/test/auth';
 import { page, renderScreen, reply } from '@/test/harness';
+import { at } from '@/test/next-navigation';
 import { RestaurantOrdersPageClient } from './restaurant-orders-page';
 
 vi.mock('next/navigation', () => import('@/test/next-navigation'));
@@ -12,6 +13,8 @@ type Client = typeof ApiModule.organizationApi;
 
 // The API calls the screen makes, each a typed stand-in.
 const api = vi.hoisted(() => ({
+  cancelAndRefundOrder: vi.fn<Client['cancelAndRefundOrder']>(),
+  delayRestaurantOrder: vi.fn<Client['delayRestaurantOrder']>(),
   getRestaurant: vi.fn<Client['getRestaurant']>(),
   getRestaurantBoardLink: vi.fn<Client['getRestaurantBoardLink']>(),
   getRestaurantKitchenPrinterLink: vi.fn<Client['getRestaurantKitchenPrinterLink']>(),
@@ -19,6 +22,7 @@ const api = vi.hoisted(() => ({
   listOrderStewards: vi.fn<Client['listOrderStewards']>(),
   listRestaurantOrders: vi.fn<Client['listRestaurantOrders']>(),
   listStewardMachines: vi.fn<Client['listStewardMachines']>(),
+  pickUpRestaurantOrder: vi.fn<Client['pickUpRestaurantOrder']>(),
   setOrderSteward: vi.fn<Client['setOrderSteward']>(),
   setRestaurantOrderStatus: vi.fn<Client['setRestaurantOrderStatus']>(),
 }));
@@ -53,10 +57,14 @@ const roomOrder = order({
   status: 'READY',
 });
 
+/** Its steward has taken it from the kitchen. */
+const pickedUp = { pickedUpAt: new Date().toISOString() };
+
 const all = ['ORDER_VIEW', 'ORDER_UPDATE', 'ORDER_STEWARD_ASSIGN', 'RESTAURANT_UPDATE'];
 
 beforeEach(() => {
   vi.clearAllMocks();
+  at('/masters/restaurants/rest-1/orders');
   signedIn(all);
   api.getRestaurant.mockImplementation(() =>
     reply({ id: 'rest-1', kioskCounterId: null, restaurantName: 'Cafe Max' } as Restaurant),
@@ -82,27 +90,36 @@ async function openScreens(user: ReturnType<typeof renderScreen>['user']) {
   return within(await screen.findByRole('dialog', { name: 'Screens & links' }));
 }
 
+/** The board opened on a stage: a ready order is to be picked until it has a steward. */
+const board = (query: 'stage=delivery' | 'stage=delivery&delivery=deliver' | 'stage=kitchen') =>
+  at('/masters/restaurants/rest-1/orders', query);
+const stage = (name: RegExp) =>
+  within(screen.getByRole('group', { name: 'Order stage' })).getByRole('button', { name });
+
+/** A ready card's steward and machine are picked in a popup off its button. */
+async function openAssign(
+  user: ReturnType<typeof renderScreen>['user'],
+  name: 'Assign steward' | 'Change steward' = 'Assign steward',
+) {
+  await user.click(await screen.findByRole('button', { name }));
+}
+
 /** A room order billed Pay later at the till, its payment still to be taken. */
 const payLater = { ...roomOrder, collectedAt: null, paymentMode: 'PAY_LATER' as const };
 
 describe("a restaurant's live orders", () => {
-  it('shows each order in its column with its items, notes and room', async () => {
+  it('shows each order in its stage with its items, notes and room', async () => {
     api.listRestaurantOrders.mockImplementation(() => reply([order(), roomOrder]));
-    renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+    const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
-    const active = (await screen.findByRole('heading', { name: /Active/ })).closest(
-      'div',
-    ) as HTMLElement;
-    expect(within(active).getByText('101')).toBeInTheDocument();
-    expect(within(active).getByText('Veg Thali')).toBeInTheDocument();
-    expect(within(active).getByText('Less spicy')).toBeInTheDocument();
-    expect(within(active).getByText('QR')).toBeInTheDocument();
-
-    const ready = screen
-      .getByRole('heading', { name: /Ready \/ delivery/ })
-      .closest('div') as HTMLElement;
-    expect(within(ready).getByText('Room 2220 · Bed b')).toBeInTheDocument();
+    const active = within((await screen.findByText('101')).closest('li') as HTMLElement);
+    expect(active.getByText('Veg Thali')).toBeInTheDocument();
+    expect(active.getByText('Less spicy')).toBeInTheDocument();
+    expect(active.getByText('QR')).toBeInTheDocument();
     expect(screen.getByText('Cafe Max')).toBeInTheDocument();
+
+    await user.click(stage(/Delivery/));
+    expect(screen.getByText('Room 2220 · Bed b')).toBeInTheDocument();
   });
 
   // The old app's card tags (the user, 2026-12-21): paid or not, how, and late past its dishes' time.
@@ -117,7 +134,7 @@ describe("a restaurant's live orders", () => {
         order({ id: 'o5', orderNumber: '105', paymentMode: null }),
       ]),
     );
-    renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+    const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
     const card = async (number: string) =>
       within((await screen.findByText(number)).closest('li') as HTMLElement);
@@ -131,6 +148,7 @@ describe("a restaurant's live orders", () => {
     expect(till.getByText('Cash')).toBeInTheDocument();
     expect(till.queryByText('Delayed')).not.toBeInTheDocument();
 
+    await user.click(stage(/Delivery/));
     const due = await card('104');
     expect(due.getByText('Not paid')).toBeInTheDocument();
     expect(due.queryByText('Paid')).not.toBeInTheDocument();
@@ -138,6 +156,7 @@ describe("a restaurant's live orders", () => {
     expect(due.queryByText('Delayed')).not.toBeInTheDocument();
 
     // Sent by another system with no payment on it: no tag to guess.
+    await user.click(stage(/Active/));
     const other = await card('105');
     expect(other.queryByText('Paid')).not.toBeInTheDocument();
     expect(other.queryByText('Not paid')).not.toBeInTheDocument();
@@ -170,45 +189,41 @@ describe("a restaurant's live orders", () => {
     api.listRestaurantOrders.mockImplementation(() =>
       reply([order(), order({ id: 'o3', orderNumber: '103', source: 'COUNTER' })]),
     );
-    api.setRestaurantOrderStatus.mockImplementation(() => reply(order({ status: 'CANCELLED' })));
+    api.cancelAndRefundOrder.mockImplementation(() => reply({ refunded: true }));
     const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
     // One Cancel: the counter bill has none.
-    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel order & refund' }));
     await user.click(
       within(screen.getByRole('dialog', { name: 'Cancel order 101?' })).getByRole('button', {
-        name: 'Cancel order',
+        name: 'Cancel order & refund',
       }),
     );
 
-    await waitFor(() =>
-      expect(api.setRestaurantOrderStatus).toHaveBeenCalledWith('o1', 'CANCELLED'),
-    );
+    await waitFor(() => expect(api.cancelAndRefundOrder).toHaveBeenCalledWith('o1'));
   });
 
   // The old app's Cancel Order & Refund on a ready order (the user, 2026-12-21); its payment then
   // waits on Refunds owed for an admin's Refund.
-  it('cancels a ready order too, beside Not ready', async () => {
+  it('cancels a ready order too, beside Not prepared', async () => {
+    board('stage=delivery');
     api.listRestaurantOrders.mockImplementation(() => reply([roomOrder]));
-    api.setRestaurantOrderStatus.mockImplementation(() =>
-      reply({ ...roomOrder, status: 'CANCELLED' }),
-    );
+    api.cancelAndRefundOrder.mockImplementation(() => reply({ refunded: true }));
     const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
-    expect(await screen.findByRole('button', { name: /Not ready/ })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: /Not prepared/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel order & refund' }));
     await user.click(
       within(screen.getByRole('dialog', { name: 'Cancel order 102?' })).getByRole('button', {
-        name: 'Cancel order',
+        name: 'Cancel order & refund',
       }),
     );
 
-    await waitFor(() =>
-      expect(api.setRestaurantOrderStatus).toHaveBeenCalledWith('o2', 'CANCELLED'),
-    );
+    await waitFor(() => expect(api.cancelAndRefundOrder).toHaveBeenCalledWith('o2'));
   });
 
   it('names the table of a dine-in order, and any staff member marks it served', async () => {
+    board('stage=delivery');
     const tableOrder = order({
       channel: 'TABLE',
       id: 'o3',
@@ -240,27 +255,33 @@ describe("a restaurant's live orders", () => {
         { ...roomOrder, id: 'o6', orderNumber: '106', status: 'PREPARING' },
       ]),
     );
-    renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+    const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
-    expect(
-      await screen.findByRole('combobox', { name: 'Steward for order 106' }),
-    ).toBeInTheDocument();
-    expect(screen.getByText('105')).toBeInTheDocument();
+    await screen.findByText('105');
     expect(
       screen.queryByRole('combobox', { name: 'Steward for order 105' }),
     ).not.toBeInTheDocument();
+    await user.click(stage(/In kitchen/));
+    await user.click(await screen.findByRole('button', { name: 'More for order 106' }));
+    await user.click(screen.getByRole('button', { name: 'Assign steward' }));
+    expect(
+      await screen.findByRole('combobox', { name: 'Steward for order 106' }),
+    ).toBeInTheDocument();
   });
 
   it('holds a room delivery until a steward is chosen', async () => {
+    board('stage=delivery');
     api.listRestaurantOrders.mockImplementation(() => reply([roomOrder]));
     api.setOrderSteward.mockImplementation(() => reply(roomOrder));
     const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
-    expect(await screen.findByRole('button', { name: 'Delivered' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Assign steward' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Picked up' })).not.toBeInTheDocument();
     expect(
       screen.getByText('Choose a steward first: they take it to the room.'),
     ).toBeInTheDocument();
 
+    await openAssign(user);
     const steward = screen.getByRole('combobox', { name: 'Steward for order 102' });
     await screen.findByRole('option', { name: 'Ravi Kumar (E100)' });
     await user.selectOptions(steward, 'st1');
@@ -271,11 +292,79 @@ describe("a restaurant's live orders", () => {
     expect(screen.queryByRole('combobox', { name: /Pine Labs machine/ })).not.toBeInTheDocument();
   });
 
+  it('lets a room order be marked Ready before it has a steward', async () => {
+    board('stage=kitchen');
+    api.listRestaurantOrders.mockImplementation(() =>
+      reply([{ ...roomOrder, status: 'PREPARING' }]),
+    );
+    renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+
+    expect(await screen.findByRole('button', { name: 'Ready' })).toBeEnabled();
+  });
+
+  it('delivers straight from the kitchen: Ready, then Delivered', async () => {
+    board('stage=kitchen');
+    const cooking = order({ status: 'PREPARING' });
+    api.listRestaurantOrders.mockImplementation(() => reply([cooking]));
+    api.setRestaurantOrderStatus.mockImplementation(() => reply(cooking));
+    const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+
+    await user.click(await screen.findByRole('button', { name: 'Delivered' }));
+
+    await waitFor(() =>
+      expect(api.setRestaurantOrderStatus.mock.calls).toEqual([
+        ['o1', 'READY'],
+        ['o1', 'COLLECTED'],
+      ]),
+    );
+  });
+
+  it('delays an order, or cancels and refunds it, from More', async () => {
+    board('stage=kitchen');
+    api.listRestaurantOrders.mockImplementation(() =>
+      reply([order({ grandTotal: 420, status: 'PREPARING' })]),
+    );
+    api.delayRestaurantOrder.mockImplementation(() => reply(order()));
+    api.cancelAndRefundOrder.mockImplementation(() => reply({ refunded: true }));
+    const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+    const more = async () => {
+      await user.click(await screen.findByRole('button', { name: 'More for order 101' }));
+      return within(screen.getByRole('dialog', { name: 'Order 101' }));
+    };
+
+    expect(await screen.findByText('₹420.00')).toBeInTheDocument();
+    await user.click((await more()).getByRole('button', { name: 'Delay 10 min' }));
+    await waitFor(() => expect(api.delayRestaurantOrder).toHaveBeenCalledWith('o1', 10));
+
+    await user.click((await more()).getByRole('button', { name: 'Cancel order & refund' }));
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Cancel order 101?' })).getByRole('button', {
+        name: 'Cancel order & refund',
+      }),
+    );
+    await waitFor(() => expect(api.cancelAndRefundOrder).toHaveBeenCalledWith('o1'));
+  });
+
+  it('marks a ready room order picked up by its steward, then Delivered', async () => {
+    board('stage=delivery');
+    const ready = { ...roomOrder, stewardId: 'st1' };
+    api.listRestaurantOrders.mockImplementation(() => reply([ready]));
+    api.pickUpRestaurantOrder.mockImplementation(() => reply(ready));
+    const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+
+    await user.click(await screen.findByRole('button', { name: 'Picked up' }));
+
+    expect(screen.queryByRole('button', { name: 'Delivered' })).not.toBeInTheDocument();
+    await waitFor(() => expect(api.pickUpRestaurantOrder).toHaveBeenCalledWith('o2'));
+  });
+
   it('gives a Pay later room bill to its steward with the Pine Labs machine they collect it on', async () => {
+    board('stage=delivery');
     api.listRestaurantOrders.mockImplementation(() => reply([payLater]));
     api.setOrderSteward.mockImplementation(() => reply(payLater));
     const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
+    await openAssign(user);
     const machine = await screen.findByRole('combobox', {
       name: 'Pine Labs machine for order 102',
     });
@@ -295,8 +384,17 @@ describe("a restaurant's live orders", () => {
   });
 
   it('holds a Pay later room bill given with a machine from Delivered until it is paid', async () => {
+    board('stage=delivery&delivery=deliver');
     api.listRestaurantOrders.mockImplementation(() =>
-      reply([{ ...payLater, stewardId: 'st1', stewardMachineId: 'm1', stewardName: 'Ravi Kumar' }]),
+      reply([
+        {
+          ...payLater,
+          ...pickedUp,
+          stewardId: 'st1',
+          stewardMachineId: 'm1',
+          stewardName: 'Ravi Kumar',
+        },
+      ]),
     );
     api.setOrderSteward.mockImplementation(() => reply(payLater));
     const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
@@ -309,6 +407,7 @@ describe("a restaurant's live orders", () => {
     ).toBeInTheDocument();
 
     // The steward took another machine: it is saved at once, with the same steward.
+    await openAssign(user, 'Change steward');
     const machine = await screen.findByRole('combobox', {
       name: 'Pine Labs machine for order 102',
     });
@@ -320,10 +419,12 @@ describe("a restaurant's live orders", () => {
   });
 
   it('opens Delivered once a Pay later bill is collected (at the bed or the till), asking no machine', async () => {
+    board('stage=delivery&delivery=deliver');
     api.listRestaurantOrders.mockImplementation(() =>
       reply([
         {
           ...payLater,
+          ...pickedUp,
           collectedAt: new Date().toISOString(),
           stewardId: 'st1',
           stewardMachineId: 'm1',
@@ -337,11 +438,13 @@ describe("a restaurant's live orders", () => {
   });
 
   it('gives a Pay later bill to a steward as before where the location has no Pine Labs machine', async () => {
+    board('stage=delivery');
     api.listRestaurantOrders.mockImplementation(() => reply([payLater]));
     api.listStewardMachines.mockImplementation(() => reply([]));
     api.setOrderSteward.mockImplementation(() => reply(payLater));
     const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
+    await openAssign(user);
     const steward = await screen.findByRole('combobox', { name: 'Steward for order 102' });
     await waitFor(() => expect(api.listStewardMachines).toHaveBeenCalledWith('rest-1'));
     await screen.findByRole('option', { name: 'Ravi Kumar (E100)' });
@@ -353,6 +456,7 @@ describe("a restaurant's live orders", () => {
   });
 
   it('says why a steward could not deliver an order, until it is given to a steward again', async () => {
+    board('stage=delivery');
     api.listRestaurantOrders.mockImplementation(() =>
       reply([{ ...roomOrder, undeliveredReason: 'Patient discharged' }]),
     );
@@ -368,14 +472,16 @@ describe("a restaurant's live orders", () => {
   it('shows the board to those who may only view orders, without controls', async () => {
     signedIn(['ORDER_VIEW']);
     api.listRestaurantOrders.mockImplementation(() =>
-      reply([order(), { ...roomOrder, stewardId: 'st1', stewardName: 'Ravi Kumar' }]),
+      reply([order(), { ...roomOrder, ...pickedUp, stewardId: 'st1', stewardName: 'Ravi Kumar' }]),
     );
-    renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
+    const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
     await screen.findByText('101');
     expect(screen.queryByRole('button', { name: 'Send to kitchen' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Screens & links' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Kiosk orders are billed at')).not.toBeInTheDocument();
+    await user.click(stage(/Delivery/));
+    await user.click(screen.getByRole('button', { name: /To be delivered/ }));
     expect(screen.queryByRole('combobox', { name: /Steward for order/ })).not.toBeInTheDocument();
     expect(screen.getByText('Ravi Kumar')).toBeInTheDocument();
     expect(api.listOrderStewards).not.toHaveBeenCalled();

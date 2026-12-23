@@ -2,13 +2,7 @@
 
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  ApiClientError,
-  type AccessRole,
-  type AccessUser,
-  type AccessUserInput,
-  type Employee,
-} from '@aahar/api-client';
+import type { AccessRole, AccessUser, AccessUserInput, Employee } from '@aahar/api-client';
 import { Loader2, Lock, MapPin, X } from 'lucide-react';
 import { useState } from 'react';
 import { LocationPickerDialog } from '@/components/access/location-picker-dialog';
@@ -30,8 +24,7 @@ interface FormValues {
   isActive: boolean;
   mobile: string;
   name: string;
-  operatorRoleId: string;
-  roleId: string;
+  roleIds: string[];
 }
 
 function toFormValues(user: AccessUser | null): FormValues {
@@ -42,9 +35,7 @@ function toFormValues(user: AccessUser | null): FormValues {
     isActive: user ? user.status === 'ACTIVE' : true,
     mobile: user?.mobile ?? '',
     name: user?.name ?? '',
-    // The main role comes first; an operator role held beside it after.
-    operatorRoleId: user?.roles.slice(1).find((role) => role.isAddOn)?.id ?? '',
-    roleId: user?.roles[0]?.id ?? '',
+    roleIds: user?.roles.map((role) => role.id) ?? [],
   };
 }
 
@@ -70,29 +61,82 @@ function Toggle({
   );
 }
 
+/** The operator ticks these roles give together. */
+const accessOf = (roles: AccessRole[]) => [...new Set(roles.flatMap(accessOfRole))];
+
+/** Roles to tick, each with what it is for. */
+function RoleTicks({
+  heading,
+  hint,
+  onToggle,
+  required = false,
+  roles,
+  selectedIds,
+}: Readonly<{
+  heading: string;
+  hint?: string;
+  onToggle: (role: AccessRole, checked: boolean) => void;
+  required?: boolean;
+  roles: AccessRole[];
+  selectedIds: string[];
+}>) {
+  if (!roles.length) return null;
+
+  return (
+    <fieldset>
+      <legend className="mb-2 text-sm font-medium text-ds-text-2">
+        {heading}
+        {required ? (
+          <>
+            <RequiredMark />
+            <span className="sr-only"> (required)</span>
+          </>
+        ) : null}
+        {hint ? <span className="ml-2 text-xs font-normal text-ds-muted">{hint}</span> : null}
+      </legend>
+      <div className="divide-y divide-ds-divider rounded-md border border-ds-border">
+        {roles.map((role) => (
+          <label
+            className="flex cursor-pointer items-start gap-3 px-3 py-2.5 text-sm hover:bg-ds-subtle"
+            key={role.id}
+          >
+            <input
+              aria-describedby={role.description ? `role-${role.id}-about` : undefined}
+              aria-label={role.name}
+              checked={selectedIds.includes(role.id)}
+              className="mt-0.5 h-4 w-4 accent-ds-primary"
+              onChange={(event) => onToggle(role, event.target.checked)}
+              type="checkbox"
+            />
+            <span className="min-w-0">
+              <span className="block font-medium text-ds-text">{role.name}</span>
+              {role.description ? (
+                <span className="block text-xs text-ds-muted" id={`role-${role.id}-about`}>
+                  {role.description}
+                </span>
+              ) : null}
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 export function UserDialog({
-  access: withAccess = false,
-  noun = 'user',
   onClose,
-  operatorRoles = [],
   roles,
   user,
 }: Readonly<{
-  /** The operator access ticks (Operators screen): order kinds, inventory, prints, complimentary. */
-  access?: boolean;
-  /** What the person is called in the title and messages: "admin", "operator". */
-  noun?: string;
   onClose: () => void;
-  /** The roles one of which may be held beside a main role that is not one of them. */
-  operatorRoles?: AccessRole[];
+  /** The roles that may be given. */
   roles: AccessRole[];
   user: AccessUser | null;
 }>) {
   const [values, setValues] = useState<FormValues>(() => toFormValues(user));
-  // Their own ticks on an edit; a new operator's come from the type picked.
+  // Their own operator ticks on an edit; a new user's come from the roles ticked.
   const [access, setAccess] = useState<string[]>(() => user?.access ?? []);
   const { currentUser, hasPermission, roles: myRoles } = useAuth();
-  const Noun = noun.charAt(0).toUpperCase() + noun.slice(1);
   // The server refuses these changes while the user is signed in (8 hours from their last
   // activity, or until they sign out); the fields say so up front. A Super Admin may change
   // them at any time. Your own record is locked separately (isSelf, below).
@@ -113,23 +157,23 @@ export function UserDialog({
   const [pickerOpen, setPickerOpen] = useState(false);
   const { showToast } = useToast();
   const queryClient = useQueryClient();
-  // An admin found by the mobile or email a new operator was typed with: they become an operator
-  // on their own sign-in rather than a second account (the user, 2026-12-12).
-  const [linked, setLinked] = useState<AccessUser | null>(null);
-  const target = user ?? linked;
-  // On Operators, someone whose main role is an admin's: only their operator role and ticks here.
-  const alsoAdmin =
-    withAccess && target !== null && !roles.some((role) => role.id === target.roles[0]?.id);
-  // Their ticks are their one sign-in's, so they are sent only once changed.
-  const [ticked, setTicked] = useState(false);
-
   // Your own email and mobile receive your sign-in codes: another administrator changes them.
   const isSelf = Boolean(user) && currentUser?.id === user?.id;
   const contactLocked = Boolean(credentialsLockedUntil) || isSelf;
 
-  const selectedRole = roles.find((role) => role.id === values.roleId);
-  // One operator role beside an admin-side role; never beside another operator role.
-  const offersOperatorRole = operatorRoles.length > 0 && selectedRole?.isAddOn === false;
+  // One held already stays listed even where it can no longer be given.
+  const offered = [
+    ...roles,
+    ...(user?.roles.filter((held) => !roles.some((role) => role.id === held.id)) ?? []),
+  ];
+  const selected = offered.filter((role) => values.roleIds.includes(role.id));
+  const operatorRole = selected.find((role) => role.isOperator);
+  // The widest role decides how many locations they hold, as on the server.
+  const widest = (among: AccessRole[]) =>
+    (['ALL', 'MULTI', 'SINGLE'] as const)
+      .map((scope) => among.find((role) => role.locationScope === scope))
+      .find(Boolean);
+  const selectedRole = widest(selected);
   const scope = selectedRole?.locationScope;
   const isSingle = scope === 'SINGLE';
   // Only an ALL-scope role makes location selection meaningless. With no role chosen yet the
@@ -148,16 +192,13 @@ export function UserDialog({
     user?.hospitals.find((hospital) => hospital.id === id)?.name ??
     id;
 
-  // The one location an operator role beside an admin role works at (the user, 2026-12-17): one
+  // The one location an operator role beside another role works at (the user, 2026-12-17): one
   // of their locations, or any for an all-locations role. With only one to pick, it is that one.
   const [operatorHospitalId, setOperatorHospitalId] = useState(
     () => user?.operatorHospitalId ?? '',
   );
-  const operatorPlaces = alsoAdmin
-    ? target.locationScope === 'ALL'
-      ? hospitals.map((hospital) => ({ id: hospital.id, name: hospital.hospitalName }))
-      : target.hospitals
-    : scope === 'ALL'
+  const operatorPlaces =
+    scope === 'ALL'
       ? hospitals.map((hospital) => ({ id: hospital.id, name: hospital.hospitalName }))
       : (homeId ? [homeId, ...accessIds.filter((id) => id !== homeId)] : accessIds).map((id) => ({
           id,
@@ -168,95 +209,45 @@ export function UserDialog({
     : operatorPlaces.length === 1
       ? operatorPlaces[0]!.id
       : '';
-  const operatorLocationField = (
-    <Field label="Operator location" name="operatorHospitalId" required>
-      <Select
-        id="operatorHospitalId"
-        onChange={(event) => setOperatorHospitalId(event.target.value)}
-        value={operatorLocation}
-      >
-        <option value="">Select the operator location</option>
-        {operatorPlaces.map((place) => (
-          <option key={place.id} value={place.id}>
-            {place.name}
-          </option>
-        ))}
-      </Select>
-    </Field>
-  );
-  const needsOperatorLocation = () => {
-    showToast({
-      description: 'An operator works at one location: choose where they work as an operator.',
-      title: 'Choose the operator location',
-      variant: 'error',
-    });
-  };
+  const besideAnother = Boolean(operatorRole) && selected.length > 1;
 
-  const notSaved = (error: unknown) =>
-    showToast({
-      description: getApiErrorMessage(error),
-      title: user ? `${Noun} was not updated` : `${Noun} was not created`,
-      variant: 'error',
-    });
+  function toggleRole(role: AccessRole, checked: boolean) {
+    // Only one operator role: ticking another replaces it.
+    const next = checked
+      ? [...selected.filter((held) => !(role.isOperator && held.isOperator)), role]
+      : selected.filter((held) => held.id !== role.id);
+    const kept = accessOf(next);
+    const dropped = accessOf(selected).filter((code) => !kept.includes(code));
 
-  // A new operator's mobile or email already signs someone in: an admin becomes an operator on
-  // that sign-in; anyone else stays refused.
-  async function offerSameSignIn(error: unknown): Promise<void> {
-    const email = values.email.trim().toLowerCase();
-    const find = async (search: string, matches: (found: AccessUser) => boolean) =>
-      search ? (await userApi.listUsers({ limit: 5, search })).data.items.find(matches) : undefined;
-
-    try {
-      const found =
-        (await find(values.mobile, (person) => person.mobile === values.mobile)) ??
-        (await find(email, (person) => person.email === email));
-
-      if (!found || found.status !== 'ACTIVE') {
-        notSaved(error);
-        return;
-      }
-
-      if (
-        roles.some((role) => role.id === found.roles[0]?.id) ||
-        found.roles.some((role) => role.isAddOn)
-      ) {
-        notSaved(
-          new Error(
-            `${found.name} is already on Operators (${found.roles.map((role) => role.name).join(', ')}).`,
-          ),
-        );
-        return;
-      }
-
-      setLinked(found);
-      setOperatorHospitalId(found.operatorHospitalId ?? found.defaultLocationId ?? '');
-      setAccess(found.access);
-      setTicked(false);
-      update(
-        'operatorRoleId',
-        operatorRoles.some((role) => role.id === values.roleId) ? values.roleId : '',
-      );
-    } catch {
-      notSaved(error);
-    }
+    update(
+      'roleIds',
+      next.map(({ id }) => id),
+    );
+    // What the role gives is ticked with it and goes with it; ticks changed by hand stay.
+    setAccess((current) => [
+      ...new Set([
+        ...current.filter((code) => !dropped.includes(code)),
+        ...(checked ? accessOf([role]) : []),
+      ]),
+    ]);
+    // Down to single-location roles, the set is trimmed back to the home location.
+    if (widest(next)?.locationScope === 'SINGLE') setAccessIds(homeId ? [homeId] : []);
   }
-
   const saveMutation = useMutation({
     mutationFn: (body: AccessUserInput | Partial<AccessUserInput>) =>
-      target ? userApi.updateUser(target.id, body) : userApi.createUser(body as AccessUserInput),
+      user ? userApi.updateUser(user.id, body) : userApi.createUser(body as AccessUserInput),
     onError(error) {
-      if (!target && withAccess && error instanceof ApiClientError && error.status === 409) {
-        void offerSameSignIn(error);
-        return;
-      }
-
-      notSaved(error);
+      showToast({
+        description: getApiErrorMessage(error),
+        title: user ? 'User was not updated' : 'User was not created',
+        variant: 'error',
+      });
     },
     onSuccess(response) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.accessUsers() });
       showToast({
         recordId: response.data.id,
-        title: user ? `${Noun} updated` : linked ? `${Noun} added` : `${Noun} created`,
+        title: user ? 'User updated' : 'User created',
         variant: 'success',
       });
       onClose();
@@ -292,40 +283,15 @@ export function UserDialog({
   };
 
   function submit() {
-    // Their admin side is Admins' to change: here only the operator role (None takes it off) and,
-    // once changed, the ticks.
-    if (alsoAdmin) {
-      if (!user && !values.operatorRoleId) {
-        showToast({
-          description: `Choose the operator role ${target.name} also works as.`,
-          title: 'Choose an operator role',
-          variant: 'error',
-        });
-        return;
-      }
-
-      if (values.operatorRoleId && !operatorLocation) {
-        needsOperatorLocation();
-        return;
-      }
-
-      saveMutation.mutate({
-        ...(ticked && values.operatorRoleId ? { access } : {}),
-        operatorHospitalId: values.operatorRoleId ? operatorLocation : null,
-        operatorRoleId: values.operatorRoleId || null,
-      });
-      return;
-    }
-
     if (
       !values.name.trim() ||
       !values.mobile.match(/^\d{10}$/) ||
-      !values.roleId ||
+      !selected.length ||
       !emailPattern.test(values.email.trim()) ||
       (!user && !values.employeeCode.trim())
     ) {
       showToast({
-        description: 'Enter a name, 10-digit mobile number, email, code, and role.',
+        description: 'Enter a name, 10-digit mobile number, email, code, and at least one role.',
         title: 'Complete the required fields',
         variant: 'error',
       });
@@ -364,9 +330,12 @@ export function UserDialog({
       return;
     }
 
-    const besideAdmin = operatorRoles.length > 0 && offersOperatorRole && values.operatorRoleId;
-    if (besideAdmin && !operatorLocation) {
-      needsOperatorLocation();
+    if (besideAnother && !operatorLocation) {
+      showToast({
+        description: 'An operator works at one location: choose where they work as an operator.',
+        title: 'Choose the operator location',
+        variant: 'error',
+      });
       return;
     }
 
@@ -380,16 +349,15 @@ export function UserDialog({
       hospitalIds,
       mobile: values.mobile,
       name: values.name.trim(),
-      // Not offered (an operator role chosen as the main role): any held beside it comes off.
-      operatorRoleId: operatorRoles.length
-        ? (offersOperatorRole && values.operatorRoleId) || null
-        : undefined,
-      operatorHospitalId: operatorRoles.length
-        ? (besideAdmin && operatorLocation) || null
-        : undefined,
-      roleId: values.roleId,
+      operatorHospitalId: (besideAnother && operatorLocation) || null,
+      roleIds: selected.map((role) => role.id),
       status: values.isActive ? 'ACTIVE' : 'DISABLED',
-      ...(withAccess ? { access } : {}),
+      // Without an operator role nothing of its ticks stays: only what their other roles give.
+      ...(operatorRole
+        ? { access }
+        : user?.roles.some((role) => role.isOperator)
+          ? { access: accessOf(selected) }
+          : {}),
     };
 
     if (user) {
@@ -416,7 +384,7 @@ export function UserDialog({
             </Button>
             <Button disabled={saveMutation.isPending} onClick={submit} type="button">
               {saveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {user ? 'Save changes' : `Add ${noun}`}
+              {user ? 'Save changes' : 'Add user'}
             </Button>
           </div>
         }
@@ -426,277 +394,218 @@ export function UserDialog({
         }}
         open
         side
-        title={user ? `Edit ${noun}` : `Add ${noun}`}
+        title={user ? 'Edit user' : 'Add user'}
       >
         <div className="space-y-4">
-          {alsoAdmin ? (
-            <>
-              <p
-                className="rounded-md border border-ds-border bg-ds-subtle px-3 py-2 text-sm text-ds-text-2"
-                role="note"
+          {!user && hasPermission('EMPLOYEE_VIEW') ? (
+            <EmployeeSearch id="employee-pick" label="Pick from Employees" onPick={fillFrom} />
+          ) : null}
+
+          {credentialsLockedUntil ? (
+            <p
+              className="flex items-start gap-2 rounded-md border border-ds-border bg-ds-subtle px-3 py-2 text-sm text-ds-muted"
+              role="note"
+            >
+              <Lock aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                {user?.name} is signed in. Their email and mobile can be changed after{' '}
+                {credentialsLockedUntil.toLocaleString('en-IN', {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })}
+                , or once they sign out.
+              </span>
+            </p>
+          ) : null}
+
+          <Field label="Name" name="name" required>
+            <Input
+              id="name"
+              onChange={(event) => update('name', event.target.value)}
+              placeholder="Name"
+              value={values.name}
+            />
+          </Field>
+
+          <Field label="Email" name="email" required>
+            <Input
+              disabled={contactLocked}
+              id="email"
+              onChange={(event) => update('email', event.target.value)}
+              placeholder="Email"
+              type="email"
+              value={values.email}
+            />
+          </Field>
+
+          <Field label="Employee code" name="employeeCode" required={!user}>
+            <Input
+              disabled={Boolean(user)}
+              id="employeeCode"
+              onChange={(event) => update('employeeCode', event.target.value)}
+              placeholder="Employee code"
+              value={values.employeeCode}
+            />
+          </Field>
+
+          <Field label="Mobile" name="mobile" required>
+            <div className="flex">
+              <span className="inline-flex items-center rounded-l-md border border-r-0 border-ds-border bg-ds-subtle px-3 text-sm text-ds-muted">
+                +91
+              </span>
+              <Input
+                className="rounded-l-none"
+                disabled={contactLocked}
+                id="mobile"
+                inputMode="numeric"
+                maxLength={10}
+                onChange={(event) => update('mobile', event.target.value.replace(/\D/g, ''))}
+                value={values.mobile}
+              />
+            </div>
+          </Field>
+
+          {isSelf ? (
+            <p className="text-xs text-ds-muted" role="note">
+              Your email and mobile receive your sign-in codes, so another administrator changes
+              them.
+            </p>
+          ) : null}
+
+          <Field label="Designation" name="designation">
+            <Input
+              id="designation"
+              onChange={(event) => update('designation', event.target.value)}
+              value={values.designation}
+            />
+          </Field>
+
+          <RoleTicks
+            heading="Roles"
+            hint="Tick as many as they need"
+            onToggle={toggleRole}
+            required
+            roles={offered.filter((role) => !role.isOperator)}
+            selectedIds={values.roleIds}
+          />
+          <RoleTicks
+            heading="Operator role"
+            hint="Only one: ticking another replaces it"
+            onToggle={toggleRole}
+            roles={offered.filter((role) => role.isOperator)}
+            selectedIds={values.roleIds}
+          />
+
+          {/* Required for an all-locations role; otherwise the first assigned location is the default. */}
+          <Field label="Default location" name="location" required={scope === 'ALL'}>
+            <Select
+              id="location"
+              onChange={(event) => chooseHome(event.target.value)}
+              value={homeId}
+            >
+              <option value="">Select default location</option>
+              {/* Only active locations are offered; a user's current one made inactive since stays. */}
+              {homeId && !hospitals.some((hospital) => hospital.id === homeId) ? (
+                <option value={homeId}>{nameOf(homeId)} (inactive)</option>
+              ) : null}
+              {hospitals.map((hospital) => (
+                <option key={hospital.id} value={hospital.id}>
+                  {hospital.hospitalCode} - {hospital.hospitalName}
+                </option>
+              ))}
+            </Select>
+          </Field>
+
+          {besideAnother ? (
+            <Field label="Operator location" name="operatorHospitalId" required>
+              <Select
+                id="operatorHospitalId"
+                onChange={(event) => setOperatorHospitalId(event.target.value)}
+                value={operatorLocation}
               >
-                {linked
-                  ? `${target.name} already signs in as an admin (${target.roles[0]?.name ?? 'no role'}). They become an operator on that same sign-in, and show on Admins and Operators both.`
-                  : `${target.name} is also an admin (${target.roles[0]?.name ?? 'no role'}), so their details, role and locations are changed on Admins. None takes them off Operators; they stay an admin.`}
-              </p>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-                {(
-                  [
-                    ['Name', target.name],
-                    ['Email', target.email ?? '—'],
-                    ['Mobile', target.mobile],
-                  ] as const
-                ).map(([label, value]) => (
-                  <div className="contents" key={label}>
-                    <dt className="text-ds-muted">{label}</dt>
-                    <dd className="font-medium text-ds-text">{value}</dd>
-                  </div>
+                <option value="">Select the operator location</option>
+                {operatorPlaces.map((place) => (
+                  <option key={place.id} value={place.id}>
+                    {place.name}
+                  </option>
                 ))}
-              </dl>
-              <Field label="Operator role" name="operatorRoleId" required={!user}>
-                <Select
-                  id="operatorRoleId"
-                  onChange={(event) => update('operatorRoleId', event.target.value)}
-                  value={values.operatorRoleId}
-                >
-                  <option value="">{user ? 'None' : 'Select an operator role'}</option>
-                  {operatorRoles.map((role) => (
-                    <option key={role.id} value={role.id}>
-                      {role.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {values.operatorRoleId ? (
+              </Select>
+            </Field>
+          ) : null}
+
+          <Toggle
+            checked={values.isActive}
+            label="Active"
+            onChange={(value) => update('isActive', value)}
+          />
+
+          <div>
+            <p className="mb-2 text-sm font-medium text-ds-text-2">
+              Location(s) Access
+              {isSingle || scope === 'MULTI' ? (
                 <>
-                  {operatorLocationField}
-                  <p className="text-xs text-ds-muted">
-                    One sign-in: these ticks apply to their admin work too.
-                  </p>
+                  <RequiredMark />
+                  <span className="sr-only"> (required)</span>
                 </>
               ) : null}
-            </>
-          ) : (
-            <>
-              {!user && hasPermission('EMPLOYEE_VIEW') ? (
-                <EmployeeSearch id="employee-pick" label="Pick from Employees" onPick={fillFrom} />
-              ) : null}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={!canPickLocations}
+                onClick={() => setPickerOpen(true)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <MapPin className="h-4 w-4" />
+                Add locations
+              </Button>
+              <Button
+                disabled={accessIds.length === 0}
+                onClick={() => {
+                  setAccessIds([]);
+                  setHomeId('');
+                }}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Clear All
+              </Button>
+            </div>
 
-              {credentialsLockedUntil ? (
-                <p
-                  className="flex items-start gap-2 rounded-md border border-ds-border bg-ds-subtle px-3 py-2 text-sm text-ds-muted"
-                  role="note"
-                >
-                  <Lock aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    {user?.name} is signed in. Their email and mobile can be changed after{' '}
-                    {credentialsLockedUntil.toLocaleString('en-IN', {
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                    })}
-                    , or once they sign out.
-                  </span>
-                </p>
-              ) : null}
-
-              <Field label="Name" name="name" required>
-                <Input
-                  id="name"
-                  onChange={(event) => update('name', event.target.value)}
-                  placeholder="Name"
-                  value={values.name}
-                />
-              </Field>
-
-              <Field label="Email" name="email" required>
-                <Input
-                  disabled={contactLocked}
-                  id="email"
-                  onChange={(event) => update('email', event.target.value)}
-                  placeholder="Email"
-                  type="email"
-                  value={values.email}
-                />
-              </Field>
-
-              <Field label="Employee code" name="employeeCode" required={!user}>
-                <Input
-                  disabled={Boolean(user)}
-                  id="employeeCode"
-                  onChange={(event) => update('employeeCode', event.target.value)}
-                  placeholder="Employee code"
-                  value={values.employeeCode}
-                />
-              </Field>
-
-              <Field label="Mobile" name="mobile" required>
-                <div className="flex">
-                  <span className="inline-flex items-center rounded-l-md border border-r-0 border-ds-border bg-ds-subtle px-3 text-sm text-ds-muted">
-                    +91
-                  </span>
-                  <Input
-                    className="rounded-l-none"
-                    disabled={contactLocked}
-                    id="mobile"
-                    inputMode="numeric"
-                    maxLength={10}
-                    onChange={(event) => update('mobile', event.target.value.replace(/\D/g, ''))}
-                    value={values.mobile}
-                  />
-                </div>
-              </Field>
-
-              {isSelf ? (
-                <p className="text-xs text-ds-muted" role="note">
-                  Your email and mobile receive your sign-in codes, so another administrator changes
-                  them.
-                </p>
-              ) : null}
-
-              <Field label="Designation" name="designation">
-                <Input
-                  id="designation"
-                  onChange={(event) => update('designation', event.target.value)}
-                  value={values.designation}
-                />
-              </Field>
-
-              <Field label="Role" name="roleId" required>
-                <Select
-                  id="roleId"
-                  onChange={(event) => {
-                    update('roleId', event.target.value);
-                    const next = roles.find((role) => role.id === event.target.value);
-                    // Another type starts from what that type gives.
-                    if (withAccess) setAccess(accessOfRole(next));
-                    // Switching to a single-location role trims the set back to the home location.
-                    if (next?.locationScope === 'SINGLE') setAccessIds(homeId ? [homeId] : []);
-                  }}
-                  value={values.roleId}
-                >
-                  <option value="">Select a role</option>
-                  {roles.map((role) => (
-                    <option key={role.id} value={role.id}>
-                      {role.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-
-              {offersOperatorRole ? (
-                <Field label="Operator role" name="operatorRoleId">
-                  <Select
-                    id="operatorRoleId"
-                    onChange={(event) => update('operatorRoleId', event.target.value)}
-                    value={values.operatorRoleId}
+            {scope === 'ALL' ? (
+              <p className="mt-2 text-xs text-ds-muted">
+                {selectedRole?.name} reaches every location, so only the default location is needed.
+              </p>
+            ) : accessIds.length === 0 ? (
+              <p className="mt-2 text-xs text-ds-muted">No locations added yet.</p>
+            ) : (
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {accessIds.map((id) => (
+                  <li
+                    className="flex items-center gap-1 rounded-full bg-ds-selected px-3 py-1 text-xs font-medium text-ds-link"
+                    key={id}
                   >
-                    <option value="">None</option>
-                    {operatorRoles.map((role) => (
-                      <option key={role.id} value={role.id}>
-                        {role.name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              ) : null}
-              {offersOperatorRole && values.operatorRoleId ? operatorLocationField : null}
+                    {nameOf(id)}
+                    {id === homeId ? <span className="opacity-70">(default)</span> : null}
+                    <button
+                      aria-label={`Remove ${nameOf(id)}`}
+                      onClick={() => {
+                        setAccessIds((current) => current.filter((value) => value !== id));
+                        if (id === homeId) setHomeId('');
+                      }}
+                      type="button"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
-              {/* Required for an all-locations role; otherwise the first assigned location is the default. */}
-              <Field label="Default location" name="location" required={scope === 'ALL'}>
-                <Select
-                  id="location"
-                  onChange={(event) => chooseHome(event.target.value)}
-                  value={homeId}
-                >
-                  <option value="">Select default location</option>
-                  {/* Only active locations are offered; a user's current one made inactive since stays. */}
-                  {homeId && !hospitals.some((hospital) => hospital.id === homeId) ? (
-                    <option value={homeId}>{nameOf(homeId)} (inactive)</option>
-                  ) : null}
-                  {hospitals.map((hospital) => (
-                    <option key={hospital.id} value={hospital.id}>
-                      {hospital.hospitalCode} - {hospital.hospitalName}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-
-              <Toggle
-                checked={values.isActive}
-                label="Active"
-                onChange={(value) => update('isActive', value)}
-              />
-
-              <div>
-                <p className="mb-2 text-sm font-medium text-ds-text-2">
-                  Location(s) Access
-                  {isSingle || scope === 'MULTI' ? (
-                    <>
-                      <RequiredMark />
-                      <span className="sr-only"> (required)</span>
-                    </>
-                  ) : null}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    disabled={!canPickLocations}
-                    onClick={() => setPickerOpen(true)}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    <MapPin className="h-4 w-4" />
-                    Add locations
-                  </Button>
-                  <Button
-                    disabled={accessIds.length === 0}
-                    onClick={() => {
-                      setAccessIds([]);
-                      setHomeId('');
-                    }}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    Clear All
-                  </Button>
-                </div>
-
-                {scope === 'ALL' ? (
-                  <p className="mt-2 text-xs text-ds-muted">
-                    {selectedRole?.name} reaches every location, so only the default location is
-                    needed.
-                  </p>
-                ) : accessIds.length === 0 ? (
-                  <p className="mt-2 text-xs text-ds-muted">No locations added yet.</p>
-                ) : (
-                  <ul className="mt-2 flex flex-wrap gap-2">
-                    {accessIds.map((id) => (
-                      <li
-                        className="flex items-center gap-1 rounded-full bg-ds-selected px-3 py-1 text-xs font-medium text-ds-link"
-                        key={id}
-                      >
-                        {nameOf(id)}
-                        {id === homeId ? <span className="opacity-70">(default)</span> : null}
-                        <button
-                          aria-label={`Remove ${nameOf(id)}`}
-                          onClick={() => {
-                            setAccessIds((current) => current.filter((value) => value !== id));
-                            if (id === homeId) setHomeId('');
-                          }}
-                          type="button"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </>
-          )}
-
-          {withAccess && (!alsoAdmin || values.operatorRoleId)
+          {operatorRole
             ? operatorAccess.map(({ boxes, heading }) => (
                 <fieldset className="space-y-2" key={heading}>
                   <legend className="mb-2 flex w-full items-center gap-3 text-sm text-ds-muted">
@@ -712,7 +621,6 @@ export function UserDialog({
                           checked={codes.every((code) => access.includes(code))}
                           className="h-4 w-4 accent-ds-primary"
                           onChange={(event) => {
-                            setTicked(true);
                             setAccess((current) =>
                               event.target.checked
                                 ? [...new Set([...current, ...codes])]

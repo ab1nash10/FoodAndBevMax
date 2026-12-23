@@ -1,6 +1,7 @@
 'use client';
 
 import type {
+  ItemType,
   MenuServeAt,
   RestaurantMenuDayOfWeek,
   RestaurantMenuPositionType,
@@ -42,7 +43,8 @@ export interface RestaurantMenuFormValues {
   isFeatured: boolean;
   isGstInclusive: boolean;
   itemId: string;
-  /** Where it comes from: one of these is set, from the chosen mapping. */
+  /** MRP comes from a store, Readymade and Live from a kitchen: one of the two ids is set. */
+  itemType: '' | ItemType;
   kitchenId: string;
   storeId: string;
   positionType: RestaurantMenuPositionType | '';

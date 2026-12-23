@@ -289,6 +289,8 @@ export interface MenuArrangementInput {
 }
 
 export interface RestaurantMenuInput {
+  /** A kitchen item: made ahead (READYMADE) or made to order (LIVE). */
+  itemType?: 'LIVE' | 'READYMADE';
   /** This menu item's category: required when creating; on an edit it changes only this one. */
   categoryId: string;
   accompaniments?: string | null;

@@ -7,6 +7,7 @@ import { signedIn } from '@/test/auth';
 import { page, renderScreen, reply } from '@/test/harness';
 import { atLocation, ppg } from '@/test/location';
 import { at, router } from '@/test/next-navigation';
+import { downloadQrZip } from '@/lib/qr-download';
 import { RestaurantsPageClient } from './restaurants-page';
 
 vi.mock('next/navigation', () => import('@/test/next-navigation'));
@@ -32,6 +33,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
   organizationApi: api,
 }));
+vi.mock('@/lib/qr-download', () => ({ downloadQrZip: vi.fn(() => Promise.resolve()) }));
 // jsdom has no canvas to draw a QR on.
 vi.mock('qrcode', () => ({
   default: { toDataURL: vi.fn(() => Promise.resolve('data:image/png;base64,QR')) },
@@ -212,6 +214,35 @@ describe('Restaurants', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Ordering link' })).toHaveValue(
       'https://aahar.test/fandb/order/rest-1?token=tok-1',
+    );
+  });
+
+  it('downloads every restaurant’s menu QR from the top when none is ticked, the ticked ones when some are', async () => {
+    api.listRestaurants.mockImplementation(() =>
+      page([restaurant(), restaurant({ id: 'rest-2', restaurantName: 'Juice Bar' })]),
+    );
+    api.getRestaurantBoardLink.mockImplementation((id) => reply({ boardToken: `tok-${id}` }));
+    const { user } = renderScreen(<RestaurantsPageClient />);
+    const cafe = {
+      subtitle: 'Scan to order',
+      title: 'Cafe Max',
+      url: 'https://aahar.test/fandb/order/rest-1?token=tok-rest-1',
+    };
+    const juice = {
+      subtitle: 'Scan to order',
+      title: 'Juice Bar',
+      url: 'https://aahar.test/fandb/order/rest-2?token=tok-rest-2',
+    };
+
+    await user.click(await screen.findByRole('button', { name: 'Download all QR codes' }));
+    await waitFor(() =>
+      expect(downloadQrZip).toHaveBeenCalledWith('restaurant-qr-codes', [cafe, juice]),
+    );
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select Juice Bar' }));
+    await user.click(screen.getByRole('button', { name: 'Download 1 QR code' }));
+    await waitFor(() =>
+      expect(downloadQrZip).toHaveBeenLastCalledWith('restaurant-qr-codes', [juice]),
     );
   });
 

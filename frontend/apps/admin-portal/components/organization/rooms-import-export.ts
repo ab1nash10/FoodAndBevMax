@@ -84,11 +84,19 @@ export const roomColumns: Array<CsvColumn<RoomRow>> = [
     value: (room) => room.roomCode,
   },
   {
-    example: 'PG-ECO-06 (EWS)',
-    header: 'Room name',
-    hint: 'The room or bed, as the steward finds it. Up to 50 characters, once per location.',
+    example: '701',
+    aliases: ['Room name'],
+    header: 'Room no.',
+    hint: 'The room, as the steward finds it. Up to 50 characters.',
     required: true,
     value: (room) => room.roomName,
+  },
+  {
+    example: 'A',
+    header: 'Bed ID',
+    hint: 'The bed in that room. Blank: the whole room. Each room no. and bed ID once per location.',
+    optional: true,
+    value: (room) => room.bedId ?? '',
   },
   {
     example: 'PPG',
@@ -115,7 +123,7 @@ export const roomColumns: Array<CsvColumn<RoomRow>> = [
 ];
 
 export const roomMatching =
-  'A row with a Room code updates that room. A blank code updates the room of the same name at the location, or adds it.';
+  'A row with a Room code updates that room. A blank code updates the room with the same room no. and bed ID at the location, or adds it.';
 
 export interface RoomImportApi {
   createRoom(body: RoomInput): Promise<unknown>;
@@ -128,7 +136,10 @@ export interface RoomImportApi {
     limit: number;
     page: number;
   }): Promise<ApiResponse<ApiList<Room>>>;
-  updateRoom(id: string, body: { isActive?: boolean; roomName?: string }): Promise<unknown>;
+  updateRoom(
+    id: string,
+    body: { bedId?: string | null; isActive?: boolean; roomName?: string },
+  ): Promise<unknown>;
 }
 
 /** Reads one row: finds its room by code, else by name at its location; adds it when new. */
@@ -143,27 +154,31 @@ export async function startRoomImport(
     fetchAllPages((page) => api.listHospitals({ limit: 100, page })),
   ]);
   const byCode = new Map(rooms.map((room) => [room.roomCode.toUpperCase(), room]));
+  // A room no. and bed ID, in any case, at a location: one room or bed.
+  const nameKey = (hospitalId: string, roomName: string, bedId: string | null | undefined) =>
+    `${hospitalId}:${roomName.toLowerCase()}:${(bedId ?? '').toLowerCase()}`;
   const byName = new Map(
-    rooms.map((room) => [`${room.hospitalId}:${room.roomName.toLowerCase()}`, room]),
+    rooms.map((room) => [nameKey(room.hospitalId, room.roomName, room.bedId), room]),
   );
   const locationByCode = new Map(
     locations.map((location) => [getLocationCode(location).toUpperCase(), location]),
   );
 
   return async (cells) => {
-    const name = cells('Room name');
+    const name = cells('Room no.');
+    const bedId = cells('Bed ID') || null;
     const code = cells('Room code').toUpperCase();
     const locationCode = cells('Location code').toUpperCase();
     const location = locationCode ? locationByCode.get(locationCode) : undefined;
 
-    if (!name) throw new Error('Room name is required.');
+    if (!name) throw new Error('Room no. is required.');
     if (locationCode && !location) throw new Error(`No location has code ${locationCode}.`);
 
     const hospitalId = location?.id ?? scopedHospitalId;
     const match = code
       ? byCode.get(code)
       : hospitalId
-        ? byName.get(`${hospitalId}:${name.toLowerCase()}`)
+        ? byName.get(nameKey(hospitalId, name, bedId))
         : undefined;
 
     if (code && !match)
@@ -177,7 +192,7 @@ export async function startRoomImport(
     const isActive = activeStatus(cells('Room status'), match?.isActive ?? true);
 
     if (match) {
-      await api.updateRoom(match.id, { isActive, roomName: name });
+      await api.updateRoom(match.id, { bedId, isActive, roomName: name });
       return 'updated';
     }
 
@@ -187,12 +202,12 @@ export async function startRoomImport(
       );
     }
 
-    const created = (await api.createRoom({ hospitalId, isActive, roomName: name })) as {
+    const created = (await api.createRoom({ bedId, hospitalId, isActive, roomName: name })) as {
       data?: Room;
     };
 
     // A later row naming the same room updates it instead of adding it twice.
-    if (created.data) byName.set(`${hospitalId}:${name.toLowerCase()}`, created.data);
+    if (created.data) byName.set(nameKey(hospitalId, name, bedId), created.data);
 
     return 'created';
   };

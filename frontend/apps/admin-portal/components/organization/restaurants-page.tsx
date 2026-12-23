@@ -1,10 +1,8 @@
 'use client';
 
-import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
+import { useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
@@ -35,19 +33,7 @@ import type { Restaurant, SortOrder } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { cn } from '@/lib/utils';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Activity,
-  BadgePercent,
-  Copy,
-  Download,
-  ExternalLink,
-  Pencil,
-  Plus,
-  Printer,
-  QrCode,
-  Utensils,
-  X,
-} from 'lucide-react';
+import { Activity, BadgePercent, Pencil, Plus, QrCode, Utensils } from 'lucide-react';
 import {
   ActiveFilterSelect,
   PageHeader,
@@ -65,10 +51,14 @@ import {
   allowsOnlineOrdering,
   isRestaurantOpen,
 } from '@/components/organization/shared/restaurants';
+import { MenuQrDialog } from '@/components/organization/shared/menu-qr-dialog';
 import { RestaurantEditPageClient } from '@/components/organization/restaurant-form-pages';
 import { StaffDiscountPanel } from '@/components/organization/staff-discount-panel';
 import type { ActiveFilter } from '@/components/organization/shared/types';
 import { queryKeys } from '@/lib/query-keys';
+import { QrZipButton } from '@/components/qr-zip-button';
+import { fetchAllPages } from '@/components/csv-import-export';
+import { fetchQrOrigin } from '@/lib/qr-order';
 import { prefetchOnIntent, restaurantDetailQuery } from '@/lib/detail-queries';
 import { useListLimit } from '@/lib/list-limit';
 
@@ -87,6 +77,13 @@ function RestaurantThumbnail({ restaurant }: Readonly<{ restaurant: Restaurant }
   }
 
   return <RecordAvatar name={restaurant.restaurantName} />;
+}
+
+/** The address a restaurant's QR opens on a guest's phone. */
+async function restaurantOrderUrl(origin: string, id: string): Promise<string> {
+  const token = (await organizationApi.getRestaurantBoardLink(id)).data.boardToken;
+
+  return `${origin}${withBasePath(`/order/${id}?token=${token}`)}`;
 }
 
 export function RestaurantsPageClient() {
@@ -111,10 +108,7 @@ export function RestaurantsPageClient() {
   const [onlineUpdatingId, setOnlineUpdatingId] = useState<string | null>(null);
   const [staffDiscountRestaurant, setStaffDiscountRestaurant] = useState<Restaurant | null>(null);
   const [qrRestaurant, setQrRestaurant] = useState<Restaurant | null>(null);
-  const [qrOrigin, setQrOrigin] = useState<string | null>(null);
-  const [qrImage, setQrImage] = useState<string | null>(null);
-  const [qrError, setQrError] = useState<string | null>(null);
-  const qrDialogRef = useRef<HTMLDialogElement>(null);
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
 
   const restaurantsQuery = useQuery({
     queryFn: async () => {
@@ -157,111 +151,17 @@ export function RestaurantsPageClient() {
     queryKey: queryKeys.restaurants('stats', scopedHospitalId ?? 'all'),
   });
   const stats = statsQuery.data;
-  const qrLinkQuery = useQuery({
-    enabled: Boolean(qrRestaurant),
-    queryFn: async () => {
-      if (!qrRestaurant) return null;
-      return (await organizationApi.getRestaurantBoardLink(qrRestaurant.id)).data.boardToken;
-    },
-    queryKey: queryKeys.restaurantBoardLink(qrRestaurant?.id ?? ''),
-    staleTime: 0,
-  });
-  const kioskUrl =
-    qrRestaurant && qrOrigin && qrLinkQuery.data
-      ? `${qrOrigin}${withBasePath(`/order/${qrRestaurant.id}?token=${qrLinkQuery.data}`)}`
-      : null;
+  /** The restaurants' menu QR codes (pickup at the counter). */
+  async function restaurantCodes(restaurants: Restaurant[]) {
+    const origin = await fetchQrOrigin();
 
-  useEffect(() => {
-    const dialog = qrDialogRef.current;
-
-    if (!dialog) return;
-    if (qrRestaurant && !dialog.open) dialog.showModal();
-    if (!qrRestaurant && dialog.open) dialog.close();
-  }, [qrRestaurant]);
-
-  useEffect(() => {
-    if (!qrRestaurant) {
-      setQrOrigin(null);
-      return undefined;
-    }
-
-    let active = true;
-    setQrOrigin(null);
-    setQrError(null);
-    void fetch(withBasePath('/api/qr-origin'), { cache: 'no-store' })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Could not determine a phone-reachable site address.');
-        return (await response.json()) as { origin: string };
-      })
-      .then(({ origin }) => {
-        if (active) setQrOrigin(origin);
-      })
-      .catch(() => {
-        if (active) setQrError('Could not determine a phone-reachable site address.');
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [qrRestaurant?.id]);
-
-  useEffect(() => {
-    let active = true;
-    setQrImage(null);
-
-    if (!kioskUrl)
-      return () => {
-        active = false;
-      };
-
-    void QRCode.toDataURL(kioskUrl, {
-      errorCorrectionLevel: 'H',
-      margin: 2,
-      width: 512,
-    })
-      .then((image) => {
-        if (active) setQrImage(image);
-      })
-      .catch(() => {
-        if (active) setQrError('Could not generate the restaurant QR code.');
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [kioskUrl]);
-
-  function printQr() {
-    if (!qrRestaurant || !qrImage) return;
-    const printWindow = window.open('', '_blank');
-
-    if (!printWindow) {
-      showToast({
-        description: 'Allow pop-ups for this site, then try printing again.',
-        title: 'Print window was blocked',
-        variant: 'error',
-      });
-      return;
-    }
-
-    printWindow.opener = null;
-    const printDocument = printWindow.document;
-    const style = printDocument.createElement('style');
-    style.textContent =
-      'body{align-items:center;display:flex;flex-direction:column;font-family:Arial,sans-serif;justify-content:center;min-height:90vh;text-align:center}img{height:72mm;width:72mm}h1{font-size:24pt;margin:12px 0 4px}p{font-size:12pt}';
-    const heading = printDocument.createElement('h1');
-    heading.textContent = qrRestaurant.restaurantName;
-    const image = printDocument.createElement('img');
-    image.alt = `QR code for ${qrRestaurant.restaurantName} menu and ordering`;
-    image.src = qrImage;
-    const instructions = printDocument.createElement('p');
-    instructions.textContent = 'Scan to view the menu and place an order';
-    printDocument.title = `${qrRestaurant.restaurantName} menu QR`;
-    printDocument.body.replaceChildren(style, heading, image, instructions);
-    void image.decode().then(() => {
-      printWindow.focus();
-      printWindow.print();
-    });
+    return Promise.all(
+      restaurants.map(async (restaurant) => ({
+        subtitle: 'Scan to order',
+        title: restaurant.restaurantName,
+        url: await restaurantOrderUrl(origin, restaurant.id),
+      })),
+    );
   }
 
   useOnScopeChange(scopedHospitalId, isLoadingLocations, () => {
@@ -380,14 +280,34 @@ export function RestaurantsPageClient() {
       <PageHeader
         count={stats?.all}
         action={
-          <IfCanOpen href="/masters/restaurants/new">
-            <Button asChild>
-              <Link href="/masters/restaurants/new">
-                <Plus className="h-4 w-4" />
-                New restaurant
-              </Link>
-            </Button>
-          </IfCanOpen>
+          <>
+            <QrZipButton
+              all={() =>
+                fetchAllPages((qrPage) =>
+                  organizationApi.listRestaurants({
+                    hospitalId: scopedHospitalId,
+                    isActive: activeFilterToBoolean(activeFilter),
+                    limit: 100,
+                    page: qrPage,
+                    search,
+                    sortBy,
+                    sortOrder,
+                  }),
+                )
+              }
+              codes={restaurantCodes}
+              ticked={items.filter((restaurant) => checked.has(restaurant.id))}
+              zipName="restaurant-qr-codes"
+            />
+            <IfCanOpen href="/masters/restaurants/new">
+              <Button asChild>
+                <Link href="/masters/restaurants/new">
+                  <Plus className="h-4 w-4" />
+                  New restaurant
+                </Link>
+              </Button>
+            </IfCanOpen>
+          </>
         }
         icon={Utensils}
         subtitle="Manage restaurant profiles and ordering availability."
@@ -564,8 +484,6 @@ export function RestaurantsPageClient() {
                         label={`Menu and ordering QR for ${restaurant.restaurantName}`}
                         onClick={(event) => {
                           event.stopPropagation();
-                          setQrImage(null);
-                          setQrError(null);
                           setQrRestaurant(restaurant);
                         }}
                       />
@@ -611,6 +529,12 @@ export function RestaurantsPageClient() {
           )}
           rowKey={(restaurant) => restaurant.id}
           rows={items}
+          selection={{
+            checked,
+            label: (restaurant) => restaurant.restaurantName,
+            noun: 'restaurants',
+            onChange: setChecked,
+          }}
           sort={{
             by: sortBy,
             onChange: (field, order) => {
@@ -637,143 +561,18 @@ export function RestaurantsPageClient() {
         onClose={() => setStaffDiscountRestaurant(null)}
         restaurant={staffDiscountRestaurant}
       />
-      <dialog
-        aria-labelledby="restaurant-menu-qr-title"
-        className="m-auto max-h-[92dvh] w-[min(94vw,56rem)] max-w-none overflow-y-auto rounded-[30px] border border-[#dce6f3] bg-[#f6f9fe] p-0 text-ds-text shadow-[0_32px_100px_-40px_rgba(15,35,65,.5)] backdrop:bg-[#15243a]/55"
-        onClose={() => setQrRestaurant(null)}
-        ref={qrDialogRef}
-      >
-        <div className="p-5 sm:p-8">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-[11px] font-extrabold uppercase tracking-[.15em] text-[#2563eb]">
-                Guest ordering · QR module
-              </p>
-              <h2
-                className="mt-2 text-[24px] font-extrabold tracking-tight text-[#14233b] sm:text-[32px]"
-                id="restaurant-menu-qr-title"
-              >
-                {qrRestaurant?.restaurantName ?? 'Restaurant menu QR'}
-              </h2>
-              <p className="mt-2 max-w-xl text-sm leading-relaxed text-ds-muted sm:text-base">
-                Anyone can scan this code to order on their own phone, pay by UPI and pick it up at
-                the counter. For delivery to a room, patients scan the QR on their bed (Rooms &amp;
-                Tables).
-              </p>
-            </div>
-            <Button
-              aria-label="Close restaurant QR"
-              onClick={() => qrDialogRef.current?.close()}
-              size="icon"
-              type="button"
-              variant="ghost"
-            >
-              <X aria-hidden="true" className="h-4 w-4" />
-            </Button>
-          </div>
-          <div className="mt-6 grid gap-5 rounded-card border border-[#e1e9f3] bg-white p-4 sm:grid-cols-[minmax(0,1fr)_230px] sm:items-center sm:p-6">
-            <div className="order-2 sm:order-1">
-              <p className="text-[18px] font-extrabold text-[#14233b]">Ready to scan</p>
-              <p className="mt-2 max-w-sm text-sm leading-relaxed text-ds-muted">
-                Point a phone camera at the code. Guests add dishes, confirm a staff discount if
-                they have one, pay by UPI and collect the order at the counter.
-              </p>
-              <div className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#eef5ff] px-3 py-2 text-[12px] font-bold text-[#2563eb]">
-                <span className="h-2 w-2 rounded-full bg-[#34a879]" /> Live menu link
-              </div>
-            </div>
-            {qrImage ? (
-              <Image
-                alt={`QR code for ${qrRestaurant?.restaurantName ?? 'restaurant'} menu and ordering`}
-                className="order-1 mx-auto h-56 w-56 max-w-full rounded-card bg-white object-contain sm:order-2 sm:h-56 sm:w-56"
-                height={512}
-                src={qrImage}
-                unoptimized
-                width={512}
-              />
-            ) : qrError ? (
-              <p className="order-1 text-sm text-ds-danger sm:order-2">{qrError}</p>
-            ) : qrLinkQuery.isError ? (
-              <p className="order-1 text-sm text-ds-danger sm:order-2">
-                {getApiErrorMessage(qrLinkQuery.error)}
-              </p>
-            ) : (
-              <p className="order-1 text-sm text-ds-muted sm:order-2">Preparing restaurant QR…</p>
-            )}
-          </div>
-          {qrImage && kioskUrl ? (
-            // The same link the QR holds, to send by message or open on a screen without a camera.
-            <div className="mt-5 rounded-card border border-[#e1e9f3] bg-white p-4">
-              <label
-                className="text-[13px] font-bold text-[#14233b]"
-                htmlFor="restaurant-menu-qr-link"
-              >
-                Ordering link
-              </label>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <input
-                  className="h-11 min-w-0 flex-1 rounded-xl border border-ds-border bg-ds-subtle px-3 font-mono text-xs text-ds-text"
-                  id="restaurant-menu-qr-link"
-                  onFocus={(event) => event.currentTarget.select()}
-                  readOnly
-                  value={kioskUrl}
-                />
-                <Button
-                  className="min-h-11 rounded-xl px-4"
-                  onClick={() =>
-                    void Promise.resolve()
-                      .then(() => navigator.clipboard.writeText(kioskUrl))
-                      .catch(() => {
-                        // No clipboard API on a plain http address: copy the selected text.
-                        (
-                          document.getElementById('restaurant-menu-qr-link') as HTMLInputElement
-                        ).select();
-                        document.execCommand('copy');
-                      })
-                      .then(() => showToast({ title: 'Ordering link copied', variant: 'success' }))
-                  }
-                  type="button"
-                  variant="outline"
-                >
-                  <Copy aria-hidden="true" className="h-4 w-4" />
-                  Copy link
-                </Button>
-                <Button asChild className="min-h-11 rounded-xl px-4" variant="outline">
-                  <a href={kioskUrl} rel="noreferrer" target="_blank">
-                    <ExternalLink aria-hidden="true" className="h-4 w-4" />
-                    Open
-                  </a>
-                </Button>
-              </div>
-              <p className="mt-2 text-xs text-ds-muted">
-                Anyone with this link can order from this restaurant, like scanning the QR.
-              </p>
-            </div>
-          ) : null}
-          {qrImage ? (
-            <div className="mt-5 flex flex-wrap justify-end gap-3">
-              <Button className="min-h-11 rounded-xl px-5" onClick={printQr} type="button">
-                <Printer aria-hidden="true" className="h-4 w-4" />
-                Print QR
-              </Button>
-              <Button
-                className="min-h-11 rounded-xl px-5"
-                onClick={() => {
-                  const link = document.createElement('a');
-                  link.download = `restaurant-${qrRestaurant?.id}-menu-qr.png`;
-                  link.href = qrImage;
-                  link.click();
-                }}
-                type="button"
-                variant="outline"
-              >
-                <Download aria-hidden="true" className="h-4 w-4" />
-                Download PNG
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      </dialog>
+      {qrRestaurant ? (
+        <MenuQrDialog
+          description="Anyone can scan this code to order on their own phone, pay by UPI and pick it up at the counter. For delivery to a room, patients scan the QR on their bed (Rooms & Tables)."
+          fileName={`restaurant-${qrRestaurant.id}-menu-qr`}
+          getUrl={(origin) => restaurantOrderUrl(origin, qrRestaurant.id)}
+          id={qrRestaurant.id}
+          linkNote="Anyone with this link can order from this restaurant, like scanning the QR."
+          name={qrRestaurant.restaurantName}
+          onClose={() => setQrRestaurant(null)}
+          steps="Point a phone camera at the code. Guests add dishes, confirm a staff discount if they have one, pay by UPI and collect the order at the counter."
+        />
+      ) : null}
     </section>
   );
 }

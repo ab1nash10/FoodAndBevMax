@@ -7,6 +7,7 @@ import { signedIn } from '@/test/auth';
 import { page, renderScreen, reply } from '@/test/harness';
 import { atLocation, ppg } from '@/test/location';
 import { at } from '@/test/next-navigation';
+import { downloadQrZip } from '@/lib/qr-download';
 import { RoomsPageClient } from './rooms-page';
 
 vi.mock('next/navigation', () => import('@/test/next-navigation'));
@@ -33,6 +34,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   publicOrganizationApi: api,
 }));
 // jsdom has no canvas to draw a QR on.
+vi.mock('@/lib/qr-download', () => ({ downloadQrZip: vi.fn(() => Promise.resolve()) }));
 vi.mock('qrcode', () => ({
   default: { toDataURL: vi.fn(() => Promise.resolve('data:image/png;base64,QR')) },
 }));
@@ -178,7 +180,7 @@ describe('Rooms & tables', () => {
   it('adds a room at the header location with its name exactly as typed', async () => {
     listOf([]);
     api.createRoom.mockResolvedValue({
-      data: bed({ id: 'r9', roomName: '2220 b' }),
+      data: bed({ bedId: 'A', id: 'r9', roomName: '2220 b' }),
       message: 'Created',
       success: true,
     });
@@ -187,21 +189,23 @@ describe('Rooms & tables', () => {
     await user.click(await screen.findByRole('button', { name: /New room/ }));
     const dialog = screen.getByRole('dialog', { name: 'New room' });
     expect(within(dialog).getByLabelText('Location')).toHaveValue('Patparganj');
-    const name = within(dialog).getByLabelText(/Room or bed/);
+    const name = within(dialog).getByLabelText(/Room no\./);
     await user.type(name, '2220 b');
     // Leaving the box is when a name is put in Title Case; a room's is not.
     await user.click(within(dialog).getByLabelText('Location'));
     expect(name).toHaveValue('2220 b');
+    await user.type(within(dialog).getByLabelText('Bed ID'), 'A');
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(api.createRoom).toHaveBeenCalledWith({
+        bedId: 'A',
         hospitalId: 'h-ppg',
         isActive: true,
         roomName: '2220 b',
       }),
     );
-    expect(await screen.findByText('2220 b added')).toBeInTheDocument();
+    expect(await screen.findByText('2220 b · Bed A added')).toBeInTheDocument();
   });
 
   it('will not save a room without a name', async () => {
@@ -211,7 +215,7 @@ describe('Rooms & tables', () => {
     await user.click(await screen.findByRole('button', { name: /New room/ }));
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    expect(await screen.findByText('Room or bed is required.')).toBeInTheDocument();
+    expect(await screen.findByText('Room no. is required.')).toBeInTheDocument();
     expect(api.createRoom).not.toHaveBeenCalled();
   });
 
@@ -222,7 +226,7 @@ describe('Rooms & tables', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Edit PG-ECO-06 (EWS)' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit room' });
-    const name = within(dialog).getByLabelText(/Room or bed/);
+    const name = within(dialog).getByLabelText(/Room no\./);
     expect(name).toHaveValue('PG-ECO-06 (EWS)');
     await user.clear(name);
     await user.type(name, 'pg-eco-07 (ews)');
@@ -230,6 +234,7 @@ describe('Rooms & tables', () => {
 
     await waitFor(() =>
       expect(api.updateRoom).toHaveBeenCalledWith('r1', {
+        bedId: '',
         isActive: true,
         roomName: 'pg-eco-07 (ews)',
       }),
@@ -277,6 +282,28 @@ describe('Rooms & tables', () => {
     expect(await screen.findByText('Location is inactive')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: /Activate/ })).not.toBeInTheDocument();
     expect(api.updateRoom).not.toHaveBeenCalled();
+  });
+
+  it('downloads every room’s QR from the top when none is ticked, the ticked ones when some are', async () => {
+    listOf([bed({ bedId: 'A', roomName: '701' }), bed({ id: 'r2', roomCode: 'R-000002' })]);
+    const { user } = renderScreen(<RoomsPageClient />);
+    const bedA = {
+      subtitle: 'Patparganj',
+      title: '701 · Bed A',
+      url: 'https://aahar.test/fandb/order/room/r1',
+    };
+    const ews = {
+      subtitle: 'Patparganj',
+      title: 'PG-ECO-06 (EWS)',
+      url: 'https://aahar.test/fandb/order/room/r2',
+    };
+
+    await user.click(await screen.findByRole('button', { name: 'Download all QR codes' }));
+    await waitFor(() => expect(downloadQrZip).toHaveBeenCalledWith('room-qr-codes', [bedA, ews]));
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select PG-ECO-06 (EWS)' }));
+    await user.click(screen.getByRole('button', { name: 'Download 1 QR code' }));
+    await waitFor(() => expect(downloadQrZip).toHaveBeenLastCalledWith('room-qr-codes', [ews]));
   });
 
   it("shows a bed's QR with the link that opens ordering for that bed", async () => {

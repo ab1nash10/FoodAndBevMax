@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, type ReactNode } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
-import type { Hospital, Item, ItemCategory, ItemType } from '@aahar/api-client';
+import type { HospitalSummary, Item, ItemCategory, ItemType } from '@aahar/api-client';
 import { AppPageHeader } from '@/components/design-system';
 import { Badge, Field, Select } from '@/components/ui';
 import { Toggle } from '@/components/ui-controls';
@@ -61,7 +61,7 @@ export function HospitalFilterSelect({
   value,
 }: Readonly<{
   disabled?: boolean;
-  hospitals: Hospital[];
+  hospitals: HospitalSummary[];
   onChange: (value: string) => void;
   value: string;
 }>) {
@@ -132,13 +132,13 @@ const usedAs: Record<ItemType, string> = {
 };
 
 const kitchenTypes = [
-  { hint: 'made ahead in batches, in the Main Kitchen', label: 'Readymade', value: 'READYMADE' },
-  { hint: 'made to order, in the counter kitchen', label: 'Live', value: 'LIVE' },
+  { hint: 'made ahead in batches', label: 'Readymade', value: 'READYMADE' },
+  { hint: 'made to order', label: 'Live', value: 'LIVE' },
 ] as const;
 
 /**
- * The Main Kitchen (where a Readymade item must be made), or the counter kitchen (where a Live
- * item starts). ponytail: matched by name (kitchens have no kind); add a kind to kitchens if names vary.
+ * The kitchen a new mapping starts in: the Main Kitchen for Readymade, the counter kitchen for
+ * Live. Either type may be made in any kitchen (the user, 2026-12-23). ponytail: matched by name (kitchens have no kind); add a kind to kitchens if names vary.
  */
 function defaultKitchen(
   kitchens: Array<{ id: string; name: string }> | undefined,
@@ -184,7 +184,7 @@ export function MappingFormFields({
    * or picked here when the header shows all locations. Nothing can be picked before it.
    */
   location: {
-    hospitals: Hospital[] | undefined;
+    hospitals: HospitalSummary[] | undefined;
     locked: boolean;
     onChange: (hospitalId: string) => void;
     value: string;
@@ -208,30 +208,16 @@ export function MappingFormFields({
   const asksKitchenType = mapsAs.includes('LIVE');
   const kitchenType = form.watch('itemType') ?? 'READYMADE';
 
-  const mainKitchen = defaultKitchen(parents, 'READYMADE');
-  // A Readymade item is made only in the Main Kitchen (the server refuses any other).
-  const mainOnly = asksKitchenType && kitchenType === 'READYMADE';
-
-  /** Live moves out of the Main Kitchen to the counter kitchen, unless another was picked. */
+  /** The type only: the kitchen picked stays (either type is made in any kitchen). */
   function chooseKitchenType(type: 'LIVE' | 'READYMADE') {
-    const current = form.getValues('parentId');
-    const counter = defaultKitchen(parents, 'LIVE');
     form.setValue('itemType', type);
-    if (type === 'LIVE' && counter && (!current || current === mainKitchen)) {
-      form.setValue('parentId', counter, { shouldValidate: true });
-    }
   }
 
-  // Readymade sits in the Main Kitchen; a new Live mapping starts in the counter kitchen.
+  // A new mapping starts in its type's usual kitchen; any picked kitchen stays.
   useEffect(() => {
-    if (!asksKitchenType || !parents) return;
-    const current = form.getValues('parentId');
-    if (kitchenType === 'READYMADE' && current !== (mainKitchen ?? '')) {
-      form.setValue('parentId', mainKitchen ?? '', { shouldValidate: Boolean(current) });
-    } else if (kitchenType === 'LIVE' && !current) {
-      form.setValue('parentId', defaultKitchen(parents, 'LIVE') ?? '');
-    }
-  }, [asksKitchenType, form, kitchenType, mainKitchen, parents]);
+    if (!asksKitchenType || !parents || form.getValues('parentId')) return;
+    form.setValue('parentId', defaultKitchen(parents, kitchenType) ?? '');
+  }, [asksKitchenType, form, kitchenType, parents]);
   const parentId = form.watch('parentId');
   const categoryId = form.watch('categoryId');
   // A parent may hold an item once per category: the ones it already has can't be picked again.
@@ -318,18 +304,9 @@ export function MappingFormFields({
           required
         >
           <Select disabled={!location.value} id="parent-id" {...form.register('parentId')}>
-            <option value="">
-              {mainOnly && parents && !mainKitchen
-                ? 'This location has no Main Kitchen'
-                : `Select ${parentLabel.toLowerCase()}`}
-            </option>
-            {/* Greyed, not hidden: switching to Live picks the counter kitchen in the same render. */}
+            <option value="">{`Select ${parentLabel.toLowerCase()}`}</option>
             {parents?.map((parent) => (
-              <option
-                disabled={mainOnly && parent.id !== mainKitchen}
-                key={parent.id}
-                value={parent.id}
-              >
+              <option key={parent.id} value={parent.id}>
                 {parent.name} ({parent.code})
               </option>
             ))}

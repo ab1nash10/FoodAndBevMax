@@ -56,6 +56,15 @@ beforeEach(() => {
 });
 
 describe('Kitchens', () => {
+  it('links each kitchen to its board, for those who see orders', async () => {
+    signedIn(['KITCHEN_VIEW', 'ORDER_VIEW']);
+    api.listKitchens.mockImplementation(() => page([kitchen()]));
+    renderScreen(<KitchensPageClient />);
+
+    const link = await screen.findByRole('link', { name: 'Kitchen board for Main Kitchen' });
+    expect(link.getAttribute('href')).toBe('/kitchen-board/k1');
+  });
+
   it('lists the kitchens at the header location', async () => {
     api.listKitchens.mockImplementation(() => page([kitchen()]));
     renderScreen(<KitchensPageClient />);

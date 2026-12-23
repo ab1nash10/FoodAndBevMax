@@ -103,6 +103,7 @@ const restaurantMenuSchema = z
     // This menu item's own category; the item's other menus and mappings keep theirs.
     categoryId: z.string().uuid('Select a category.'),
     itemId: z.string().uuid('Select a food item.'),
+    itemType: z.enum(['', 'LIVE', 'MRP', 'READYMADE']),
     kitchenId: z.string(),
     storeId: z.string(),
     positionType: z.custom<RestaurantMenuPositionType | ''>(
@@ -120,6 +121,20 @@ const restaurantMenuSchema = z
     serves: optionalWholeNumber(1, 'Enter how many people it serves.'),
   })
   .superRefine((values, context) => {
+    if (!values.itemType) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Choose MRP, Readymade or Live.',
+        path: ['itemType'],
+      });
+    } else if (!(values.itemType === 'MRP' ? values.storeId : values.kitchenId)) {
+      context.addIssue({
+        code: 'custom',
+        message: values.itemType === 'MRP' ? 'Select a store.' : 'Select a kitchen.',
+        path: ['kitchenId'],
+      });
+    }
+
     values.availableTimes.forEach(({ from, to }, index) => {
       const message =
         Boolean(from) !== Boolean(to)
@@ -211,6 +226,7 @@ function emptyRestaurantMenuFormValues(): RestaurantMenuFormValues {
     isFeatured: false,
     isGstInclusive: false,
     itemId: '',
+    itemType: '',
     kitchenId: '',
     storeId: '',
     positionType: 'LAST',
@@ -245,6 +261,7 @@ function restaurantMenuToFormValues(menu: RestaurantMenu): RestaurantMenuFormVal
     isFeatured: menu.isFeatured,
     isGstInclusive: menu.isGstInclusive,
     itemId: menu.itemId,
+    itemType: menu.storeId ? 'MRP' : (menu.item.itemType ?? ''),
     kitchenId: text(menu.kitchenId),
     storeId: text(menu.storeId),
     positionType: '',
@@ -302,7 +319,7 @@ export function RestaurantMenusPageClient() {
     defaultValues: emptyRestaurantMenuFormValues(),
   });
   const restaurantsQuery = useRestaurantOptions(scopedHospitalId);
-  const itemsQuery = useItemOptions();
+  const itemsQuery = useItemOptions(undefined, { includeUnmapped: true });
   const categoriesQuery = useItemCategoryOptions();
   const selectedRestaurantId = form.watch('restaurantId');
   const queryClient = useQueryClient();
@@ -457,6 +474,18 @@ export function RestaurantMenusPageClient() {
       isFeatured: data.isFeatured,
       isGstInclusive: data.isGstInclusive,
       itemId: data.itemId,
+      // Sent only when chosen here: an old item saved unchanged is not checked again.
+      ...(data.kitchenId &&
+      data.itemType &&
+      data.itemType !== 'MRP' &&
+      !(
+        formMenu &&
+        formMenu !== 'new' &&
+        formMenu.itemId === data.itemId &&
+        formMenu.item.itemType === data.itemType
+      )
+        ? { itemType: data.itemType }
+        : {}),
       kitchenId: data.kitchenId || null,
       storeId: data.storeId || null,
       preparationTimeMinutes: numberOrNull(data.preparationTimeMinutes),
@@ -660,7 +689,7 @@ export function RestaurantMenusPageClient() {
                 ))}
               </Select>
             </FilterField>
-            <FilterField label="Available">
+            <FilterField label="Available in QR">
               <Select
                 onChange={(event) =>
                   changeFilter(() =>
@@ -691,9 +720,9 @@ export function RestaurantMenusPageClient() {
                       ariaLabel={`${menu.item.itemName} in ${menu.restaurant.restaurantName} available`}
                       checked={menu.isAvailable}
                       disabled={toggleAvailabilityMutation.isPending || !canEdit}
-                      offLabel="Unavailable"
+                      offLabel="Unavailable in QR"
                       onChange={() => void toggleAvailability(menu)}
-                      onLabel="Available"
+                      onLabel="Available in QR"
                     />
                     <RowSwitch
                       ariaLabel={`${menu.item.itemName} in ${menu.restaurant.restaurantName} active`}
@@ -846,9 +875,9 @@ export function RestaurantMenusPageClient() {
                   />
                 ),
                 className: 'w-[12%]',
-                header: 'Available now',
+                header: 'Available in QR',
                 headerHint:
-                  'Can it be ordered right now? Switch off when it is sold out for the day.',
+                  'Can it be ordered right now? Switching it off also stops it at the till and kiosk.',
                 key: 'available',
               },
               {

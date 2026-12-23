@@ -48,15 +48,15 @@ test('a code updates its room; the same name at the location updates it too', as
 
   expect(
     await importRow(
-      row({ 'Room code': 'r-000001', 'Room name': 'PG-ECO-06', 'Room status': 'Inactive' }),
+      row({ 'Room code': 'r-000001', 'Room no.': 'PG-ECO-06', 'Room status': 'Inactive' }),
     ),
   ).toBe('updated');
-  expect(await importRow(row({ 'Location code': 'ppg', 'Room name': 'pg-eco-06 (ews)' }))).toBe(
+  expect(await importRow(row({ 'Location code': 'ppg', 'Room no.': 'pg-eco-06 (ews)' }))).toBe(
     'updated',
   );
   expect(calls).toEqual([
-    ['update', { id: 'r1', isActive: false, roomName: 'PG-ECO-06' }],
-    ['update', { id: 'r1', isActive: true, roomName: 'pg-eco-06 (ews)' }],
+    ['update', { bedId: null, id: 'r1', isActive: false, roomName: 'PG-ECO-06' }],
+    ['update', { bedId: null, id: 'r1', isActive: true, roomName: 'pg-eco-06 (ews)' }],
   ]);
 });
 
@@ -64,19 +64,35 @@ test('a new name is added at the row’s location, else the one chosen at the to
   const { api, calls } = fakeApi();
   const importRow = await startRoomImport(api, ppg.id);
 
-  expect(await importRow(row({ 'Room name': 'PG-ECO-07 (EWS)' }))).toBe('created');
-  expect(await importRow(row({ 'Room name': 'PG-ECO-07 (EWS)', 'Room status': 'Inactive' }))).toBe(
+  expect(await importRow(row({ 'Room no.': 'PG-ECO-07 (EWS)' }))).toBe('created');
+  expect(await importRow(row({ 'Room no.': 'PG-ECO-07 (EWS)', 'Room status': 'Inactive' }))).toBe(
     'updated',
   );
-  expect(await importRow(row({ 'Location code': 'SKT', 'Room name': 'Table 1' }))).toBe('created');
+  expect(await importRow(row({ 'Location code': 'SKT', 'Room no.': 'Table 1' }))).toBe('created');
   expect(calls[0]).toEqual([
     'create',
-    { hospitalId: ppg.id, isActive: true, roomName: 'PG-ECO-07 (EWS)' },
+    { bedId: null, hospitalId: ppg.id, isActive: true, roomName: 'PG-ECO-07 (EWS)' },
   ]);
   expect(calls[1]?.[0]).toBe('update');
   expect(calls[2]).toEqual([
     'create',
-    { hospitalId: saket.id, isActive: true, roomName: 'Table 1' },
+    { bedId: null, hospitalId: saket.id, isActive: true, roomName: 'Table 1' },
+  ]);
+});
+
+test('beds of one room are told apart by Bed ID', async () => {
+  const { api, calls } = fakeApi();
+  const importRow = await startRoomImport(api, ppg.id);
+
+  expect(await importRow(row({ 'Bed ID': 'A', 'Room no.': '701' }))).toBe('created');
+  expect(await importRow(row({ 'Bed ID': 'B', 'Room no.': '701' }))).toBe('created');
+  expect(
+    await importRow(row({ 'Bed ID': 'a', 'Room no.': '701', 'Room status': 'Inactive' })),
+  ).toBe('updated');
+  expect(calls.map(([kind, body]) => [kind, (body as RoomInput).bedId])).toEqual([
+    ['create', 'A'],
+    ['create', 'B'],
+    ['update', 'a'],
   ]);
 });
 
@@ -84,15 +100,16 @@ test('bad rows say what is wrong', async () => {
   const { api } = fakeApi();
   const unscoped = await startRoomImport(api, undefined);
 
-  await expect(unscoped(row({ 'Room name': 'Bed 9' }))).rejects.toThrow(/Location code/);
-  await expect(unscoped(row({ 'Room code': 'R-9', 'Room name': 'Bed 9' }))).rejects.toThrow(
+  await expect(unscoped(row({ 'Room no.': 'Bed 9' }))).rejects.toThrow(/Location code/);
+  await expect(unscoped(row({}))).rejects.toThrow('Room no. is required.');
+  await expect(unscoped(row({ 'Room code': 'R-9', 'Room no.': 'Bed 9' }))).rejects.toThrow(
     /No room has code R-9/,
   );
-  await expect(unscoped(row({ 'Location code': 'XYZ', 'Room name': 'Bed 9' }))).rejects.toThrow(
+  await expect(unscoped(row({ 'Location code': 'XYZ', 'Room no.': 'Bed 9' }))).rejects.toThrow(
     /No location/,
   );
   await expect(
-    unscoped(row({ 'Room code': 'R-000001', 'Location code': 'SKT', 'Room name': 'x' })),
+    unscoped(row({ 'Room code': 'R-000001', 'Location code': 'SKT', 'Room no.': 'x' })),
   ).rejects.toThrow(/stays at its location/);
 });
 

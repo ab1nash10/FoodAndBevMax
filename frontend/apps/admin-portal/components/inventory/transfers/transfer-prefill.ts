@@ -4,8 +4,8 @@ type DestinationType = 'COUNTER' | 'RESTAURANT';
 
 /**
  * A New transfer link's source store, destination and lines:
- * `?hospital=…&from=<storeId>&to=<RESTAURANT|COUNTER>:<id>&items=<itemId>:<qty>,…`. Either end
- * may be left out for the person to choose.
+ * `?hospital=…&source=<storeId>&destination=<RESTAURANT|COUNTER>:<id>&items=<itemId>:<qty>,…`.
+ * Either end may be left out for the person to choose. (`from` and `to` are the list's filters.)
  */
 export interface TransferPrefill {
   destination?: { id: string; type: DestinationType };
@@ -28,9 +28,9 @@ export function suggestedTransferQty(
 export function transferPrefillHref(prefill: TransferPrefill): string {
   const params = new URLSearchParams({ hospital: prefill.hospitalId });
 
-  if (prefill.storeId) params.set('from', prefill.storeId);
+  if (prefill.storeId) params.set('source', prefill.storeId);
   if (prefill.destination)
-    params.set('to', `${prefill.destination.type}:${prefill.destination.id}`);
+    params.set('destination', `${prefill.destination.type}:${prefill.destination.id}`);
   params.set('items', prefill.items.map((item) => `${item.itemId}:${item.qty}`).join(','));
 
   return `/inventory/transfers/new?${params.toString()}`;
@@ -54,8 +54,8 @@ export function sendFromStoreHref(
 
 /** The prefill in a New transfer URL, or null when it names neither end. Bad lines are dropped. */
 export function readTransferPrefill(params: URLSearchParams): TransferPrefill | null {
-  const storeId = params.get('from') ?? undefined;
-  const [type = '', id = ''] = (params.get('to') ?? '').split(':');
+  const storeId = params.get('source') ?? undefined;
+  const [type = '', id = ''] = (params.get('destination') ?? '').split(':');
   const destination: TransferPrefill['destination'] =
     id && (type === 'COUNTER' || type === 'RESTAURANT') ? { id, type } : undefined;
 

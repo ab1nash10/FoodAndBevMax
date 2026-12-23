@@ -12,7 +12,7 @@ import {
   SortControl,
 } from '@/components/list-toolbar';
 import { useAuth } from '@/components/auth-provider';
-import { useLocationContext } from '@/components/location-context';
+import { useLocationContext, useMyLocations } from '@/components/location-context';
 import { DateTimeCell, RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
 import { EditMasterDialog } from '@/components/organization/shared/edit-master-dialog';
 import { useToast } from '@/components/toast-provider';
@@ -45,7 +45,6 @@ import {
   getLocationDisplayName,
   inactiveLocationMessage,
 } from '@/components/organization/shared/locations';
-import { useHospitalOptions } from '@/components/organization/shared/hooks';
 import type { ActiveFilter } from '@/components/organization/shared/types';
 import { CsvImportExport, fetchAllPages } from '@/components/csv-import-export';
 import {
@@ -77,7 +76,7 @@ export function StoresPageClient() {
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
-  const hospitalOptionsQuery = useHospitalOptions();
+  const hospitalOptionsQuery = useMyLocations();
 
   useEffect(() => {
     setHospitalFilter(scopedHospitalId ?? '');

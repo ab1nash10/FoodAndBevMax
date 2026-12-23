@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import type { Transfer } from '@aahar/api-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { at } from '@/test/next-navigation';
+import { at, router } from '@/test/next-navigation';
 import { organizationApi } from '@/lib/api';
 import { mockedApi } from '@/components/inventory/test-support';
 import { downloadCsv } from '@/lib/csv';
+import { printDistributionMemo } from '@/lib/inventory-prints';
 import { signedIn } from '@/test/auth';
 import { page, renderScreen, reply } from '@/test/harness';
 import { atLocation, ppg } from '@/test/location';
@@ -17,6 +18,7 @@ vi.mock('@/lib/csv', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   downloadCsv: vi.fn(),
 }));
+vi.mock('@/lib/inventory-prints', () => ({ printDistributionMemo: vi.fn() }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   organizationApi: {
@@ -24,9 +26,12 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     dispatchTransfer: vi.fn(),
     getLocationNames: vi.fn(),
     getTransfer: vi.fn(),
+    listCounters: vi.fn(),
     listKitchens: vi.fn(),
     listRestaurants: vi.fn(),
+    listStockBalances: vi.fn(),
     listStores: vi.fn(),
+    listTransferReceivers: vi.fn(),
     listTransfers: vi.fn(),
   },
 }));
@@ -103,6 +108,9 @@ beforeEach(() => {
   );
   api.listStores.mockReturnValue(page([{ id: 'store-1', storeName: 'Main Store' }]) as never);
   api.listKitchens.mockReturnValue(page([]));
+  api.listCounters.mockReturnValue(page([]));
+  api.listStockBalances.mockReturnValue(page([]));
+  api.listTransferReceivers.mockReturnValue(reply([]));
   api.listRestaurants.mockReturnValue(
     page([{ id: 'rest-1', restaurantName: 'Cafeteria' }]) as never,
   );
@@ -127,31 +135,61 @@ const table = () => within(screen.getByRole('table'));
 const rowOf = (number: string) => table().getByRole('link', { name: number }).closest('tr')!;
 
 describe('the transfer list', () => {
-  it('shows each transfer’s route, lines and where it stands', async () => {
+  it('shows each transfer’s route, operator and where it stands', async () => {
+    api.listTransfers.mockImplementation(((query: { limit?: number }) =>
+      query.limit === 0
+        ? reply({ items: [], meta: { limit: 0, page: 1, total: 3, totalPages: 1 } })
+        : page([
+            { ...draft, createdByName: 'Asha', destinationType: 'COUNTER' },
+            { ...pending, receiverId: 'user-ravi', receiverName: 'Ravi Kumar' },
+            partial,
+          ])) as never);
     renderScreen(<TransfersPageClient />);
     await table().findByRole('link', { name: 'TR-001' });
 
     const draftRow = within(rowOf('TR-001'));
     expect(await draftRow.findByText('Main Store')).toBeInTheDocument();
-    expect(draftRow.getByText('Cafeteria')).toBeInTheDocument();
+    expect(draftRow.getByText('Anyone at the counter')).toBeInTheDocument();
+    expect(draftRow.getByText('Asha')).toBeInTheDocument();
     expect(draftRow.getByText('Not dispatched')).toBeInTheDocument();
-
-    expect(within(rowOf('TR-002')).getByText('Waiting on restaurant')).toBeInTheDocument();
-
-    const partialRow = within(rowOf('TR-003'));
-    expect(partialRow.getByText('Accepted partially')).toBeInTheDocument();
-    expect(partialRow.getByText('1 of 2 received')).toBeInTheDocument();
+    expect(within(rowOf('TR-002')).getByText('Ravi Kumar')).toBeInTheDocument();
+    expect(within(rowOf('TR-002')).getByText('Cafeteria')).toBeInTheDocument();
+    expect(within(rowOf('TR-003')).getByText('Accepted partially')).toBeInTheDocument();
   });
 
-  it('says which operator a pending transfer waits on', async () => {
-    api.listTransfers.mockImplementation(((query: { limit?: number }) =>
-      query.limit === 0
-        ? reply({ items: [], meta: { limit: 0, page: 1, total: 1, totalPages: 1 } })
-        : page([{ ...pending, receiverId: 'user-ravi', receiverName: 'Ravi Kumar' }])) as never);
-    renderScreen(<TransfersPageClient />);
+  it('prints a memo, naming each batch sent', async () => {
+    api.getTransfer.mockReturnValue(reply({ ...pending, createdByName: 'Asha' }));
+    const { user } = renderScreen(<TransfersPageClient />);
     await table().findByRole('link', { name: 'TR-002' });
 
-    expect(within(rowOf('TR-002')).getByText('Waiting on Ravi Kumar')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Print memo TR-002' }));
+
+    await waitFor(() => expect(printDistributionMemo).toHaveBeenCalled());
+    expect(vi.mocked(printDistributionMemo).mock.calls[0]![0]).toMatchObject({
+      items: [{ itemName: 'Rice (batch R-1)', quantity: 10 }],
+      receiverName: 'Anyone at the counter',
+      restaurantName: 'Cafeteria',
+      transferNumber: 'TR-002',
+    });
+  });
+
+  it('opens New transfer over the list', async () => {
+    const { user } = renderScreen(<TransfersPageClient />);
+    await user.click(await screen.findByRole('button', { name: 'New transfer' }));
+
+    const panel = within(screen.getByRole('dialog', { name: 'New transfer' }));
+    await user.click(panel.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('opens on New transfer from a link, and goes back to the list', async () => {
+    at('/inventory/transfers/new');
+    const { user } = renderScreen(<TransfersPageClient startNew />);
+
+    const panel = within(await screen.findByRole('dialog', { name: 'New transfer' }));
+    await user.click(panel.getByRole('button', { name: 'Cancel' }));
+    expect(router.replace).toHaveBeenCalledWith('/inventory/transfers');
   });
 
   it('offers Acknowledge on a pending transfer only to someone who may acknowledge', async () => {
@@ -166,7 +204,7 @@ describe('the transfer list', () => {
     renderScreen(<TransfersPageClient />);
     await table().findByRole('link', { name: 'TR-002' });
     expect(screen.queryByRole('link', { name: 'Acknowledge TR-002' })).toBeNull();
-    expect(screen.queryByRole('link', { name: /new transfer/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /new transfer/i })).toBeNull();
   });
 
   it('asks for the location in the header, then by status, source and date', async () => {
@@ -229,16 +267,15 @@ describe('the transfer list', () => {
     await waitFor(() => expect(listRequests().at(-1)).toMatchObject({ search: 'rice' }));
   });
 
-  it('exports the ticked transfers as CSV', async () => {
+  it('exports the page as CSV', async () => {
     const { user } = renderScreen(<TransfersPageClient />);
     await table().findByRole('link', { name: 'TR-001' });
 
-    await user.click(table().getByRole('checkbox', { name: 'Select TR-003' }));
-    await user.click(screen.getByRole('button', { name: 'Export CSV' }));
+    await user.click(screen.getByRole('button', { name: 'Export' }));
 
     const [, rows] = vi.mocked(downloadCsv).mock.calls[0]!;
-    expect(rows).toHaveLength(2);
-    expect(rows[1]).toEqual(
+    expect(rows).toHaveLength(4);
+    expect(rows[3]).toEqual(
       expect.arrayContaining(['TR-003', 'STORE', 'Main Store', 'Cafeteria', 2, 'Acknowledged']),
     );
   });

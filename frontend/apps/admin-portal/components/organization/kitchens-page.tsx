@@ -13,7 +13,7 @@ import {
 } from '@/components/list-toolbar';
 import { invalidateKitchenQueries } from '@/lib/query-invalidation';
 import { useAuth } from '@/components/auth-provider';
-import { useLocationContext } from '@/components/location-context';
+import { useLocationContext, useMyLocations } from '@/components/location-context';
 import { DateTimeCell, RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
 import { EditMasterDialog } from '@/components/organization/shared/edit-master-dialog';
 import { useToast } from '@/components/toast-provider';
@@ -46,7 +46,6 @@ import {
   getLocationDisplayName,
   inactiveLocationMessage,
 } from '@/components/organization/shared/locations';
-import { useHospitalOptions } from '@/components/organization/shared/hooks';
 import type { ActiveFilter } from '@/components/organization/shared/types';
 import { CsvImportExport, fetchAllPages } from '@/components/csv-import-export';
 import {
@@ -62,6 +61,7 @@ export function KitchensPageClient() {
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
   const canEdit = hasPermission('KITCHEN_UPDATE');
+  const canSeeBoard = hasPermission('ORDER_VIEW');
   const [editingKitchen, setEditingKitchen] = useState<Kitchen | null>(null);
   const { showToast } = useToast();
   const confirm = useConfirm();
@@ -78,7 +78,7 @@ export function KitchensPageClient() {
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
-  const hospitalOptionsQuery = useHospitalOptions();
+  const hospitalOptionsQuery = useMyLocations();
 
   useEffect(() => {
     setHospitalFilter(scopedHospitalId ?? '');
@@ -375,7 +375,17 @@ export function KitchensPageClient() {
             },
             {
               cell: (kitchen) => (
-                <span className="flex justify-end">
+                <span className="flex items-center justify-end gap-2">
+                  {canSeeBoard ? (
+                    <Link
+                      aria-label={`Kitchen board for ${kitchen.kitchenName}`}
+                      className="whitespace-nowrap text-sm font-semibold text-ds-link hover:underline"
+                      href={`/kitchen-board/${kitchen.id}`}
+                      target="_blank"
+                    >
+                      Kitchen board
+                    </Link>
+                  ) : null}
                   {canEdit ? (
                     <RowAction
                       icon={Pencil}
@@ -389,7 +399,7 @@ export function KitchensPageClient() {
                 </span>
               ),
               cellClassName: 'pr-3',
-              className: 'w-14',
+              className: canSeeBoard ? 'w-44' : 'w-14',
               header: 'Actions',
               hideHeader: true,
               key: 'actions',

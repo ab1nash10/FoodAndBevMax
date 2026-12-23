@@ -190,25 +190,16 @@ export function UsersRolesPageClient() {
   // 50 users a page unless another size is picked under the list.
   const [limit, setLimit] = useListLimit(setPage, 50);
   // The users working at the location chosen in the sidebar ("All locations": everyone reachable).
-  const { isLoadingLocations, scopedHospitalId } = useLocationContext();
+  const { availableLocations, isLoadingLocations, scopedHospitalId } = useLocationContext();
   const hospitalScope = scopedHospitalId ?? 'all';
 
   useOnScopeChange(scopedHospitalId, isLoadingLocations, () => setPage(1));
 
   const usersQuery = useQuery({
-    queryKey: queryKeys.accessUsers(
-      'ADMINS',
-      search,
-      hospitalScope,
-      statusFilter,
-      roleFilter,
-      page,
-      limit,
-    ),
+    queryKey: queryKeys.accessUsers(search, hospitalScope, statusFilter, roleFilter, page, limit),
     queryFn: async () =>
       (
         await userApi.listUsers({
-          group: 'ADMINS',
           hospitalId: scopedHospitalId,
           limit,
           page,
@@ -222,8 +213,7 @@ export function UsersRolesPageClient() {
     queryKey: queryKeys.accessRoles(),
     queryFn: async () => (await userApi.listRoles({ limit: 100, page: 1 })).data,
   });
-  // Operator roles have their own screen (/operators).
-  const roles = (rolesQuery.data?.items ?? []).filter((role) => !role.isOperator);
+  const roles = rolesQuery.data?.items ?? [];
   // Totals at the chosen location; Super Admins once the roles say which role that is.
   const statsQuery = useQuery({
     queryFn: async () => {
@@ -231,7 +221,6 @@ export function UsersRolesPageClient() {
         (
           await userApi.listUsers({
             ...query,
-            group: 'ADMINS',
             hospitalId: scopedHospitalId,
             limit: 1,
             page: 1,
@@ -239,7 +228,7 @@ export function UsersRolesPageClient() {
         ).data.meta.total;
       return { all: await count({}) };
     },
-    queryKey: queryKeys.accessUsers('ADMINS', 'stats', hospitalScope),
+    queryKey: queryKeys.accessUsers('stats', hospitalScope),
   });
   const stats = statsQuery.data;
   const users = usersQuery.data?.items ?? [];
@@ -276,13 +265,13 @@ export function UsersRolesPageClient() {
           hasPermission('USER_CREATE') ? (
             <Button onClick={() => setEditingUser(null)} type="button">
               <Plus aria-hidden="true" className="h-4 w-4" strokeWidth={2} />
-              New admin
+              New user
             </Button>
           ) : undefined
         }
         count={stats?.all}
-        description="Super Admins, Admins and every role that is not an operator: create them, assign roles, and manage permission overrides."
-        title="Admins"
+        description="Everyone who signs in, operators included: their roles, locations and permissions."
+        title="Users"
       />
       <Panel className="overflow-hidden">
         <ListToolbar>
@@ -331,7 +320,7 @@ export function UsersRolesPageClient() {
           <BulkLocationBar onDone={() => setSelectedIds(new Set())} selected={selectedUsers} />
         ) : null}
         <DataTable
-          className="min-w-[900px]"
+          className="min-w-[1040px]"
           columns={[
             {
               cell: (user) => (
@@ -340,7 +329,7 @@ export function UsersRolesPageClient() {
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className={cn('truncate', tableStyles.title)}>{user.name}</span>
                     <span className="truncate text-[12.5px] text-ds-muted">
-                      {user.email ?? user.mobile}
+                      {user.email ?? 'No email'}
                     </span>
                   </span>
                 </span>
@@ -353,6 +342,12 @@ export function UsersRolesPageClient() {
               cellClassName: tableStyles.code,
               header: 'Employee code',
               key: 'code',
+            },
+            {
+              cell: (user) => user.mobile,
+              cellClassName: 'text-ds-text-2',
+              header: 'Mobile',
+              key: 'mobile',
             },
             {
               // Roles as chips; Super Admin stands out, as only it can change Super Admin access.
@@ -376,18 +371,33 @@ export function UsersRolesPageClient() {
                 ) : (
                   <span className="text-ds-muted">Unassigned</span>
                 ),
-              header: 'Role',
+              header: 'Roles',
               key: 'role',
             },
             {
-              cell: (user) =>
-                user.locationScope === 'ALL' ? (
-                  <Badge variant="info">All locations</Badge>
-                ) : user.hospitals.length === 0 ? (
-                  <Badge variant="warning">None assigned</Badge>
-                ) : (
-                  user.hospitals.map((hospital) => hospital.name).join(', ')
-                ),
+              // An operator role beside another works at one of them (the user, 2026-12-17).
+              cell: (user) => {
+                const operatesAt =
+                  user.hospitals.find(({ id }) => id === user.operatorHospitalId)?.name ??
+                  availableLocations.find(({ id }) => id === user.operatorHospitalId)?.hospitalName;
+
+                return (
+                  <>
+                    {user.locationScope === 'ALL' ? (
+                      <Badge variant="info">All locations</Badge>
+                    ) : user.hospitals.length === 0 ? (
+                      <Badge variant="warning">None assigned</Badge>
+                    ) : (
+                      <span className="block">
+                        {user.hospitals.map((hospital) => hospital.name).join(', ')}
+                      </span>
+                    )}
+                    {operatesAt ? (
+                      <span className="block text-xs text-ds-muted">Operates at {operatesAt}</span>
+                    ) : null}
+                  </>
+                );
+              },
               cellClassName: 'text-ds-text-2',
               header: 'Locations',
               key: 'locations',
@@ -502,9 +512,7 @@ export function UsersRolesPageClient() {
       </Panel>
       {editingUser !== undefined ? (
         <UserDialog
-          noun="admin"
           onClose={() => setEditingUser(undefined)}
-          operatorRoles={(rolesQuery.data?.items ?? []).filter((role) => role.isAddOn)}
           roles={roles.filter((role) => isSuperAdmin || role.name !== SUPER_ADMIN_ROLE)}
           user={editingUser}
         />

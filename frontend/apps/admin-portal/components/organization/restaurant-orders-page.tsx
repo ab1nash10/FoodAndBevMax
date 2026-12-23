@@ -9,11 +9,12 @@ import { paymentModeLabels } from '@/components/point-of-sale/shared';
 import { KioskCounterPicker } from '@/components/organization/kiosk-counter-picker';
 import { useToast } from '@/components/toast-provider';
 import { Panel, Select, Skeleton } from '@/components/ui';
-import { Modal } from '@/components/ui-controls';
+import { FilterTabs, Modal } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { withBasePath } from '@/lib/base-path';
 import { restaurantDetailQuery } from '@/lib/detail-queries';
 import { queryKeys } from '@/lib/query-keys';
+import { useUrlParam } from '@/lib/use-url-state';
 import type {
   OrderSource,
   OrderStatus,
@@ -25,6 +26,7 @@ import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Copy,
+  Ellipsis,
   ExternalLink,
   KeyRound,
   type LucideIcon,
@@ -34,24 +36,29 @@ import {
   Tv,
   Undo2,
 } from 'lucide-react';
+import Link from 'next/link';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 
 // The kitchen and the TV see a new order within this.
 const REFRESH_MS = 5000;
 
-const columns: Array<{
-  next?: { label: string; status: OrderStatus };
-  status: OrderStatus;
-  title: string;
-}> = [
-  { next: { label: 'Send to kitchen', status: 'PREPARING' }, status: 'PLACED', title: 'Active' },
-  { next: { label: 'Ready', status: 'READY' }, status: 'PREPARING', title: 'In kitchen' },
-  {
-    next: { label: 'Collected', status: 'COLLECTED' },
-    status: 'READY',
-    title: 'Ready / delivery',
-  },
-];
+/** What a card's button does next, by where its order stands. */
+const nextStep: Partial<Record<OrderStatus, { label: string; status: OrderStatus }>> = {
+  PLACED: { label: 'Send to kitchen', status: 'PREPARING' },
+  PREPARING: { label: 'Ready', status: 'READY' },
+  READY: { label: 'Collected', status: 'COLLECTED' },
+};
+
+const stages = ['active', 'kitchen', 'delivery'] as const;
+const legs = ['pick', 'deliver'] as const;
+
+/** A ready order is to be picked until its steward takes it, then to be delivered. */
+function placeOf({ pickedUpAt, status }: RestaurantOrder) {
+  if (status === 'PLACED') return { leg: null, stage: 'active' };
+  if (status === 'PREPARING') return { leg: null, stage: 'kitchen' };
+
+  return { leg: pickedUpAt ? 'deliver' : 'pick', stage: 'delivery' };
+}
 
 const sourceLabels: Record<OrderSource, string> = {
   COUNTER: 'Counter',
@@ -325,12 +332,33 @@ function ScreensPanel({
 
 type Steward = { employeeCode: string; id: string; name: string };
 
+/** What Cancel order & refund did, said the same from the board and beside the till. */
+export function refundToast(
+  orderNumber: string,
+  done: 'cancelled' | 'rejected',
+  { reason, refunded }: { reason?: string; refunded: boolean },
+) {
+  if (refunded) {
+    return { title: `Order ${orderNumber} ${done} and refunded`, variant: 'success' as const };
+  }
+
+  return {
+    description: reason ? `${reason} It is waiting on Refunds owed.` : undefined,
+    title: `Order ${orderNumber} ${done}, not refunded`,
+    variant: 'error' as const,
+  };
+}
+
 function OrderCard({
   canUpdate,
   isPending,
   machines,
   now,
   onMove,
+  onCancelRefund,
+  onDelay,
+  onDeliverNow,
+  onPickUp,
   onSteward,
   order,
   next,
@@ -346,11 +374,41 @@ function OrderCard({
   next?: { label: string; status: OrderStatus };
   now: number;
   onMove: (status: OrderStatus) => void;
+  onPickUp: () => void;
+  onCancelRefund: () => void;
+  onDelay: (minutes: 5 | 10 | 15) => void;
+  /** From the kitchen straight to handed over: Ready, then Delivered. */
+  onDeliverNow: () => void;
   order: RestaurantOrder;
 }>) {
   const confirm = useConfirm();
   // Someone answers for every room delivery: Delivered waits for a steward.
   const needsSteward = order.channel === 'ROOM' && next?.status === 'COLLECTED' && !order.stewardId;
+  const [assigning, setAssigning] = useState(false);
+  const [more, setMore] = useState(false);
+  const inKitchen = order.status === 'PREPARING';
+  // Paid online by the guest: cancelling it sends the money back.
+  const appOrder = order.source === 'QR' || order.source === 'KIOSK';
+  const cancelLabel =
+    appOrder && order.paymentMode !== 'PAY_LATER' ? 'Cancel order & refund' : 'Cancel order';
+  const cannotDeliver =
+    (order.channel === 'ROOM' && !order.stewardId) ||
+    (payLaterDue(order) && Boolean(order.stewardMachineId));
+  const cancelOrder = () => {
+    setMore(false);
+    void confirm({
+      confirmLabel: cancelLabel,
+      description: appOrder ? 'The guest’s payment is sent back to them.' : undefined,
+      title: `Cancel order ${order.orderNumber}?`,
+      tone: 'danger',
+    }).then((confirmed) => {
+      if (!confirmed) return;
+      if (appOrder) onCancelRefund();
+      else onMove('CANCELLED');
+    });
+  };
+  // Ready, and still on the kitchen's pass: its steward picks it up before delivering it.
+  const toPickUp = order.channel === 'ROOM' && order.status === 'READY' && !order.pickedUpAt;
   // A Pay later bill still due goes with the Pine Labs machine its steward collects it on.
   const takesMachine = payLaterDue(order) && machines.length > 0;
   const [picked, setPicked] = useState<string | null>(null);
@@ -358,10 +416,127 @@ function OrderCard({
     picked ?? order.stewardMachineId ?? (machines.length === 1 ? machines[0]!.id : '');
   // Given with a machine, it is delivered once paid (on the machine, or at the till).
   const unpaid =
-    next?.status === 'COLLECTED' && payLaterDue(order) && Boolean(order.stewardMachineId);
+    !toPickUp &&
+    next?.status === 'COLLECTED' &&
+    payLaterDue(order) &&
+    Boolean(order.stewardMachineId);
+
+  const pickers = onSteward ? (
+    <div className="mt-2 space-y-1.5">
+      {takesMachine ? (
+        <label className="flex items-center gap-2 text-xs font-semibold text-ds-text-3">
+          Machine
+          <Select
+            aria-label={`Pine Labs machine for order ${order.orderNumber}`}
+            className="h-8 min-w-0 flex-1 text-xs"
+            disabled={isPending}
+            onChange={(event) => {
+              const id = event.target.value;
+
+              setPicked(id);
+              // Given already: the steward took another machine, saved at once.
+              if (order.stewardId && id) onSteward(order.stewardId, id);
+            }}
+            value={machineId}
+          >
+            <option value="">Choose…</option>
+            {machines.map((machine) => (
+              <option key={machine.id} value={machine.id}>
+                {machine.name}
+              </option>
+            ))}
+          </Select>
+        </label>
+      ) : null}
+      <label className="flex items-center gap-2 text-xs font-semibold text-ds-text-3">
+        Steward
+        <Select
+          aria-label={`Steward for order ${order.orderNumber}`}
+          className="h-8 min-w-0 flex-1 text-xs"
+          disabled={isPending || (takesMachine && !machineId)}
+          onChange={(event) => {
+            const stewardId = event.target.value || null;
+
+            if (takesMachine && stewardId) onSteward(stewardId, machineId);
+            else onSteward(stewardId);
+            setAssigning(false);
+          }}
+          value={order.stewardId ?? ''}
+        >
+          <option value="">None</option>
+          {stewards.map((steward) => (
+            <option key={steward.id} value={steward.id}>
+              {steward.name} ({steward.employeeCode})
+            </option>
+          ))}
+        </Select>
+      </label>
+      {takesMachine && !machineId ? (
+        <p className="text-xs text-ds-text-3">
+          Pick the Pine Labs machine first: the steward collects the bill on it.
+        </p>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <li className="rounded-md border border-ds-border bg-ds-surface p-3 shadow-sm">
+      <Modal onClose={() => setAssigning(false)} open={assigning} title="Assign steward">
+        {pickers}
+      </Modal>
+      <Modal onClose={() => setMore(false)} open={more} title={`Order ${order.orderNumber}`}>
+        <div className="grid gap-2">
+          {order.channel === 'ROOM' && onSteward ? (
+            <Button
+              onClick={() => {
+                setMore(false);
+                setAssigning(true);
+              }}
+              type="button"
+              variant="outline"
+            >
+              {order.stewardId ? 'Change steward' : 'Assign steward'}
+            </Button>
+          ) : null}
+          {([5, 10, 15] as const).map((minutes) => (
+            <Button
+              key={minutes}
+              onClick={() => {
+                setMore(false);
+                onDelay(minutes);
+              }}
+              type="button"
+              variant="outline"
+            >
+              Delay {minutes} min
+            </Button>
+          ))}
+          {order.source === 'COUNTER' ? (
+            // A till bill is cancelled from its bill, with a reason; its money is given back there.
+            <Button asChild variant="outline">
+              <Link href="/pos/history">Cancel from Bill history</Link>
+            </Button>
+          ) : (
+            <Button onClick={cancelOrder} type="button" variant="outline">
+              <span className="text-ds-status-bad-fg">{cancelLabel}</span>
+            </Button>
+          )}
+          <Button
+            disabled={cannotDeliver}
+            onClick={() => {
+              setMore(false);
+              onDeliverNow();
+            }}
+            title={cannotDeliver ? 'Needs a steward, and any Pay later bill collected' : undefined}
+            type="button"
+          >
+            Ready & delivered
+          </Button>
+          <Button onClick={() => setMore(false)} type="button" variant="ghost">
+            Cancel
+          </Button>
+        </div>
+      </Modal>
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-2xl font-bold tabular-nums text-ds-text">{order.orderNumber}</span>
         <span className="flex items-center gap-2 text-xs text-ds-muted">
@@ -370,7 +545,9 @@ function OrderCard({
               ? 'Room'
               : order.channel === 'TABLE'
                 ? 'Table'
-                : sourceLabels[order.source]}
+                : order.source === 'COUNTER'
+                  ? 'POS Order'
+                  : sourceLabels[order.source]}
           </span>
           {minutesSince(order.placedAt, now)}
         </span>
@@ -402,7 +579,7 @@ function OrderCard({
               )}
               <span className="rounded bg-ds-subtle px-1.5 py-0.5 text-ds-text">
                 {paymentModeLabels[order.paymentMode]}
-                {paidOnline(order) ? ' (online)' : ''}
+                {paidOnline(order) ? ' (online)' : order.paymentMode === 'UPI' ? ' (manual)' : ''}
               </span>
             </>
           ) : null}
@@ -411,6 +588,11 @@ function OrderCard({
               Delayed
             </span>
           ) : null}
+        </p>
+      ) : null}
+      {order.grandTotal != null ? (
+        <p className="mt-2 text-sm font-bold tabular-nums text-ds-text">
+          ₹{order.grandTotal.toFixed(2)}
         </p>
       ) : null}
       {order.items.length ? (
@@ -434,72 +616,33 @@ function OrderCard({
           Couldn’t deliver: {order.undeliveredReason}. Give it to a steward again or cancel it.
         </p>
       ) : null}
-      {/* Stewards take orders to rooms; a counter order is picked up and needs none. Given to one
-          from In kitchen on (the user, 2026-12-05), not while it waits in Active; Ready keeps the
-          picker for an order a steward brought back. */}
-      {order.channel !== 'ROOM' || order.status === 'PLACED' ? null : onSteward ? (
-        <div className="mt-2 space-y-1.5">
-          {takesMachine ? (
-            <label className="flex items-center gap-2 text-xs font-semibold text-ds-text-3">
-              Machine
-              <Select
-                aria-label={`Pine Labs machine for order ${order.orderNumber}`}
-                className="h-8 min-w-0 flex-1 text-xs"
-                disabled={isPending}
-                onChange={(event) => {
-                  const id = event.target.value;
-
-                  setPicked(id);
-                  // Given already: the steward took another machine, saved at once.
-                  if (order.stewardId && id) onSteward(order.stewardId, id);
-                }}
-                value={machineId}
-              >
-                <option value="">Choose…</option>
-                {machines.map((machine) => (
-                  <option key={machine.id} value={machine.id}>
-                    {machine.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
-          ) : null}
-          <label className="flex items-center gap-2 text-xs font-semibold text-ds-text-3">
-            Steward
-            <Select
-              aria-label={`Steward for order ${order.orderNumber}`}
-              className="h-8 min-w-0 flex-1 text-xs"
-              disabled={isPending || (takesMachine && !machineId)}
-              onChange={(event) => {
-                const stewardId = event.target.value || null;
-
-                if (takesMachine && stewardId) onSteward(stewardId, machineId);
-                else onSteward(stewardId);
-              }}
-              value={order.stewardId ?? ''}
-            >
-              <option value="">None</option>
-              {stewards.map((steward) => (
-                <option key={steward.id} value={steward.id}>
-                  {steward.name} ({steward.employeeCode})
-                </option>
-              ))}
-            </Select>
-          </label>
-          {takesMachine && !machineId ? (
-            <p className="text-xs text-ds-text-3">
-              Pick the Pine Labs machine first: the steward collects the bill on it.
-            </p>
-          ) : null}
-        </div>
-      ) : order.stewardName ? (
+      {/* Stewards take orders to rooms; a counter order needs none. Picked on the card while in
+          the kitchen, or from the button once ready. */}
+      {order.channel === 'ROOM' && order.stewardName ? (
         <p className="mt-2 text-xs text-ds-text-3">
           Steward: <span className="font-semibold text-ds-text">{order.stewardName}</span>
         </p>
       ) : null}
       {canUpdate ? (
         <div className="mt-3 flex flex-wrap gap-2">
-          {next ? (
+          {order.status === 'READY' && order.channel === 'ROOM' && onSteward ? (
+            <Button
+              disabled={isPending}
+              onClick={() => setAssigning(true)}
+              size="sm"
+              type="button"
+              variant={order.stewardId ? 'outline' : undefined}
+            >
+              {order.stewardId ? 'Change steward' : 'Assign steward'}
+            </Button>
+          ) : null}
+          {toPickUp ? (
+            !order.stewardId ? null : (
+              <Button disabled={isPending} onClick={onPickUp} size="sm" type="button">
+                Picked up
+              </Button>
+            )
+          ) : next ? (
             <Button
               disabled={isPending || needsSteward || unpaid}
               onClick={() => onMove(next.status)}
@@ -524,6 +667,32 @@ function OrderCard({
               it.
             </p>
           ) : null}
+          {inKitchen ? (
+            <>
+              <Button
+                disabled={isPending || cannotDeliver}
+                onClick={onDeliverNow}
+                size="sm"
+                title={
+                  cannotDeliver ? 'Needs a steward, and any Pay later bill collected' : undefined
+                }
+                type="button"
+                variant="outline"
+              >
+                Delivered
+              </Button>
+              <Button
+                aria-label={`More for order ${order.orderNumber}`}
+                disabled={isPending}
+                onClick={() => setMore(true)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <Ellipsis aria-hidden="true" className="h-4 w-4" />
+              </Button>
+            </>
+          ) : null}
           {order.status === 'READY' ? (
             <Button
               disabled={isPending}
@@ -534,28 +703,20 @@ function OrderCard({
               variant="ghost"
             >
               <Undo2 aria-hidden="true" className="h-4 w-4" />
-              Not ready
+              Not prepared
             </Button>
           ) : null}
           {/* Ready too (the user, 2026-12-21): its payment then waits on Refunds owed. */}
-          {order.source === 'COUNTER' ? null : (
+          {inKitchen || order.source === 'COUNTER' ? null : (
             // A counter bill is cancelled from Bill history, with a reason and a restock.
             <Button
               disabled={isPending}
-              onClick={() =>
-                void confirm({
-                  confirmLabel: 'Cancel order',
-                  title: `Cancel order ${order.orderNumber}?`,
-                  tone: 'danger',
-                }).then((confirmed) => {
-                  if (confirmed) onMove('CANCELLED');
-                })
-              }
+              onClick={cancelOrder}
               size="sm"
               type="button"
               variant="ghost"
             >
-              Cancel
+              {cancelLabel === 'Cancel order' ? 'Cancel' : cancelLabel}
             </Button>
           )}
         </div>
@@ -577,7 +738,10 @@ export function useRestaurantOrders(restaurantId: string | undefined) {
   });
 }
 
-/** The New / Preparing / Ready columns, each card moving its order on a tap. */
+/**
+ * Active, In kitchen and Delivery (to be picked, to be delivered), each card moving its order on
+ * a tap (the user, 2026-12-23: as on their old order board).
+ */
 export function OrderBoard({
   orders,
   restaurantId,
@@ -588,6 +752,8 @@ export function OrderBoard({
   const now = useNow();
   const canUpdate = hasPermission('ORDER_UPDATE');
   const canAssign = hasPermission('ORDER_STEWARD_ASSIGN');
+  const [stage, setStage] = useUrlParam<(typeof stages)[number]>('stage', 'active', stages);
+  const [leg, setLeg] = useUrlParam<(typeof legs)[number]>('delivery', 'pick', legs);
   const stewardsQuery = useQuery({
     enabled: canAssign,
     queryFn: async () => (await organizationApi.listOrderStewards(restaurantId)).data,
@@ -640,46 +806,118 @@ export function OrderBoard({
     },
   });
 
-  return (
-    <div className="grid gap-4 md:grid-cols-3">
-      {columns.map((column) => {
-        const inColumn = orders.filter((order) => order.status === column.status);
+  const pickUpMutation = useMutation({
+    mutationFn: (id: string) => organizationApi.pickUpRestaurantOrder(id),
+    onError(error) {
+      showToast({
+        description: getApiErrorMessage(error),
+        title: 'Order not updated',
+        variant: 'error',
+      });
+    },
+    onSettled() {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.restaurantOrders(restaurantId) });
+    },
+  });
+  const changed = () =>
+    void queryClient.invalidateQueries({ queryKey: queryKeys.restaurantOrders(restaurantId) });
+  const failed = (error: unknown) =>
+    showToast({
+      description: getApiErrorMessage(error),
+      title: 'Order not updated',
+      variant: 'error',
+    });
+  const delayMutation = useMutation({
+    mutationFn: ({ id, minutes }: { id: string; minutes: 5 | 10 | 15 }) =>
+      organizationApi.delayRestaurantOrder(id, minutes),
+    onError: failed,
+    onSettled: changed,
+  });
+  const deliverMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await organizationApi.setRestaurantOrderStatus(id, 'READY');
+      await organizationApi.setRestaurantOrderStatus(id, 'COLLECTED');
+    },
+    onError: failed,
+    onSettled: changed,
+  });
+  const refundMutation = useMutation({
+    mutationFn: async (order: RestaurantOrder) =>
+      (await organizationApi.cancelAndRefundOrder(order.id)).data,
+    onError: failed,
+    onSettled: changed,
+    onSuccess: (done, order) => showToast(refundToast(order.orderNumber, 'cancelled', done)),
+  });
+  const countIn = (which: (typeof stages)[number], step?: (typeof legs)[number]) =>
+    orders.filter((order) => {
+      const place = placeOf(order);
 
-        return (
-          <Panel className="flex min-h-48 flex-col p-0" key={column.status}>
-            <h2 className="flex items-center justify-between border-b border-ds-border px-4 py-2.5 text-sm font-semibold text-ds-text">
-              {column.title}
-              <span className="rounded-full bg-ds-subtle px-2 py-0.5 text-xs tabular-nums text-ds-muted">
-                {inColumn.length}
-              </span>
-            </h2>
-            <ul className="flex-1 space-y-3 p-3">
-              {inColumn.map((order) => (
-                <OrderCard
-                  canUpdate={canUpdate}
-                  isPending={
-                    (moveMutation.isPending && moveMutation.variables?.id === order.id) ||
-                    (stewardMutation.isPending && stewardMutation.variables?.id === order.id)
-                  }
-                  key={order.id}
-                  machines={machinesQuery.data ?? []}
-                  next={column.next}
-                  now={now}
-                  onMove={(status) => moveMutation.mutate({ id: order.id, status })}
-                  onSteward={
-                    canAssign
-                      ? (stewardId, machineId) =>
-                          stewardMutation.mutate({ id: order.id, machineId, stewardId })
-                      : undefined
-                  }
-                  order={order}
-                  stewards={stewardsQuery.data ?? []}
-                />
-              ))}
-            </ul>
-          </Panel>
-        );
-      })}
+      return place.stage === which && (!step || place.leg === step);
+    }).length;
+  const shown = orders.filter((order) => {
+    const place = placeOf(order);
+
+    return place.stage === stage && (stage !== 'delivery' || place.leg === leg);
+  });
+
+  return (
+    <div className="space-y-3">
+      <FilterTabs
+        label="Order stage"
+        onChange={setStage}
+        options={[
+          { count: countIn('active'), label: 'Active', value: 'active' },
+          { count: countIn('kitchen'), label: 'In kitchen', value: 'kitchen' },
+          { count: countIn('delivery'), label: 'Delivery', value: 'delivery' },
+        ]}
+        value={stage}
+      />
+      {stage === 'delivery' ? (
+        <FilterTabs
+          label="Delivery step"
+          onChange={setLeg}
+          options={[
+            { count: countIn('delivery', 'pick'), label: 'To be picked', value: 'pick' },
+            { count: countIn('delivery', 'deliver'), label: 'To be delivered', value: 'deliver' },
+          ]}
+          value={leg}
+        />
+      ) : null}
+      {shown.length === 0 ? (
+        <Panel className="p-8 text-center text-sm text-ds-muted">No orders here.</Panel>
+      ) : (
+        <ul className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {shown.map((order) => (
+            <OrderCard
+              canUpdate={canUpdate}
+              isPending={
+                (pickUpMutation.isPending && pickUpMutation.variables === order.id) ||
+                (deliverMutation.isPending && deliverMutation.variables === order.id) ||
+                (refundMutation.isPending && refundMutation.variables?.id === order.id) ||
+                (moveMutation.isPending && moveMutation.variables?.id === order.id) ||
+                (stewardMutation.isPending && stewardMutation.variables?.id === order.id)
+              }
+              key={order.id}
+              machines={machinesQuery.data ?? []}
+              next={nextStep[order.status]}
+              now={now}
+              onMove={(status) => moveMutation.mutate({ id: order.id, status })}
+              onPickUp={() => pickUpMutation.mutate(order.id)}
+              onCancelRefund={() => refundMutation.mutate(order)}
+              onDelay={(minutes) => delayMutation.mutate({ id: order.id, minutes })}
+              onDeliverNow={() => deliverMutation.mutate(order.id)}
+              onSteward={
+                canAssign
+                  ? (stewardId, machineId) =>
+                      stewardMutation.mutate({ id: order.id, machineId, stewardId })
+                  : undefined
+              }
+              order={order}
+              stewards={stewardsQuery.data ?? []}
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -3,11 +3,11 @@
 import { Button, cn } from '@aahar/ui';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Plus, X } from 'lucide-react';
-import Link from 'next/link';
 import { useFieldArray, type UseFormReturn } from 'react-hook-form';
 import type {
   Item,
   ItemCategory,
+  ItemType,
   Restaurant,
   RestaurantMenu,
   RestaurantMenuPositionType,
@@ -34,6 +34,12 @@ const mealWindows = [
   { from: '19:00', label: 'Dinner', to: '23:00' },
 ] as const;
 
+const itemTypes: Array<{ hint: string; label: string; value: ItemType }> = [
+  { hint: 'Packaged, from a store', label: 'MRP', value: 'MRP' },
+  { hint: 'Made ahead in a kitchen', label: 'Readymade', value: 'READYMADE' },
+  { hint: 'Made to order in a kitchen', label: 'Live', value: 'LIVE' },
+];
+
 type BooleanField = 'isActive' | 'isAvailable' | 'isDiscountable' | 'isFeatured' | 'isGstInclusive';
 
 function formatPositionType(value: RestaurantMenuPositionType): string {
@@ -48,102 +54,66 @@ function formatPositionType(value: RestaurantMenuPositionType): string {
   return formatEnum(value);
 }
 
-/** One way a restaurant can sell an item: a store or kitchen mapping at its location. */
+/** A store or kitchen already selling an item at this location, and under which category. */
 interface MenuSource {
   categoryId: string;
-  categoryName: string;
-  itemCode: string;
   itemId: string;
-  itemName: string;
+  kitchenId: string | null;
   /** Store items: the MRP their newest GRN brought, the price a menu starts from. */
   lastMrp?: number | null;
-  key: string;
-  /** The kitchen that makes it (prepared) or the store that stocks it (packaged). */
-  kitchenId: string | null;
   storeId: string | null;
-  /** The kitchen's or the store's name. */
-  sourceName: string;
-}
-
-const sourceKey = (
-  itemId: string,
-  kitchenId: string | null,
-  storeId: string | null,
-  categoryId: string,
-) => `${itemId}|${kitchenId ? `k:${kitchenId}` : `s:${storeId ?? ''}`}|${categoryId}`;
-
-/** Sorted by item, then category, then store or kitchen. */
-function distinct(sources: MenuSource[]): MenuSource[] {
-  return [...new Map(sources.map((source) => [source.key, source])).values()].sort(
-    (left, right) =>
-      left.itemName.localeCompare(right.itemName) ||
-      left.categoryName.localeCompare(right.categoryName) ||
-      left.sourceName.localeCompare(right.sourceName),
-  );
 }
 
 /**
- * What a restaurant can sell, straight from Item Mapping: every active store mapping
- * (packaged) and kitchen mapping (prepared) at its location, each with its own category and
- * kitchen. Under the mapping pages' cache keys, so a new mapping shows up as soon as it's saved.
+ * Where items are already sold from at the restaurant's location, to fill in the form: an item
+ * picked for the first time there is mapped by the server as the menu item is saved. Also the
+ * location's stores and kitchens to choose from.
  */
-function useMenuSources(hospitalId: string | undefined) {
+function useSources(hospitalId: string | undefined) {
+  const enabled = Boolean(hospitalId);
   const query = (page: number) => ({ hospitalId, isActive: true, limit: 100, page });
-  const stores = useQuery({
-    enabled: Boolean(hospitalId),
-    queryFn: async () =>
-      (await fetchAllPages((page) => organizationApi.listStoreItems(query(page)))).flatMap(
-        (mapping): MenuSource[] =>
-          mapping.category
-            ? [
-                {
-                  categoryId: mapping.category.id,
-                  categoryName: mapping.category.categoryName,
-                  itemCode: mapping.item.itemCode,
-                  itemId: mapping.itemId,
-                  itemName: mapping.item.itemName,
-                  key: sourceKey(mapping.itemId, null, mapping.storeId, mapping.category.id),
-                  lastMrp: mapping.lastMrp,
-                  kitchenId: null,
-                  sourceName: mapping.store.storeName,
-                  storeId: mapping.storeId,
-                },
-              ]
-            : [],
-      ),
+  const mapped = useQuery({
+    enabled,
+    queryFn: async (): Promise<MenuSource[]> => {
+      const [stores, kitchens] = await Promise.all([
+        fetchAllPages((page) => organizationApi.listStoreItems(query(page))),
+        fetchAllPages((page) => organizationApi.listKitchenItems(query(page))),
+      ]);
+
+      return [
+        ...kitchens.map((mapping) => ({
+          categoryId: mapping.category?.id ?? '',
+          itemId: mapping.itemId,
+          kitchenId: mapping.kitchenId,
+          storeId: null,
+        })),
+        ...stores.map((mapping) => ({
+          categoryId: mapping.category?.id ?? '',
+          itemId: mapping.itemId,
+          kitchenId: null,
+          lastMrp: mapping.lastMrp,
+          storeId: mapping.storeId,
+        })),
+      ];
+    },
     queryKey: ['store-items', 'menu-source', hospitalId],
   });
-  const kitchens = useQuery({
-    enabled: Boolean(hospitalId),
-    queryFn: async () =>
-      (await fetchAllPages((page) => organizationApi.listKitchenItems(query(page)))).flatMap(
-        (mapping): MenuSource[] =>
-          mapping.category
-            ? [
-                {
-                  categoryId: mapping.category.id,
-                  categoryName: mapping.category.categoryName,
-                  itemCode: mapping.item.itemCode,
-                  itemId: mapping.itemId,
-                  itemName: mapping.item.itemName,
-                  key: sourceKey(mapping.itemId, mapping.kitchenId, null, mapping.category.id),
-                  kitchenId: mapping.kitchenId,
-                  sourceName: mapping.kitchen.kitchenName,
-                  storeId: null,
-                },
-              ]
-            : [],
-      ),
-    queryKey: ['kitchen-items', 'menu-source', hospitalId],
+  const stores = useQuery({
+    enabled,
+    queryFn: () => fetchAllPages((page) => organizationApi.listStores(query(page))),
+    queryKey: ['stores', 'menu-source', hospitalId],
   });
-  const packaged = distinct(stores.data ?? []);
-  const prepared = distinct(kitchens.data ?? []);
+  const kitchens = useQuery({
+    enabled,
+    queryFn: () => fetchAllPages((page) => organizationApi.listKitchens(query(page))),
+    queryKey: ['kitchens', 'menu-source', hospitalId],
+  });
 
   return {
-    all: [...prepared, ...packaged],
-    isLoading: stores.isLoading || kitchens.isLoading,
-    packaged,
-    prepared,
+    isLoading: mapped.isLoading || stores.isLoading || kitchens.isLoading,
+    kitchens: kitchens.data ?? [],
+    mapped: mapped.data ?? [],
+    stores: stores.data ?? [],
   };
 }
 
@@ -183,34 +153,76 @@ export function RestaurantMenuFormFields({
   const hospitalId = restaurants?.find(
     (restaurant) => restaurant.id === values.restaurantId,
   )?.hospitalId;
-  const sources = useMenuSources(hospitalId);
-  const currentKey =
-    values.itemId && values.categoryId
-      ? sourceKey(
-          values.itemId,
-          values.kitchenId || null,
-          values.storeId || null,
-          values.categoryId,
-        )
-      : '';
-  const current = sources.all.find((source) => source.key === currentKey);
-  // An older menu entry whose item, kitchen or category no longer matches a mapping here stays
-  // shown as it is, so opening it to change a price doesn't lose it.
-  const keepsLegacy = Boolean(currentKey) && !sources.isLoading && !current;
+  const sources = useSources(hospitalId);
+  const item = items?.find((option) => option.id === values.itemId);
   // The restaurant may list an item once per category (the page passes its other entries).
   const onMenu = new Set(
     (referenceMenus ?? [])
       .filter((menu) => menu.restaurantId === values.restaurantId)
       .map((menu) => `${menu.itemId}|${menu.categoryId ?? ''}`),
   );
-  const categoryName = categories?.find(
-    (category) => category.id === values.categoryId,
-  )?.categoryName;
+  const sourceValue = values.kitchenId
+    ? `k:${values.kitchenId}`
+    : values.storeId
+      ? `s:${values.storeId}`
+      : '';
+  const isStoreItem = values.itemType === 'MRP';
+  const sourceNoun = !values.itemType ? 'Store / Kitchen' : isStoreItem ? 'Store' : 'Kitchen';
+
+  /** MRP is sold from a store; Readymade and Live are made in any kitchen (2026-12-23). */
+  function sourcesFor(type: ItemType | '') {
+    if (!type) return [];
+    if (type === 'MRP') {
+      return sources.stores.map(({ id, storeName }) => ({ label: storeName, value: `s:${id}` }));
+    }
+    return sources.kitchens.map(({ id, kitchenName }) => ({
+      label: kitchenName,
+      value: `k:${id}`,
+    }));
+  }
+
+  const sourceOptions = sourcesFor(values.itemType);
+  const legacySource =
+    Boolean(sourceValue) &&
+    !sources.isLoading &&
+    !sourceOptions.some(({ value }) => value === sourceValue);
+
+  /** Takes a "k:<kitchen>" or "s:<store>" option, or '' for none. */
+  function chooseSource(value: string, itemId: string) {
+    const [kind, id = ''] = value.split(':');
+
+    set('kitchenId', kind === 'k' ? id : '');
+    set('storeId', kind === 's' ? id : '');
+    if (kind === 's') priceFrom(itemId, id);
+  }
+
+  /** The type decides stores or kitchens: keeps a source that still fits, else the only one. */
+  function chooseType(type: ItemType | '', itemId: string, current: string) {
+    const options = sourcesFor(type);
+    const kept = options.find(({ value }) => value === current);
+
+    set('itemType', type);
+    chooseSource((kept ?? (options.length === 1 ? options[0] : undefined))?.value ?? '', itemId);
+  }
+
+  /** Fills the price from the store's MRP (the user, 2026-12-22); a price typed is kept. */
+  function priceFrom(itemId: string, storeId: string) {
+    const mrp = sources.mapped.find(
+      (source) => source.itemId === itemId && source.storeId === storeId,
+    )?.lastMrp;
+
+    if (mrp != null) {
+      if (!values.price) set('price', String(mrp));
+      if (!values.roomPrice) set('roomPrice', String(mrp));
+    }
+  }
 
   function set<TName extends keyof RestaurantMenuFormValues>(
     name: TName,
     value: RestaurantMenuFormValues[TName],
   ) {
+    // The page sets these errors itself, and one left behind would stop the next save.
+    form.clearErrors(name);
     form.setValue(name, value as never, { shouldDirty: true, shouldValidate: true });
   }
 
@@ -261,6 +273,7 @@ export function RestaurantMenuFormFields({
             set('kitchenId', '');
             set('storeId', '');
             set('categoryId', '');
+            set('itemType', '');
             set('referenceMenuId', '');
           }}
           value={values.restaurantId}
@@ -274,124 +287,139 @@ export function RestaurantMenuFormFields({
           ))}
         </Select>
       </Field>
-      <Field
-        error={errors.itemId?.message ?? errors.categoryId?.message ?? errors.kitchenId?.message}
-        label="Food item"
-        name="menu-item-id"
-        required
-      >
+      <Field error={errors.itemId?.message} label="Food item" name="menu-item-id" required>
         <Select
           disabled={!values.restaurantId}
           id="menu-item-id"
           onChange={(event) => {
-            const source = sources.all.find((option) => option.key === event.target.value);
-            const item = items?.find((option) => option.id === source?.itemId);
+            const chosen = items?.find((option) => option.id === event.target.value);
+            // Sold here already: the same store or kitchen and category, to change if wanted.
+            const source = sources.mapped.find((option) => option.itemId === chosen?.id);
 
-            // The mapping decides the item, where it comes from and its category together.
-            set('itemId', source?.itemId ?? '');
-            set('kitchenId', source?.kitchenId ?? '');
-            set('storeId', source?.storeId ?? '');
-            set('categoryId', source?.categoryId ?? '');
+            set('itemId', chosen?.id ?? '');
+            chooseType(
+              chosen?.itemType ?? '',
+              chosen?.id ?? '',
+              source?.kitchenId
+                ? `k:${source.kitchenId}`
+                : source?.storeId
+                  ? `s:${source.storeId}`
+                  : '',
+            );
+            // Not the category it is already on this menu under: that would be a repeat.
+            const repeat = onMenu.has(`${chosen?.id}|${source?.categoryId}`);
+            set('categoryId', repeat ? '' : (source?.categoryId ?? ''));
 
             // Start from the item's own preparation time; the menu can change it.
-            if (item?.preparationTimeMinutes != null && !values.preparationTimeMinutes) {
-              set('preparationTimeMinutes', String(item.preparationTimeMinutes));
-            }
-            // A store item starts from the MRP its GRN brought (the user, 2026-12-22); a price
-            // already typed is kept.
-            if (source?.lastMrp != null) {
-              if (!values.price) set('price', String(source.lastMrp));
-              if (!values.roomPrice) set('roomPrice', String(source.lastMrp));
+            if (chosen?.preparationTimeMinutes != null && !values.preparationTimeMinutes) {
+              set('preparationTimeMinutes', String(chosen.preparationTimeMinutes));
             }
           }}
-          value={currentKey}
+          value={values.itemId}
         >
           <option value="">
             {!values.restaurantId
               ? 'Choose a restaurant first'
               : sources.isLoading
-                ? 'Loading mapped items…'
-                : sources.all.length
-                  ? 'Select a mapped item'
-                  : 'No items mapped at this location'}
+                ? 'Loading items…'
+                : 'Select an item'}
           </option>
-          {keepsLegacy ? (
-            <option value={currentKey}>
-              {items?.find((item) => item.id === values.itemId)?.itemName ?? 'Current item'} -{' '}
-              {categoryName ?? 'no category'} (not mapped like this here)
+          {values.itemId && !item ? <option value={values.itemId}>Current item</option> : null}
+          {items?.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.itemName}
             </option>
-          ) : null}
-          {(
-            [
-              ['Prepared (from a kitchen)', sources.prepared],
-              ['Packaged (from a store)', sources.packaged],
-            ] as const
-          ).map(([label, group]) =>
-            group.length ? (
-              <optgroup key={label} label={label}>
-                {group.map((source) => {
-                  const taken =
-                    source.key !== currentKey &&
-                    onMenu.has(`${source.itemId}|${source.categoryId}`);
-
-                  return (
-                    <option disabled={taken} key={source.key} value={source.key}>
-                      {source.itemName} - {source.categoryName} · {source.sourceName}
-                      {taken ? ' (already on menu)' : ''}
-                    </option>
-                  );
-                })}
-              </optgroup>
-            ) : null,
-          )}
+          ))}
         </Select>
-        {values.restaurantId && !sources.isLoading && sources.all.length === 0 ? (
-          <p className="mt-1.5 text-xs text-ds-muted">
-            Only items mapped to a store or kitchen at this restaurant&apos;s location can go on its
-            menu.{' '}
-            <Link
-              className="font-semibold text-ds-link hover:underline"
-              href="/masters/item-mapping"
-            >
-              Map items
-            </Link>
-          </p>
-        ) : null}
       </Field>
+      <fieldset className="grid gap-2">
+        <legend className="mb-2 text-[13px] font-semibold text-ds-text-2">
+          Item type <span className="text-ds-status-bad-fg">*</span>
+        </legend>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          {itemTypes.map(({ hint, label, value }) => {
+            // Any type, once an item is picked (2026-12-23): the same item may be MRP on one menu
+            // and Readymade or Live on another.
+            const barred = !values.itemId;
+
+            return (
+              <label
+                className={cn(
+                  'flex flex-1 items-start gap-2.5 rounded-control-lg border px-3 py-2.5 transition',
+                  values.itemType === value
+                    ? 'border-ds-primary bg-ds-primary-soft'
+                    : 'border-ds-border',
+                  barred ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-ds-subtle',
+                )}
+                key={value}
+              >
+                <input
+                  aria-describedby={`item-type-${value}`}
+                  aria-label={label}
+                  checked={values.itemType === value}
+                  className="mt-0.5 h-4 w-4 accent-ds-primary"
+                  disabled={barred}
+                  name="item-type"
+                  onChange={() => chooseType(value, values.itemId, sourceValue)}
+                  type="radio"
+                />
+                <span className="grid">
+                  <span className="text-sm font-semibold text-ds-text">{label}</span>
+                  <span className="text-xs text-ds-muted" id={`item-type-${value}`}>
+                    {hint}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        <FieldError>{errors.itemType?.message}</FieldError>
+      </fieldset>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Store / Kitchen" name="source-id">
-          <Input
-            disabled
+        <Field error={errors.kitchenId?.message} label={sourceNoun} name="source-id" required>
+          <Select
+            disabled={!values.itemType}
             id="source-id"
-            readOnly
-            value={
-              !values.itemId
-                ? 'From the mapping'
-                : current
-                  ? `${current.sourceName} (${current.kitchenId ? 'kitchen' : 'store'})`
-                  : values.kitchenId || values.storeId
-                    ? 'As saved before'
-                    : 'Not set'
-            }
-          />
+            onChange={(event) => chooseSource(event.target.value, values.itemId)}
+            value={sourceValue}
+          >
+            <option value="">
+              {!values.itemType
+                ? 'Choose the item type first'
+                : sourceOptions.length || sources.isLoading
+                  ? `Select a ${sourceNoun.toLowerCase()}`
+                  : `No ${sourceNoun.toLowerCase()} at this location`}
+            </option>
+            {legacySource ? <option value={sourceValue}>As saved before</option> : null}
+            {sourceOptions.map(({ label, value }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </Select>
         </Field>
-        <Field label="Food category" name="category-id">
-          <Input
-            disabled
+        <Field error={errors.categoryId?.message} label="Food category" name="category-id" required>
+          <Select
             id="category-id"
-            readOnly
-            value={values.itemId ? (categoryName ?? '—') : 'From the mapping'}
-          />
+            onChange={(event) => set('categoryId', event.target.value)}
+            value={values.categoryId}
+          >
+            <option value="">Select category</option>
+            {categories?.map((category) => (
+              <option
+                disabled={
+                  category.id !== values.categoryId && onMenu.has(`${values.itemId}|${category.id}`)
+                }
+                key={category.id}
+                value={category.id}
+              >
+                {category.categoryName}
+                {onMenu.has(`${values.itemId}|${category.id}`) ? ' (already on menu)' : ''}
+              </option>
+            ))}
+          </Select>
         </Field>
       </div>
-      <p className="-mt-2 text-xs text-ds-muted">
-        Store or kitchen and category come from the item&apos;s mapping. To change them, pick
-        another mapping above or change it in{' '}
-        <Link className="font-semibold text-ds-link hover:underline" href="/masters/item-mapping">
-          Item Mapping
-        </Link>
-        .
-      </p>
       <Field label="Menu item code" name="menu-item-code">
         <Input
           disabled
@@ -405,10 +433,10 @@ export function RestaurantMenuFormFields({
       </Field>
 
       <div className="grid gap-3.5 py-1">
-        {switchLine('Available?', 'isAvailable')}
+        {switchLine('Available in QR', 'isAvailable')}
         {switchLine('Active', 'isActive')}
-        {switchLine('Discountable?', 'isDiscountable')}
-        {switchLine('Featured on the kiosk?', 'isFeatured')}
+        {switchLine('Discountable', 'isDiscountable')}
+        {switchLine('Featured on the kiosk', 'isFeatured')}
       </div>
 
       <Field

@@ -60,6 +60,7 @@ export function useCounterOptions(hospitalId: string) {
     select: (counters) =>
       counters.map((counter, _index, all) => ({
         id: counter.id,
+        restaurantId: counter.restaurantId,
         name:
           all.filter((other) => other.restaurantId === counter.restaurantId).length > 1 &&
           counter.posDeviceName

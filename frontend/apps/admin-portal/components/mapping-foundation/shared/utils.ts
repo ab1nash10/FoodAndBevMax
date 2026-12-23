@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchAllPages } from '@/components/csv-import-export';
 import type { FieldValues, Path, UseFormReturn } from 'react-hook-form';
 import { z, type ZodError } from 'zod';
-import type { ApiList, ApiResponse, Hospital, Item, ItemType, ListQuery } from '@aahar/api-client';
+import type { ApiList, ApiResponse, Item, ItemType, ListQuery } from '@aahar/api-client';
 import { organizationApi } from '@/lib/api';
 import type { ActiveFilter, MappingFormValues } from '@/components/mapping-foundation/shared/types';
 import { invalidateItemQueries } from '@/lib/query-invalidation';
@@ -75,21 +75,8 @@ export function useEntityList<TItem, TQuery extends ListQuery>(
   });
 }
 
-export function useHospitalOptions() {
-  return useQuery<Hospital[]>({
-    queryFn: async () => {
-      const response = await organizationApi.listHospitals({
-        isActive: true,
-        limit: 100,
-        sortBy: 'hospitalName',
-        sortOrder: 'asc',
-      });
-
-      return response.data.items;
-    },
-    queryKey: queryKeys.mappingHospitalOptions(),
-  });
-}
+/** The user's own active locations: no request, and no 403 for a supervisor (no HOSPITAL_VIEW). */
+export { useMyLocations as useHospitalOptions } from '@/components/location-context';
 
 /** With includeUnmapped, also items not mapped yet: mapping them gives them this type. */
 export function useItemOptions(itemType?: ItemType, { includeUnmapped = false } = {}) {

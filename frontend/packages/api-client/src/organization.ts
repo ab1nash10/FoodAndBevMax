@@ -232,11 +232,16 @@ export interface Room {
   restaurantId: string | null;
   /** Given by the server: R-000001, … for rooms, T-000001, … for tables. */
   roomCode: string;
+  /** A room's or bed's Room no.; a table's name. */
   roomName: string;
+  /** The bed in that room ("A"); null for a whole room and for a table. */
+  bedId?: string | null;
   updatedAt: string;
 }
 
 export interface RoomInput {
+  /** The bed in that room; blank or null: the whole room. */
+  bedId?: string | null;
   hospitalId: string;
   isActive?: boolean;
   /** Makes it a table of this restaurant (at the same location). */
@@ -274,7 +279,46 @@ export interface QrRoom {
     restaurantName: string;
     token: string;
   }>;
+  /** The bed in that room; null for a whole room. */
+  bedId?: string | null;
   roomName: string;
+}
+
+/** One QR for several restaurants of a location: the guest orders from any of them, pays once. */
+export interface MultiRestaurantQr {
+  createdAt: string;
+  hospital: HospitalSummary;
+  hospitalId: string;
+  id: string;
+  isActive: boolean;
+  name: string;
+  restaurantIds: string[];
+  /** Those still there, in the order picked. */
+  restaurants: Array<{ id: string; isActive: boolean; restaurantName: string }>;
+  updatedAt: string;
+}
+
+export interface MultiRestaurantQrInput {
+  hospitalId: string;
+  isActive?: boolean;
+  name: string;
+  /** Two or more of the location's restaurants. */
+  restaurantIds: string[];
+}
+
+/** A multi-restaurant QR on the guest's phone: its restaurants, each with its ordering secret. */
+export interface QrMulti {
+  locationName: string;
+  name: string;
+  restaurants: Array<{
+    coverImageUrl: string | null;
+    id: string;
+    open: boolean;
+    opensAt: string | null;
+    restaurantName: string;
+    thumbnailUrl: string | null;
+    token: string;
+  }>;
 }
 
 export type ShiftMode = 'CASHIER' | 'FIXED';

@@ -21,6 +21,7 @@ import {
   ImageUploadField,
   SubmitButton,
 } from '@/components/organization/shared/form-controls';
+import { PhotoAdjust } from '@/components/organization/shared/photo-adjust';
 import { applyValidationErrors } from '@/components/organization/shared/utils';
 import { formatRestaurantLocationOption } from '@/components/organization/shared/locations';
 import {
@@ -86,6 +87,12 @@ function RestaurantFormPageClient({
   const { showToast } = useToast();
   const [coverFile, setCoverFile] = useState<File | undefined>();
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | undefined>();
+  // The photo being placed in its frame: just chosen (a blob: URL of the raw file) or already saved.
+  const [placing, setPlacing] = useState<{
+    imageType: 'cover' | 'thumbnail';
+    name: string;
+    src: string;
+  } | null>(null);
   const [imageErrors, setImageErrors] = useState<{ cover?: string; thumbnail?: string }>({});
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [isStaffDiscountOpen, setIsStaffDiscountOpen] = useState(false);
@@ -196,24 +203,42 @@ function RestaurantFormPageClient({
         return;
       }
 
-      const previewUrl = URL.createObjectURL(file);
-
       setImageErrors((current) => ({ ...current, [imageType]: undefined }));
-
-      if (imageType === 'thumbnail') {
-        setThumbnailFile(file);
-        setThumbnailPreviewUrl((currentPreviewUrl) => {
-          if (isObjectUrl(currentPreviewUrl)) URL.revokeObjectURL(currentPreviewUrl);
-          return previewUrl;
-        });
-      } else {
-        setCoverFile(file);
-        setCoverPreviewUrl((currentPreviewUrl) => {
-          if (isObjectUrl(currentPreviewUrl)) URL.revokeObjectURL(currentPreviewUrl);
-          return previewUrl;
-        });
-      }
+      // Placed in its frame first; the framed JPEG is what is kept.
+      setPlacing({ imageType, name: file.name, src: URL.createObjectURL(file) });
+      event.target.value = '';
     };
+
+  const stopPlacing = () => {
+    if (
+      placing &&
+      isObjectUrl(placing.src) &&
+      placing.src !== coverPreviewUrl &&
+      placing.src !== thumbnailPreviewUrl
+    ) {
+      URL.revokeObjectURL(placing.src);
+    }
+    setPlacing(null);
+  };
+
+  const keepPlacedPhoto = (imageType: 'cover' | 'thumbnail', file: File) => {
+    const previewUrl = URL.createObjectURL(file);
+
+    stopPlacing();
+    if (imageType === 'thumbnail') {
+      setThumbnailFile(file);
+      setThumbnailPreviewUrl((currentPreviewUrl) => {
+        if (isObjectUrl(currentPreviewUrl)) URL.revokeObjectURL(currentPreviewUrl);
+        return previewUrl;
+      });
+    } else {
+      setCoverFile(file);
+      setCoverPreviewUrl((currentPreviewUrl) => {
+        if (isObjectUrl(currentPreviewUrl)) URL.revokeObjectURL(currentPreviewUrl);
+        return previewUrl;
+      });
+    }
+  };
 
   const handleSubmit = form.handleSubmit(async (values) => {
     const parsed = restaurantSchema.safeParse(values);
@@ -411,6 +436,16 @@ function RestaurantFormPageClient({
               error={imageErrors.thumbnail}
               id="restaurant-thumbnail"
               label="Thumbnail upload"
+              onAdjust={{
+                label: 'Adjust thumbnail',
+                open: () =>
+                  thumbnailPreviewUrl &&
+                  setPlacing({
+                    imageType: 'thumbnail',
+                    name: 'thumbnail',
+                    src: thumbnailPreviewUrl,
+                  }),
+              }}
               onChange={handleImageChange('thumbnail')}
               previewUrl={thumbnailPreviewUrl}
             />
@@ -418,10 +453,31 @@ function RestaurantFormPageClient({
               error={imageErrors.cover}
               id="restaurant-cover"
               label="Cover upload"
+              onAdjust={{
+                label: 'Adjust cover',
+                open: () =>
+                  coverPreviewUrl &&
+                  setPlacing({ imageType: 'cover', name: 'cover', src: coverPreviewUrl }),
+              }}
               onChange={handleImageChange('cover')}
               previewUrl={coverPreviewUrl}
             />
           </div>
+          <p className="text-xs text-ds-muted">
+            The cover is the banner guests see at the top of the QR menu on their phone.
+          </p>
+          {placing ? (
+            <PhotoAdjust
+              aspect={placing.imageType === 'cover' ? 2 : 1}
+              name={placing.name}
+              onCancel={stopPlacing}
+              onDone={(file) => keepPlacedPhoto(placing.imageType, file)}
+              src={placing.src}
+              title={
+                placing.imageType === 'cover' ? 'Place the cover photo' : 'Place the thumbnail'
+              }
+            />
+          ) : null}
         </div>
 
         <div className="space-y-4 border-t border-ds-divider pt-6">
@@ -468,13 +524,6 @@ function RestaurantFormPageClient({
           >
             <Input id="restaurant-address" {...form.register('address')} />
           </Field>
-          <CheckboxLine
-            input={
-              <input className="h-4 w-4" type="checkbox" {...form.register('isRegisteredInGst')} />
-            }
-          >
-            Registered in GST
-          </CheckboxLine>
         </div>
 
         <div className="space-y-4 border-t border-ds-divider pt-6">

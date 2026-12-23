@@ -111,12 +111,15 @@ export function ImageUploadField({
   error,
   id,
   label,
+  onAdjust,
   onChange,
   previewUrl,
 }: Readonly<{
   error?: string;
   id: string;
   label: string;
+  /** Re-opens the saved or chosen photo in its frame; the button names it, e.g. "Adjust cover". */
+  onAdjust?: { label: string; open: () => void };
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
   previewUrl?: string;
 }>) {
@@ -132,6 +135,16 @@ export function ImageUploadField({
               Choose
             </label>
           </Button>
+          {onAdjust && previewUrl ? (
+            <Button
+              aria-label={onAdjust.label}
+              onClick={onAdjust.open}
+              type="button"
+              variant="outline"
+            >
+              Adjust
+            </Button>
+          ) : null}
           <span className="text-xs text-ds-muted">JPG, PNG, or WEBP. Max 5MB.</span>
         </div>
         <input

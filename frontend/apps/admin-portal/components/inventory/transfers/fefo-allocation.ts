@@ -21,12 +21,6 @@ interface AllocationPreviewLine {
   stock: StockBalance;
 }
 
-export interface PreparedTransferLine {
-  remarks?: string;
-  sentQty: number;
-  stock: StockBalance;
-}
-
 function compareStockForAllocation(
   left: StockBalance,
   right: StockBalance,
@@ -160,6 +154,3 @@ export function allocateFefo(
 
   return allocations;
 }
-
-/** Near-expiry batches (store stock) are flagged on the line, as they go first under FEFO. */
-export const fefoWarningDays = 3;

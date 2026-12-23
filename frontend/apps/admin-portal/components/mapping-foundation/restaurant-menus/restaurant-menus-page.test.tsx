@@ -1,7 +1,9 @@
 import type {
   Item,
   ItemCategory,
+  Kitchen,
   KitchenItem,
+  Store,
   Restaurant,
   RestaurantMenu,
   RestaurantMenuListQuery,
@@ -39,6 +41,8 @@ const organizationApi = vi.hoisted(() => ({
   listItemCategories: vi.fn<OrganizationApi['listItemCategories']>(),
   listItems: vi.fn<OrganizationApi['listItems']>(),
   listKitchenItems: vi.fn<OrganizationApi['listKitchenItems']>(),
+  listKitchens: vi.fn<OrganizationApi['listKitchens']>(),
+  listStores: vi.fn<OrganizationApi['listStores']>(),
   listRestaurantMenus: vi.fn<OrganizationApi['listRestaurantMenus']>(),
   listRestaurants: vi.fn<OrganizationApi['listRestaurants']>(),
   listStoreItems: vi.fn<OrganizationApi['listStoreItems']>(),
@@ -81,6 +85,12 @@ const mainKitchen = {
   isActive: true,
   kitchenCode: 'KIT01',
   kitchenName: 'Main Kitchen',
+};
+const counterKitchen = {
+  id: id(33),
+  isActive: true,
+  kitchenCode: 'KIT02',
+  kitchenName: 'Counter Kitchen',
 };
 const mainStore = { id: id(32), isActive: true, storeCode: 'STR01', storeName: 'Main Store' };
 
@@ -171,15 +181,24 @@ beforeEach(() => {
       } as unknown as StoreItem,
     ]),
   );
+  organizationApi.listStores.mockReturnValue(page([mainStore as unknown as Store]));
+  organizationApi.listKitchens.mockReturnValue(
+    page([mainKitchen, counterKitchen] as unknown as Kitchen[]),
+  );
   organizationApi.createRestaurantMenu.mockImplementation(() => reply(dosaMenu));
   organizationApi.updateRestaurantMenu.mockImplementation(() => reply(dosaMenu));
 });
+
+const lassi = { ...dosa, id: id(3), itemCode: 'ITM0003', itemName: 'Sweet Lassi', itemType: null };
 
 async function openNew(user: ReturnType<typeof renderScreen>['user']) {
   await user.click(await screen.findByRole('button', { name: 'New menu item' }));
   const dialog = within(screen.getByRole('dialog', { name: 'New Menu Item' }));
   await user.selectOptions(await dialog.findByRole('combobox', { name: /^Restaurant/ }), cafe.id);
-  await dialog.findByRole('option', { name: 'Potato Chips - Packaged · Main Store' });
+  await dialog.findByRole('option', { name: chips.itemName });
+  await waitFor(() =>
+    expect(dialog.getByRole('combobox', { name: /^Food item/ })).not.toHaveTextContent('Loading'),
+  );
   return dialog;
 }
 
@@ -267,16 +286,120 @@ describe('Restaurant menus', () => {
   });
 
   describe('adding an item to a menu', () => {
-    it('offers the items mapped at the restaurant’s location, and sends the menu entry', async () => {
+    it('takes an item sold nowhere yet: where it comes from and its category are chosen here', async () => {
+      organizationApi.listItems.mockReturnValue(page([dosa, chips, lassi]));
+      const { user } = renderScreen(<RestaurantMenusPageClient />);
+      const dialog = await openNew(user);
+
+      await user.selectOptions(dialog.getByRole('combobox', { name: /^Food item/ }), lassi.id);
+      expect(dialog.getByRole('combobox', { name: /^Store \/ Kitchen/ })).toBeDisabled();
+      await user.click(dialog.getByRole('radio', { name: 'Live' }));
+      await user.selectOptions(
+        dialog.getByRole('combobox', { name: /^Kitchen/ }),
+        `k:${counterKitchen.id}`,
+      );
+      await user.selectOptions(dialog.getByRole('combobox', { name: /^Food category/ }), snacks.id);
+      await user.click(dialog.getByRole('radio', { name: 'Counter only' }));
+      await user.type(dialog.getByLabelText(/^Price/), '30');
+      await user.click(dialog.getByRole('button', { name: 'Add to menu' }));
+
+      await waitFor(() =>
+        expect(organizationApi.createRestaurantMenu).toHaveBeenCalledWith(
+          expect.objectContaining({
+            categoryId: snacks.id,
+            itemId: lassi.id,
+            itemType: 'LIVE',
+            kitchenId: counterKitchen.id,
+            storeId: null,
+          }),
+        ),
+      );
+    });
+
+    it('shows stores for MRP and every kitchen for Readymade and Live (2026-12-23)', async () => {
+      organizationApi.listItems.mockReturnValue(page([dosa, chips, lassi]));
+      const { user } = renderScreen(<RestaurantMenusPageClient />);
+      const dialog = await openNew(user);
+      await user.selectOptions(dialog.getByRole('combobox', { name: /^Food item/ }), lassi.id);
+      const offered = (name: RegExp) =>
+        within(dialog.getByRole('combobox', { name }))
+          .getAllByRole('option')
+          .map((option) => option.textContent)
+          .slice(1);
+
+      await user.click(dialog.getByRole('radio', { name: 'MRP' }));
+      expect(offered(/^Store/)).toEqual(['Main Store']);
+      // The only choice is picked.
+      expect(dialog.getByRole('combobox', { name: /^Store/ })).toHaveValue(`s:${mainStore.id}`);
+
+      await user.click(dialog.getByRole('radio', { name: 'Live' }));
+      expect(offered(/^Kitchen/)).toEqual(['Main Kitchen', 'Counter Kitchen']);
+      expect(dialog.getByRole('combobox', { name: /^Kitchen/ })).toHaveValue('');
+      await user.selectOptions(
+        dialog.getByRole('combobox', { name: /^Kitchen/ }),
+        'Counter Kitchen',
+      );
+
+      // Readymade may be made in the counter kitchen too: the pick stays.
+      await user.click(dialog.getByRole('radio', { name: 'Readymade' }));
+      expect(offered(/^Kitchen/)).toEqual(['Main Kitchen', 'Counter Kitchen']);
+      expect(dialog.getByRole('combobox', { name: /^Kitchen/ })).toHaveValue(
+        `k:${counterKitchen.id}`,
+      );
+    });
+
+    // The user, 2026-12-23: the same item may be MRP on one menu and Readymade on another.
+    it('starts from the item type, but any type can be picked', async () => {
+      const { user } = renderScreen(<RestaurantMenusPageClient />);
+      const dialog = await openNew(user);
+
+      await user.selectOptions(dialog.getByRole('combobox', { name: /^Food item/ }), chips.id);
+      expect(dialog.getByRole('radio', { name: 'MRP' })).toBeChecked();
+      expect(dialog.getByRole('radio', { name: 'Readymade' })).toBeEnabled();
+      expect(dialog.getByRole('radio', { name: 'Live' })).toBeEnabled();
+
+      await user.selectOptions(dialog.getByRole('combobox', { name: /^Food item/ }), dosa.id);
+      expect(dialog.getByRole('radio', { name: 'Readymade' })).toBeChecked();
+      expect(dialog.getByRole('radio', { name: 'MRP' })).toBeEnabled();
+      // A Readymade item sold from a store: the store list comes up.
+      await user.click(dialog.getByRole('radio', { name: 'MRP' }));
+      expect(dialog.getByRole('combobox', { name: /^Store/ })).toBeInTheDocument();
+    });
+
+    it('asks for the item type, then for the store or kitchen', async () => {
+      organizationApi.listItems.mockReturnValue(page([dosa, chips, lassi]));
+      const { user } = renderScreen(<RestaurantMenusPageClient />);
+      const dialog = await openNew(user);
+      await user.selectOptions(dialog.getByRole('combobox', { name: /^Food item/ }), lassi.id);
+
+      await user.click(dialog.getByRole('button', { name: 'Add to menu' }));
+      expect(await dialog.findByText('Choose MRP, Readymade or Live.')).toBeInTheDocument();
+      await user.selectOptions(dialog.getByRole('combobox', { name: /^Food category/ }), snacks.id);
+
+      await user.click(dialog.getByRole('radio', { name: 'Live' }));
+      await user.click(dialog.getByRole('button', { name: 'Add to menu' }));
+      expect(await dialog.findByText('Select a kitchen.')).toBeInTheDocument();
+      expect(organizationApi.createRestaurantMenu).not.toHaveBeenCalled();
+    });
+
+    it('names the switch Available in QR', async () => {
+      const { user } = renderScreen(<RestaurantMenusPageClient />);
+      const dialog = await openNew(user);
+
+      expect(dialog.getByRole('switch', { name: 'Available in QR' })).toBeChecked();
+    });
+
+    it('fills in where an item already comes from, and sends the menu entry', async () => {
       const { user } = renderScreen(<RestaurantMenusPageClient />);
       const dialog = await openNew(user);
 
       await user.selectOptions(
         dialog.getByRole('combobox', { name: /^Food item/ }),
-        dialog.getByRole('option', { name: 'Potato Chips - Packaged · Main Store' }),
+        dialog.getByRole('option', { name: chips.itemName }),
       );
-      expect(dialog.getByLabelText('Store / Kitchen')).toHaveValue('Main Store (store)');
-      expect(dialog.getByLabelText('Food category')).toHaveValue('Packaged');
+      expect(dialog.getByRole('radio', { name: 'MRP' })).toBeChecked();
+      expect(dialog.getByRole('combobox', { name: /^Store/ })).toHaveValue(`s:${mainStore.id}`);
+      expect(dialog.getByLabelText(/^Food category/)).toHaveValue(packaged.id);
       await user.type(dialog.getByLabelText(/^Price/), '20');
       await user.type(dialog.getByLabelText(/^In-Room Price/), '25.5');
       await user.click(dialog.getByRole('button', { name: 'Add to menu' }));
@@ -307,15 +430,13 @@ describe('Restaurant menus', () => {
       });
     });
 
-    it('greys out an item the restaurant already sells under that category', async () => {
+    it('greys out the category the restaurant already sells the item under', async () => {
       const { user } = renderScreen(<RestaurantMenusPageClient />);
       const dialog = await openNew(user);
 
-      expect(
-        await dialog.findByRole('option', {
-          name: 'Masala Dosa - Snacks · Main Kitchen (already on menu)',
-        }),
-      ).toBeDisabled();
+      await user.selectOptions(dialog.getByRole('combobox', { name: /^Food item/ }), dosa.id);
+
+      expect(dialog.getByRole('option', { name: 'Snacks (already on menu)' })).toBeDisabled();
     });
 
     it('asks for the prices it is served at, and a whole time window', async () => {
@@ -323,7 +444,7 @@ describe('Restaurant menus', () => {
       const dialog = await openNew(user);
       await user.selectOptions(
         dialog.getByRole('combobox', { name: /^Food item/ }),
-        dialog.getByRole('option', { name: 'Potato Chips - Packaged · Main Store' }),
+        dialog.getByRole('option', { name: chips.itemName }),
       );
       await user.type(dialog.getByLabelText('Available from'), '09:00');
 
@@ -342,7 +463,7 @@ describe('Restaurant menus', () => {
       const dialog = await openNew(user);
       await user.selectOptions(
         dialog.getByRole('combobox', { name: /^Food item/ }),
-        dialog.getByRole('option', { name: 'Potato Chips - Packaged · Main Store' }),
+        dialog.getByRole('option', { name: chips.itemName }),
       );
       await user.type(dialog.getByLabelText(/^Price/), '20');
       await user.type(dialog.getByLabelText(/^In-Room Price/), '25');
@@ -368,7 +489,7 @@ describe('Restaurant menus', () => {
       const dialog = await openNew(user);
       await user.selectOptions(
         dialog.getByRole('combobox', { name: /^Food item/ }),
-        dialog.getByRole('option', { name: 'Potato Chips - Packaged · Main Store' }),
+        dialog.getByRole('option', { name: chips.itemName }),
       );
       await user.type(dialog.getByLabelText(/^Price/), '20');
       await user.type(dialog.getByLabelText(/^In-Room Price/), '25');
@@ -405,7 +526,7 @@ describe('Restaurant menus', () => {
       const dialog = await openNew(user);
       await user.selectOptions(
         dialog.getByRole('combobox', { name: /^Food item/ }),
-        dialog.getByRole('option', { name: 'Potato Chips - Packaged · Main Store' }),
+        dialog.getByRole('option', { name: chips.itemName }),
       );
 
       await user.click(dialog.getByRole('radio', { name: 'Counter only' }));
@@ -427,7 +548,7 @@ describe('Restaurant menus', () => {
 
       await user.selectOptions(
         dialog.getByRole('combobox', { name: /^Food item/ }),
-        dialog.getByRole('option', { name: 'Masala Dosa - Snacks · Main Kitchen' }),
+        dialog.getByRole('option', { name: dosa.itemName }),
       );
 
       expect(dialog.getByLabelText('Preparation Time (In Minutes)')).toHaveValue(12);
@@ -451,7 +572,7 @@ describe('Restaurant menus', () => {
 
       await user.selectOptions(
         dialog.getByRole('combobox', { name: /^Food item/ }),
-        dialog.getByRole('option', { name: 'Potato Chips - Packaged · Main Store' }),
+        dialog.getByRole('option', { name: chips.itemName }),
       );
       expect(dialog.getByLabelText(/^Price/)).toHaveValue(40);
       expect(dialog.getByLabelText(/^In-Room Price/)).toHaveValue(40);
@@ -484,6 +605,8 @@ describe('Restaurant menus', () => {
         expect.objectContaining({ availableTimes: ['19:00-22:00'] }),
       ),
     );
+    // Its type was not touched, so it is not sent.
+    expect(organizationApi.updateRestaurantMenu.mock.calls[0]![1]).not.toHaveProperty('itemType');
   });
 
   it('moves an item after another, which must then be picked', async () => {

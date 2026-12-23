@@ -149,7 +149,7 @@ describe('restaurant stock', () => {
     // Three days of 10 a day, less the 12 on hand.
     expect(within(waterRow).getByRole('link', { name: 'Send from store' })).toHaveAttribute(
       'href',
-      `/inventory/transfers/new?hospital=${ppg.id}&to=RESTAURANT%3Arest-1&items=item-1%3A18`,
+      `/inventory/transfers/new?hospital=${ppg.id}&destination=RESTAURANT%3Arest-1&items=item-1%3A18`,
     );
   });
 

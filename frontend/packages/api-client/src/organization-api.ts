@@ -66,6 +66,7 @@ import type {
   RestaurantOrder,
   Delivery,
   MachinePaymentState,
+  KitchenBoardFeed,
   RoomDeliveries,
   StewardMachine,
   OrderStep,
@@ -76,6 +77,8 @@ import type {
   QrMenu,
   QrOrderInput,
   QrOrderView,
+  MultiQrOrderInput,
+  MultiQrOrderView,
   KioskPaidOrderInput,
   AmendableBill,
   OrderAmendment,
@@ -90,6 +93,7 @@ import {
   type ApiResponse,
   type ImportRequest,
   type ImportResult,
+  type ListQuery,
 } from './http';
 import type {
   LocationStockLevels,
@@ -135,6 +139,9 @@ import type {
   HospitalListQuery,
   Kitchen,
   QrRoom,
+  QrMulti,
+  MultiRestaurantQr,
+  MultiRestaurantQrInput,
   QrTable,
   Room,
   RoomInput,
@@ -160,6 +167,19 @@ import type {
   PosDeviceListQuery,
   PosDeviceUserOption,
 } from './pos';
+
+/** The codes sent to Pine Labs to say how the guest pays (AllowedPaymentMode). */
+export interface PinelabsMode {
+  code: string;
+  name: string;
+}
+
+export interface PaymentCodes {
+  pinelabsCardCode: string;
+  /** Every payment method and its Pine Labs code, as edited (starts as the Pine Labs document). */
+  pinelabsModes: PinelabsMode[];
+  pinelabsUpiCode: string;
+}
 
 export function createOrganizationApi(options: ApiClientOptions) {
   const client = createApiClient(options);
@@ -437,6 +457,37 @@ export function createOrganizationApi(options: ApiClientOptions) {
         query: { key },
       });
     },
+    /** Public: a multi-restaurant QR: its restaurants, each with its ordering secret. */
+    getQrMulti(id: string) {
+      return client.request<ApiResponse<QrMulti>>(`/qr/multi/${id}`);
+    },
+    /** Public: dishes from several restaurants, paid once; an order per restaurant. */
+    /** Public: one order from a bed's QR across restaurants, paid once, delivered to the bed. */
+    createRoomQrOrder(roomId: string, body: MultiQrOrderInput) {
+      return client.request<ApiResponse<MultiQrOrderView>>(`/qr/rooms/${roomId}/orders`, {
+        body,
+        method: 'POST',
+      });
+    },
+    createMultiQrOrder(id: string, body: MultiQrOrderInput) {
+      return client.request<ApiResponse<MultiQrOrderView>>(`/qr/multi/${id}/orders`, {
+        body,
+        method: 'POST',
+      });
+    },
+    /** Public: where a multi-restaurant order stands; once paid, each restaurant's is billed. */
+    getMultiQrOrder(groupId: string, key: string) {
+      return client.request<ApiResponse<MultiQrOrderView>>(`/qr/multi-orders/${groupId}`, {
+        query: { key },
+      });
+    },
+    /** Public: the guest gives up on paying a multi-restaurant order. */
+    cancelMultiQrOrder(groupId: string, key: string) {
+      return client.request<ApiResponse<MultiQrOrderView>>(`/qr/multi-orders/${groupId}/cancel`, {
+        method: 'POST',
+        query: { key },
+      });
+    },
     /** Public: a billed QR order's tax invoice, for the guest who holds its key. */
     getQrOrderInvoice(id: string, key: string) {
       return client.request<ApiResponse<PosBill>>(`/qr/orders/${id}/invoice`, { query: { key } });
@@ -575,7 +626,9 @@ export function createOrganizationApi(options: ApiClientOptions) {
     },
     /** The beds of the counter's location (Rooms & tables), for a room order's bed. */
     listPosBeds(counterId: string) {
-      return client.request<ApiResponse<Array<{ id: string; roomName: string }>>>('/pos/beds', {
+      return client.request<
+        ApiResponse<Array<{ bedId?: string | null; id: string; roomName: string }>>
+      >('/pos/beds', {
         query: { counterId },
       });
     },
@@ -803,7 +856,7 @@ export function createOrganizationApi(options: ApiClientOptions) {
         { query },
       );
     },
-    /** The restaurant admin's reasons for a shift's differences; it then waits for approval. */
+    /** The Kitchen Supervisor's reasons for a shift's differences; it then waits for approval. */
     saveShiftReasons(shiftId: string, reasons: ShiftReasons) {
       return client.request<ApiResponse<ShiftReconciliation>>(
         `/pos/shift-reconciliations/${shiftId}/reasons`,
@@ -817,7 +870,7 @@ export function createOrganizationApi(options: ApiClientOptions) {
         { body: { comment: comment || undefined }, method: 'POST' },
       );
     },
-    /** A Supervisor sends a shift back to the restaurant admin, saying what to fix. */
+    /** A Supervisor sends a shift back to the Kitchen Supervisor, saying what to fix. */
     sendBackShift(shiftId: string, comment: string) {
       return client.request<ApiResponse<ShiftReconciliation>>(
         `/pos/shift-reconciliations/${shiftId}/send-back`,
@@ -833,6 +886,12 @@ export function createOrganizationApi(options: ApiClientOptions) {
       return client.request<ApiResponse<RestaurantOrder[]>>('/restaurant-orders', {
         query: { restaurantId },
       });
+    },
+    /** A kitchen's dishes on every order not yet handed over. */
+    getKitchenBoard(kitchenId: string) {
+      return client.request<ApiResponse<KitchenBoardFeed>>(
+        `/restaurant-orders/kitchen-board/${kitchenId}`,
+      );
     },
     /** Stewards (Delivery Operators) at a restaurant's location. */
     listOrderStewards(restaurantId: string) {
@@ -905,6 +964,31 @@ export function createOrganizationApi(options: ApiClientOptions) {
         method: 'POST',
       });
     },
+    /** Cancels a guest's new QR order and sends their money back; refunded false says why. */
+    rejectQrOrder(id: string) {
+      return client.request<ApiResponse<{ reason?: string; refunded: boolean }>>(
+        `/order-reports/orders/${id}/reject`,
+        { method: 'POST' },
+      );
+    },
+    delayRestaurantOrder(id: string, minutes: 5 | 10 | 15) {
+      return client.request<ApiResponse<RestaurantOrder>>(`/restaurant-orders/${id}/delay`, {
+        body: { minutes },
+        method: 'POST',
+      });
+    },
+    /** Cancels a QR or kiosk order and sends the money back; refunded false says why. */
+    cancelAndRefundOrder(id: string) {
+      return client.request<ApiResponse<{ reason?: string; refunded: boolean }>>(
+        `/order-reports/orders/${id}/cancel-refund`,
+        { method: 'POST' },
+      );
+    },
+    pickUpRestaurantOrder(id: string) {
+      return client.request<ApiResponse<RestaurantOrder>>(`/restaurant-orders/${id}/picked-up`, {
+        method: 'POST',
+      });
+    },
     setRestaurantOrderStatus(id: string, status: OrderStatus) {
       return client.request<ApiResponse<RestaurantOrder>>(`/restaurant-orders/${id}/status`, {
         body: { status },
@@ -913,6 +997,12 @@ export function createOrganizationApi(options: ApiClientOptions) {
     },
     getCounter(id: string) {
       return client.request<ApiResponse<Counter>>(`/counters/${id}`);
+    },
+    getPaymentCodes() {
+      return client.request<ApiResponse<PaymentCodes>>('/payment-codes');
+    },
+    savePaymentCodes(body: PaymentCodes) {
+      return client.request<ApiResponse<PaymentCodes>>('/payment-codes', { body, method: 'PUT' });
     },
     getPaymentMachine(id: string) {
       return client.request<ApiResponse<PaymentMachine>>(`/payment-machines/${id}`);
@@ -1024,6 +1114,23 @@ export function createOrganizationApi(options: ApiClientOptions) {
     },
     updateRoom(id: string, body: Partial<Omit<RoomInput, 'hospitalId'>>) {
       return client.request<ApiResponse<Room>>(`/rooms/${id}`, { body, method: 'PUT' });
+    },
+    listMultiRestaurantQrs(query?: ListQuery & { hospitalId?: string }) {
+      return client.request<ApiResponse<ApiList<MultiRestaurantQr>>>('/multi-restaurant-qrs', {
+        query,
+      });
+    },
+    createMultiRestaurantQr(body: MultiRestaurantQrInput) {
+      return client.request<ApiResponse<MultiRestaurantQr>>('/multi-restaurant-qrs', {
+        body,
+        method: 'POST',
+      });
+    },
+    updateMultiRestaurantQr(id: string, body: Partial<Omit<MultiRestaurantQrInput, 'hospitalId'>>) {
+      return client.request<ApiResponse<MultiRestaurantQr>>(`/multi-restaurant-qrs/${id}`, {
+        body,
+        method: 'PUT',
+      });
     },
     /** Public: a room's QR, the room and the restaurants that deliver to it. */
     getQrRoom(roomId: string) {

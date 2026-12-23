@@ -36,7 +36,6 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 const superAdminRole: AccessRole = {
   description: null,
   id: 'r-super',
-  isAddOn: false,
   isOperator: false,
   locationScope: 'ALL',
   name: 'Super Admin',
@@ -45,7 +44,6 @@ const superAdminRole: AccessRole = {
 const storeManager: AccessRole = {
   description: null,
   id: 'r-store',
-  isAddOn: false,
   isOperator: false,
   locationScope: 'MULTI',
   name: 'Store Manager',
@@ -55,7 +53,6 @@ const storeManager: AccessRole = {
 const kitchenOperator: AccessRole = {
   description: null,
   id: 'r-kitchen',
-  isAddOn: false,
   isOperator: true,
   locationScope: 'SINGLE',
   name: 'Kitchen Operator',
@@ -134,13 +131,13 @@ beforeEach(() => {
   at('/access');
   window.history.replaceState(null, '', '/access');
   atLocation(ppg);
-  signedIn(['USER_VIEW', 'USER_CREATE', 'USER_UPDATE'], ['Admin']);
+  signedIn(['USER_VIEW', 'USER_CREATE', 'USER_UPDATE'], ['Store Manager']);
   userApi.listRoles.mockReturnValue(page([superAdminRole, storeManager, kitchenOperator]));
   organizationApi.listHospitals.mockReturnValue(page([ppg as Hospital]));
   serve([asha, ravi, meena]);
 });
 
-describe('Admins', () => {
+describe('Users', () => {
   it('lists the users at the chosen location with their role, locations and status', async () => {
     renderScreen(<UsersRolesPageClient />);
 
@@ -152,7 +149,8 @@ describe('Admins', () => {
     expect(ashaRow.getByText('Patparganj')).toBeInTheDocument();
     expect(ashaRow.getByText('active')).toBeInTheDocument();
     expect(within(row('Ravi Super')).getByText('All locations')).toBeInTheDocument();
-    // No email: the mobile is shown under the name instead.
+    expect(ashaRow.getByText('9800000001')).toBeInTheDocument();
+    expect(within(row('Meena Das')).getByText('No email')).toBeInTheDocument();
     expect(within(row('Meena Das')).getByText('9800000003')).toBeInTheDocument();
     expect(within(row('Meena Das')).getByText('None assigned')).toBeInTheDocument();
     expect(within(row('Meena Das')).getByText('disabled')).toBeInTheDocument();
@@ -160,30 +158,48 @@ describe('Admins', () => {
     expect(ashaRow.getByText('17 Dec 2026')).toBeInTheDocument();
     expect(within(row('Meena Das')).getByText('Signed out')).toBeInTheDocument();
     expect(lastListQuery()).toMatchObject({
-      group: 'ADMINS',
       hospitalId: 'h-ppg',
       limit: 50,
       page: 1,
     });
-    expect(screen.getByRole('heading', { name: /^Admins/, level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Users/, level: 1 })).toBeInTheDocument();
   });
 
-  it('leaves operators to their own screen: no operator role in the filter or the form', async () => {
+  it('has everyone on one screen: operators beside the rest, in the filter and the form', async () => {
+    serve([
+      asha,
+      person({
+        hospitals: [
+          { id: 'h-ppg', name: 'Patparganj' },
+          { id: 'h-skt', name: 'Saket' },
+        ],
+        id: 'u-anu',
+        name: 'Anu Bala',
+        operatorHospitalId: 'h-skt',
+        roles: [storeManager, kitchenOperator],
+      }),
+    ]);
     const { user } = renderScreen(<UsersRolesPageClient />);
-    await screen.findByText('Asha Rao');
+    const anu = within(await screen.findByRole('row', { name: /Anu Bala/ }));
 
-    // Every count is of admins too.
+    // Every role they hold, and the one location they operate at.
+    expect(anu.getByText('Store Manager')).toBeInTheDocument();
+    expect(anu.getByText('Kitchen Operator')).toBeInTheDocument();
+    expect(anu.getByText('Patparganj, Saket')).toBeInTheDocument();
+    expect(anu.getByText('Operates at Saket')).toBeInTheDocument();
+
     for (const [query] of vi.mocked(userApi.listUsers).mock.calls) {
-      expect(query).toMatchObject({ group: 'ADMINS' });
+      expect(query).not.toHaveProperty('group');
     }
     await user.click(screen.getByRole('button', { name: 'Filters' }));
-    expect(screen.queryByRole('option', { name: 'Kitchen Operator' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'New admin' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: /^Role/ }), 'Kitchen Operator');
+    await waitFor(() => expect(lastListQuery()).toMatchObject({ page: 1, roleId: 'r-kitchen' }));
+    await user.click(screen.getByRole('button', { name: 'New user' }));
     expect(
-      within(screen.getByRole('dialog', { name: 'Add admin' })).queryByRole('option', {
+      within(screen.getByRole('dialog', { name: 'Add user' })).getByRole('checkbox', {
         name: 'Kitchen Operator',
       }),
-    ).toBeNull();
+    ).toBeInTheDocument();
   });
 
   it('says there are no users yet when the list is empty', async () => {
@@ -236,11 +252,11 @@ describe('Admins', () => {
   });
 
   it('offers no way to add or change a user to someone who may only view them', async () => {
-    signedIn(['USER_VIEW'], ['Admin']);
+    signedIn(['USER_VIEW'], ['Store Manager']);
     const { user } = renderScreen(<UsersRolesPageClient />);
     await screen.findByText('Asha Rao');
 
-    expect(screen.queryByRole('button', { name: 'New admin' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New user' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit Asha Rao' })).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Permissions for Asha Rao' }),
@@ -267,7 +283,7 @@ describe('Admins', () => {
 
       // A click on the row does not open them either.
       await user.click(raviRow.getByText('Ravi Super'));
-      expect(screen.queryByRole('dialog', { name: 'Edit admin' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Edit user' })).not.toBeInTheDocument();
     });
 
     it('leaves everyone else editable', async () => {
@@ -276,23 +292,18 @@ describe('Admins', () => {
 
       await user.click(within(row('Asha Rao')).getByRole('button', { name: 'Edit Asha Rao' }));
 
-      expect(screen.getByRole('dialog', { name: 'Edit admin' })).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Edit user' })).toBeInTheDocument();
     });
 
     it('does not offer the Super Admin role to a new user', async () => {
       const { user } = renderScreen(<UsersRolesPageClient />);
       await screen.findByText('Asha Rao');
 
-      await user.click(screen.getByRole('button', { name: 'New admin' }));
+      await user.click(screen.getByRole('button', { name: 'New user' }));
 
-      const roleBox = within(screen.getByRole('dialog', { name: 'Add admin' })).getByRole(
-        'combobox',
-        { name: /^Role/ },
-      );
-      const offered = within(roleBox)
-        .getAllByRole('option')
-        .map((option) => option.textContent);
-      expect(offered).toEqual(['Select a role', 'Store Manager']);
+      const dialog = within(screen.getByRole('dialog', { name: 'Add user' }));
+      expect(dialog.getByRole('checkbox', { name: 'Store Manager' })).toBeInTheDocument();
+      expect(dialog.queryByRole('checkbox', { name: 'Super Admin' })).toBeNull();
     });
 
     it('selects all users except Super Admins', async () => {
@@ -317,9 +328,8 @@ describe('Admins', () => {
 
       await user.click(within(row('Ravi Super')).getByRole('button', { name: 'Edit Ravi Super' }));
 
-      const dialog = within(screen.getByRole('dialog', { name: 'Edit admin' }));
-      expect(dialog.getByRole('combobox', { name: /^Role/ })).toHaveDisplayValue('Super Admin');
-      expect(dialog.getByRole('option', { name: 'Super Admin' })).toBeInTheDocument();
+      const dialog = within(screen.getByRole('dialog', { name: 'Edit user' }));
+      expect(dialog.getByRole('checkbox', { name: 'Super Admin' })).toBeChecked();
     });
   });
 

@@ -12,6 +12,7 @@ import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { DataTable } from '@/components/data-table';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import { CsvImportExport, fetchAllPages } from '@/components/csv-import-export';
+import { QrZipButton } from '@/components/qr-zip-button';
 import { DateTimeCell, RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
 import {
   FilterField,
@@ -55,6 +56,7 @@ import { Field, Input, Panel, Select } from '@/components/ui';
 import { FilterSelect, Modal, SavedViewTabs } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi, publicOrganizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
+import { roomLabel } from '@/lib/room-label';
 import {
   useOnScopeChange,
   useUrlNumberParam,
@@ -103,6 +105,9 @@ export function RoomsPageClient() {
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   // The room being edited; 'new' while adding one.
   const [editing, setEditing] = useState<Room | 'new' | null>(null);
+  // The Bed ID box while typed in; null: the room's own (blank for a new one).
+  const [bedDraft, setBedDraft] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [qrRoom, setQrRoom] = useState<Room | null>(null);
   const [addingTables, setAddingTables] = useState(false);
   // A new table's restaurant, as picked in its form; blank keeps the default below.
@@ -181,10 +186,14 @@ export function RoomsPageClient() {
         ? organizationApi.createRoom({
             hospitalId: scopedHospitalId ?? '',
             isActive,
-            ...(tables ? { restaurantId: newTableRestaurantId } : {}),
+            ...(tables ? { restaurantId: newTableRestaurantId } : { bedId: bedValue }),
             roomName: name,
           })
-        : organizationApi.updateRoom((editing as Room).id, { isActive, roomName: name }),
+        : organizationApi.updateRoom((editing as Room).id, {
+            isActive,
+            ...(tables ? {} : { bedId: bedValue }),
+            roomName: name,
+          }),
     onError(error) {
       showToast({
         description: getApiErrorMessage(error),
@@ -198,7 +207,7 @@ export function RoomsPageClient() {
         recordId: response.data.id,
         title:
           editing === 'new'
-            ? `${response.data.roomName} added`
+            ? `${roomLabel(response.data)} added`
             : tables
               ? 'Table updated'
               : 'Room updated',
@@ -210,6 +219,7 @@ export function RoomsPageClient() {
 
   function closeEditor() {
     setEditing(null);
+    setBedDraft(null);
     setPickedRestaurantId('');
     setRestaurantMissing(false);
   }
@@ -250,7 +260,7 @@ export function RoomsPageClient() {
     const confirmed = await confirmStatusChange(confirm, {
       activate: isActive,
       effect: `Its QR stops taking orders while the ${noun} is inactive.`,
-      name: room.roomName,
+      name: roomLabel(room),
     });
 
     if (!confirmed) return;
@@ -267,6 +277,21 @@ export function RoomsPageClient() {
   const items = roomsQuery.data?.items ?? [];
   const meta = roomsQuery.data?.meta ?? { limit, page, total: 0, totalPages: 1 };
   const hasFilters = Boolean(searchInput || activeFilter);
+  const bedValue = bedDraft ?? (editing && editing !== 'new' ? (editing.bedId ?? '') : '');
+  // Ticked on this page: their QR codes download together.
+  const checkedRooms = items.filter((room) => checked.has(room.id));
+
+  async function roomCodes(rooms: Room[]) {
+    const origin = await fetchQrOrigin();
+    const orderUrl = tables ? tableOrderUrl : roomOrderUrl;
+
+    return rooms.map((room) => ({
+      subtitle: room.restaurant?.restaurantName ?? getLocationDisplayName(room.hospital),
+      title: roomLabel(room),
+      url: orderUrl(origin, room.id),
+    }));
+  }
+
   const editingRecord =
     editing === 'new'
       ? newRoom
@@ -288,6 +313,16 @@ export function RoomsPageClient() {
         count={stats?.all}
         action={
           <>
+            <QrZipButton
+              all={() =>
+                fetchAllPages((qrPage) =>
+                  organizationApi.listRooms({ ...listQuery, limit: 100, page: qrPage }),
+                )
+              }
+              codes={roomCodes}
+              ticked={checkedRooms}
+              zipName={tables ? 'table-qr-codes' : 'room-qr-codes'}
+            />
             <CsvImportExport
               columns={tables ? tableColumns : roomColumns}
               exportRows={async () => {
@@ -426,7 +461,7 @@ export function RoomsPageClient() {
                 <span className="flex min-w-0 items-center gap-3">
                   <RecordAvatar name={room.roomName} />
                   <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className={cn('truncate', tableStyles.title)}>{room.roomName}</span>
+                    <span className={cn('truncate', tableStyles.title)}>{roomLabel(room)}</span>
                     <span className={cn('truncate', tableStyles.code)}>{room.roomCode}</span>
                   </span>
                 </span>
@@ -478,7 +513,7 @@ export function RoomsPageClient() {
                 <span className="flex justify-end gap-1">
                   <RowAction
                     icon={QrCode}
-                    label={`QR code for ${room.roomName}`}
+                    label={`QR code for ${roomLabel(room)}`}
                     onClick={(event) => {
                       event.stopPropagation();
                       setQrRoom(room);
@@ -487,7 +522,7 @@ export function RoomsPageClient() {
                   {canEdit ? (
                     <RowAction
                       icon={Pencil}
-                      label={`Edit ${room.roomName}`}
+                      label={`Edit ${roomLabel(room)}`}
                       onClick={(event) => {
                         event.stopPropagation();
                         setEditing(room);
@@ -514,6 +549,12 @@ export function RoomsPageClient() {
           )}
           rowKey={(room) => room.id}
           rows={items}
+          selection={{
+            checked,
+            label: (room) => roomLabel(room),
+            noun: tables ? 'tables' : 'rooms',
+            onChange: setChecked,
+          }}
           sort={{
             by: sortBy,
             onChange: (field, order) => {
@@ -545,7 +586,7 @@ export function RoomsPageClient() {
                   .join(' · ')
               : ''
         }
-        nameLabel={tables ? 'Table' : 'Room or bed'}
+        nameLabel={tables ? 'Table' : 'Room no.'}
         onClose={closeEditor}
         onSave={(values) => {
           if (editing === 'new' && tables && !newTableRestaurantId) {
@@ -569,6 +610,17 @@ export function RoomsPageClient() {
             value={newTableRestaurantId}
           />
         ) : null}
+        {tables ? null : (
+          <Field label="Bed ID" name="room-bed-id">
+            <Input
+              id="room-bed-id"
+              maxLength={50}
+              onChange={(event) => setBedDraft(event.target.value)}
+              placeholder="Blank for the whole room"
+              value={bedValue}
+            />
+          </Field>
+        )}
       </EditMasterDialog>
       <RoomQrDialog onClose={() => setQrRoom(null)} room={qrRoom} />
       {scopedHospitalId ? (
@@ -800,13 +852,15 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
     style.textContent =
       'body{align-items:center;display:flex;flex-direction:column;font-family:Arial,sans-serif;justify-content:center;min-height:90vh;text-align:center}img{height:72mm;width:72mm}h1{font-size:24pt;margin:12px 0 4px}p{font-size:12pt}';
     const heading = doc.createElement('h1');
-    heading.textContent = restaurantList ? `${restaurantList} · ${room.roomName}` : room.roomName;
+    heading.textContent = restaurantList
+      ? `${restaurantList} · ${roomLabel(room)}`
+      : roomLabel(room);
     const picture = doc.createElement('img');
-    picture.alt = `QR code for ${room.roomName}`;
+    picture.alt = `QR code for ${roomLabel(room)}`;
     picture.src = image;
     const note = doc.createElement('p');
     note.textContent = table ? 'Scan to order at this table' : 'Scan to order food to this room';
-    doc.title = `${room.roomName} QR`;
+    doc.title = `${roomLabel(room)} QR`;
     doc.body.replaceChildren(style, heading, picture, note);
     void picture.decode().then(() => {
       printWindow.focus();
@@ -826,7 +880,7 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
       onClose={onClose}
       open={room !== null}
       side
-      title={room ? `${room.roomName} · ${room.roomCode}` : 'Room QR'}
+      title={room ? `${roomLabel(room)} · ${room.roomCode}` : 'Room QR'}
     >
       <div className="grid gap-4 text-sm">
         {table && !table.atTableDining ? (
@@ -849,7 +903,7 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
         ) : null}
         {image ? (
           <Image
-            alt={`QR code for ${room?.roomName ?? 'room'}`}
+            alt={`QR code for ${room ? roomLabel(room) : 'room'}`}
             className="mx-auto h-56 w-56 rounded-card bg-white object-contain"
             height={512}
             src={image}

@@ -104,7 +104,7 @@ describe('Create Restaurant', () => {
       'Balaji Medical and Diagnostic Research Centre',
     );
     expect(screen.getByLabelText('GST Number')).toHaveValue('07AABCB1234A1Z5');
-    expect(screen.getByLabelText('Registered in GST')).toBeChecked();
+    expect(screen.queryByLabelText('Registered in GST')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create Restaurant' })).toBeDisabled();
     expect(screen.getByText('Restaurant name is required.')).toBeInTheDocument();
   });
@@ -164,6 +164,24 @@ describe('Create Restaurant', () => {
     expect(screen.getByText('Choose a JPG, PNG, or WEBP image.')).toBeInTheDocument();
   });
 
+  it('opens a chosen photo in its frame to place it before it is used', async () => {
+    const { user } = renderScreen(<RestaurantCreatePageClient />);
+
+    fireEvent.change(screen.getByLabelText('Cover upload'), {
+      target: { files: [new File(['png'], 'front.png', { type: 'image/png' })] },
+    });
+
+    const frame = screen.getByRole('dialog', { name: 'Place the cover photo' });
+    expect(frame).toHaveTextContent('Drag to place');
+    expect(screen.getByRole('slider', { name: 'Zoom' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use photo' })).toBeInTheDocument();
+
+    // Cancel keeps nothing.
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Place the cover photo' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Cover upload preview')).not.toBeInTheDocument();
+  });
+
   it('shows why the API refused the restaurant', async () => {
     api.createRestaurant.mockRejectedValue(new Error('Restaurant name already exists'));
     const { user } = renderScreen(<RestaurantCreatePageClient />);
@@ -192,6 +210,10 @@ describe('Edit restaurant', () => {
     // Saved on their own, from their panels.
     expect(screen.getByRole('button', { name: /Staff discount/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Shift settings/ })).toBeInTheDocument();
+    // A saved photo can be placed again.
+    await user.click(screen.getByRole('button', { name: 'Adjust thumbnail' }));
+    expect(screen.getByRole('dialog', { name: 'Place the thumbnail' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
     await user.clear(screen.getByLabelText('Email'));
     await user.click(screen.getByRole('button', { name: 'Save changes' }));

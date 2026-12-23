@@ -14,9 +14,7 @@ export type LocationScope = 'ALL' | 'MULTI' | 'SINGLE';
 export interface AccessRole {
   description: string | null;
   id: string;
-  /** Restaurant/POS, Delivery or Kitchen Operator: may be held beside one other role. */
-  isAddOn: boolean;
-  /** One of the fixed operator roles: its users are on Operators, everyone else on Admins. */
+  /** POS, Kitchen or Delivery Operator: a user holds at most one of these. */
   isOperator: boolean;
   /** ALL = every location, MULTI = the assigned locations, SINGLE = exactly one. */
   locationScope: LocationScope;
@@ -47,8 +45,9 @@ export interface AccessUser {
   locationScope: LocationScope | null;
   mobile: string;
   name: string;
-  /** With an operator role beside an admin role: the one location they operate at. */
+  /** With an operator role beside another role: the one location they operate at. */
   operatorHospitalId: string | null;
+  /** The widest location scope first, the operator role last. */
   roles: AccessRole[];
   status: UserStatus;
   updatedAt: string;
@@ -63,14 +62,13 @@ export interface AccessUserInput {
   /** Sign-in codes go here (or to the mobile). */
   email: string;
   employeeCode: string;
-  /** Locations this user may operate in; count must match the role's locationScope. */
+  /** Locations this user may operate in; count must match the widest role's locationScope. */
   hospitalIds?: string[];
   mobile: string;
   name: string;
-  roleId: string;
-  /** An isAddOn role held beside roleId; null removes it, left out keeps it. */
-  operatorRoleId?: string | null;
-  /** With operatorRoleId beside an admin role: the one location they operate at (one of theirs). */
+  /** Every role they hold, at most one of them an operator role (isOperator). */
+  roleIds: string[];
+  /** With an operator role beside another: the one location they operate at (one of theirs). */
   operatorHospitalId?: string | null;
   status?: UserStatus;
 }
@@ -105,8 +103,6 @@ export interface MyAccess {
 }
 
 export interface AccessUserListQuery extends ListQuery {
-  /** OPERATORS: whose main role (roles[0]) is an operator role (isOperator); ADMINS: everyone else. */
-  group?: 'ADMINS' | 'OPERATORS';
   /** Only users working at this location (default or assigned). */
   hospitalId?: string;
   roleId?: string;
