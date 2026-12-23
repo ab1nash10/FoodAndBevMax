@@ -17,6 +17,7 @@ export {
 } from './change-feed';
 export type { ChangeRelayOptions } from './change-feed';
 export { AuditLoggerService } from './audit-logger.service';
+export { encryptionKey, openField, SEALED_PREFIX, sealField } from './field-seal';
 export type { AuditLogEvent } from './audit-logger.service';
 export {
   correlationIdMiddleware,

@@ -56,6 +56,9 @@ const serviceEnvSchema = z
     MAIL_CLIENT_SECRET: z.string().optional(),
     MAIL_SENDER: z.string().optional(),
     MAIL_TENANT_ID: z.string().optional(),
+    // OTP desk (auth-service): who may read waiting sign-in codes when SMS/mail is down, as
+    // email:hash pairs, comma-separated; hash from scripts/otp-desk-password.mjs. Unset = no desk.
+    OTP_DESK_ACCOUNTS: z.string().optional(),
     OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
     // Online UPI (organization-service): each location's own Razorpay or PayU keys, saved on the
     // location; the server holds none (2026-12-16). PayU also needs an email it puts on its links

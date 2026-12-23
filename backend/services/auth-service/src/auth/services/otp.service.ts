@@ -7,6 +7,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { openField, sealField } from '@aahar/auth';
 import { logger, maskPhone } from '@aahar/logging';
 import { ConfigService } from '@nestjs/config';
 import { RedisService } from '../../common/redis/redis.service';
@@ -117,6 +118,12 @@ export class OtpService {
     const ttlSeconds = this.config.get<number>('OTP_TTL_SECONDS') ?? 300;
 
     await this.redis.setWithExpiry(this.getOtpKey(target), this.hashCode(target, otp), ttlSeconds);
+    // For the OTP desk (2026-12-23): the code itself, sealed, gone with the code it belongs to.
+    await this.redis.setWithExpiry(
+      this.getDeskKey(target),
+      JSON.stringify({ code: sealField(otp), expiresAt: Date.now() + ttlSeconds * 1000 }),
+      ttlSeconds,
+    );
     await this.redis.delete(this.getAttemptsKey(target));
 
     if (this.canDeliver(target)) {
@@ -125,14 +132,21 @@ export class OtpService {
           ? this.sms.sendOtp(target.value, otp)
           : this.mail.sendOtp(target.value, otp, Math.round(ttlSeconds / 60)));
       } catch (error) {
-        // Nothing was delivered: drop the code and the cooldown so the user can retry at once.
-        await this.redis.delete(this.getOtpKey(target));
+        // Nothing was delivered: the cooldown goes so the user can retry at once, but the code
+        // stays for the OTP desk to read out while the sender is down (the user, 2026-12-23).
         await this.redis.delete(this.getCooldownKey(target));
         throw error;
       }
     }
 
-    // Never the code itself (with ALLOW_DEV_OTP in development the fixed OTP 000000 signs in).
+    // Local development (NODE_ENV=development and ALLOW_DEV_OTP=true) prints the code in the
+    // terminal (the user, 2026-12-23); anywhere else it is never logged. In the message, not a
+    // field: the logger redacts a field named otp.
+    if (this.devOtpAllowed()) {
+      const who = target.channel === 'mobile' ? maskPhone(target.value) : target.value;
+      logger.warn(`Sign-in code for ${who}: ${otp}`);
+    }
+
     logger.debug(
       {
         channel: target.channel,
@@ -190,6 +204,7 @@ export class OtpService {
     }
 
     await this.redis.delete(this.getAttemptsKey(target));
+    await this.redis.delete(this.getDeskKey(target));
     await this.redis.delete(dailyKey);
 
     return target;
@@ -198,6 +213,7 @@ export class OtpService {
   // The fifth miss burns the code; a new one has to be sent.
   private async burnCode(target: OtpTarget, attempts: number): Promise<void> {
     await this.redis.delete(this.getOtpKey(target));
+    await this.redis.delete(this.getDeskKey(target));
     await this.redis.delete(this.getAttemptsKey(target));
     logger.warn(
       {
@@ -217,6 +233,22 @@ export class OtpService {
     return createHmac('sha256', this.config.getOrThrow<string>('JWT_ACCESS_SECRET'))
       .update(`otp:${target.channel}:${target.value}:${code}`)
       .digest('hex');
+  }
+
+  /** The live code for the OTP desk, or null once it is used, burnt or expired. */
+  async readCode(target: OtpTarget): Promise<{ code: string; expiresAt: number } | null> {
+    const [stored, hash] = await Promise.all([
+      this.redis.get(this.getDeskKey(target)),
+      this.redis.get(this.getOtpKey(target)),
+    ]);
+    if (!stored || !hash) return null;
+
+    const { code, expiresAt } = JSON.parse(stored) as { code: string; expiresAt: number };
+    return { code: openField(code) ?? '', expiresAt };
+  }
+
+  private getDeskKey(target: OtpTarget): string {
+    return `auth:otp-desk:${target.channel}:${target.value}`;
   }
 
   private getCooldownKey(target: OtpTarget): string {

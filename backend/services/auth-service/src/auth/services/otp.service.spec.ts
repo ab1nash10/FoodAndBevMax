@@ -329,13 +329,33 @@ test('without a configured channel only development with ALLOW_DEV_OTP may sign 
   assert.ok(await service.verify({ mobile: mobile.value, otp: '000000' }));
 });
 
-test('the code is never written to the log, in any environment', async () => {
-  for (const NODE_ENV of ['development', 'production']) {
+test('local development with ALLOW_DEV_OTP prints the code in the terminal (the user, 2026-12-23)', async () => {
+  const lines: unknown[] = [];
+  for (const level of ['debug', 'info', 'warn', 'error'] as const) {
+    vi.spyOn(logger, level).mockImplementation((...args: unknown[]) => void lines.push(args));
+  }
+  const { service, smsSent } = otpService({ ALLOW_DEV_OTP: 'true', NODE_ENV: 'development' });
+
+  await service.send({ channel: 'mobile', value: '9876543210' });
+
+  const otp = smsSent[0]?.otp ?? '';
+  assert.match(JSON.stringify(lines), new RegExp(`Sign-in code for \\*+3210: ${otp}`));
+  assert.ok(!JSON.stringify(lines).includes('9876543210'), 'logged the full number');
+  vi.restoreAllMocks();
+});
+
+test('anywhere else the code is never written to the log', async () => {
+  for (const env of [
+    { NODE_ENV: 'development' },
+    { ALLOW_DEV_OTP: 'true', NODE_ENV: 'production' },
+    { NODE_ENV: 'production' },
+  ]) {
+    const NODE_ENV = `${env.NODE_ENV}${'ALLOW_DEV_OTP' in env ? ' + ALLOW_DEV_OTP' : ''}`;
     const lines: unknown[] = [];
     for (const level of ['debug', 'info', 'warn', 'error'] as const) {
       vi.spyOn(logger, level).mockImplementation((...args: unknown[]) => void lines.push(args));
     }
-    const { service, smsSent } = otpService({ NODE_ENV });
+    const { service, smsSent } = otpService(env);
 
     await service.send({ channel: 'mobile', value: '9876543210' });
 
@@ -365,16 +385,47 @@ test('one number may ask for a new code only every 30 seconds', async () => {
   await service.claimSendSlot(target);
 });
 
-test('a failed delivery drops the code and the cooldown, so the user can retry at once', async () => {
-  const { entries, service, sms } = otpService();
+test('a failed delivery keeps the code for the OTP desk and drops the cooldown, so the user can retry at once', async () => {
+  const { service, sms } = otpService();
   const target = { channel: 'mobile', value: '9876543210' } as const;
   sms.sendOtp.mockRejectedValueOnce(new ServiceUnavailableException('gateway down'));
 
   await service.claimSendSlot(target);
   await assert.rejects(service.send(target), ServiceUnavailableException);
 
-  assert.equal(entries.has('auth:otp:mobile:9876543210'), false);
+  // Read out by the OTP desk, it still signs the user in.
+  const kept = await service.readCode(target);
+  assert.match(kept?.code ?? '', /^\d{6}$/);
   await service.claimSendSlot(target);
+  assert.ok(await service.verify({ mobile: target.value, otp: kept!.code }));
+});
+
+test('the OTP desk reads a live code, sealed at rest, until it is used or expires', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.stubEnv('FIELD_ENCRYPTION_KEY', Buffer.alloc(32, 7).toString('base64'));
+  const { entries, service, smsSent } = otpService();
+  const target = { channel: 'mobile', value: '9876543210' } as const;
+
+  await service.send(target);
+  const otp = smsSent[0]!.otp;
+  const read = await service.readCode(target);
+  assert.equal(read?.code, otp);
+  assert.ok(read.expiresAt > Date.now());
+  assert.ok(
+    ![...entries.values()].some((entry) => entry.value.includes(otp)),
+    'code stored in plain text',
+  );
+
+  // Used: gone.
+  await service.verify({ mobile: target.value, otp });
+  assert.equal(await service.readCode(target), null);
+
+  // Expired: gone.
+  await service.send(target);
+  vi.advanceTimersByTime(301_000);
+  assert.equal(await service.readCode(target), null);
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
 });
 
 const tooMany = (error: unknown) => error instanceof HttpException && error.getStatus() === 429;

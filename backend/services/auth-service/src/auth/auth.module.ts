@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { CommonModule } from '../common/common.module';
+import { OtpDeskController } from '../otp-desk/otp-desk.controller';
+import { OtpDeskService } from '../otp-desk/otp-desk.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { MailService } from './services/mail.service';
@@ -12,7 +14,7 @@ import { TokenService } from './services/token.service';
 type JwtExpiresIn = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd' | 'w' | 'y'}`;
 
 @Module({
-  controllers: [AuthController],
+  controllers: [AuthController, OtpDeskController],
   imports: [
     CommonModule,
     JwtModule.registerAsync({
@@ -26,6 +28,6 @@ type JwtExpiresIn = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd' | 'w' | 'y
       }),
     }),
   ],
-  providers: [AuthService, MailService, OtpService, SmsService, TokenService],
+  providers: [AuthService, MailService, OtpDeskService, OtpService, SmsService, TokenService],
 })
 export class AuthModule {}
