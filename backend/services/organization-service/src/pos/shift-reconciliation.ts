@@ -5,8 +5,8 @@ import { roundMoney } from './shifts';
  * A closed shift's money check (payment reconciliation, the user's rules of 2026-11-26): what the
  * shift's bills say against what was received, per payment mode. Cash received is the cash
  * counted when the shift ended; UPI and card received are the payments a gateway (Razorpay,
- * PayU, Pine Labs) confirmed. Each difference needs the restaurant admin's reason, and every
- * shift, matched or not, then waits for a Supervisor's approval.
+ * PayU, Pine Labs) confirmed. Each difference needs the Kitchen Supervisor's reason, and every
+ * shift, matched or not, then waits for a Super Admin's approval.
  */
 
 /** A difference that needs a reason: one per payment mode at most. */
@@ -97,7 +97,7 @@ export interface Check {
   kind: CheckKind;
   /** UPI/card payments a gateway confirmed with no bill made. */
   payments: Array<{ amount: number; id: string; paidAt: Date | null; reference: string | null }>;
-  /** The reasons the restaurant admin may pick from. */
+  /** The reasons the Kitchen Supervisor may pick from. */
   reasons: string[];
 }
 

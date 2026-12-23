@@ -3,6 +3,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestj
 import { ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import {
+  CreateMultiQrOrderDto,
   CreateQrOrderDto,
   QrGuestDto,
   QrGuestOtpDto,
@@ -36,6 +37,18 @@ export class QrOrdersController {
     return ok(await this.qr.room(roomId));
   }
 
+  @Post('rooms/:roomId/orders')
+  @Public()
+  @Throttle(sharedAddressLimit)
+  @ApiOperation({ summary: "Order from a room's restaurants, paid once; delivered to the bed" })
+  @ApiOkResponse({ description: 'Orders placed, awaiting payment.' })
+  async createRoomOrder(
+    @Param('roomId', ParseUUIDPipe) roomId: string,
+    @Body() body: CreateMultiQrOrderDto,
+  ) {
+    return ok(await this.qr.createRoomOrder(roomId, body));
+  }
+
   @Get('tables/:tableId')
   @Public()
   @Throttle(sharedAddressLimit)
@@ -43,6 +56,50 @@ export class QrOrdersController {
   @ApiOkResponse({ description: 'Table returned.' })
   async table(@Param('tableId', ParseUUIDPipe) tableId: string) {
     return ok(await this.qr.table(tableId));
+  }
+
+  @Get('multi/:id')
+  @Public()
+  @Throttle(sharedAddressLimit)
+  @ApiOperation({
+    summary: 'A multi-restaurant QR: its restaurants, each with its ordering secret',
+  })
+  @ApiOkResponse({ description: 'Returned.' })
+  async multi(@Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.qr.multi(id));
+  }
+
+  @Post('multi/:id/orders')
+  @Public()
+  @Throttle(sharedAddressLimit)
+  @ApiOperation({ summary: 'Order from several restaurants, paid once; picked up at each' })
+  @ApiOkResponse({ description: 'Orders placed, awaiting payment.' })
+  async createMulti(@Param('id', ParseUUIDPipe) id: string, @Body() body: CreateMultiQrOrderDto) {
+    return ok(await this.qr.createMultiOrder(id, body));
+  }
+
+  @Get('multi-orders/:groupId')
+  @Public()
+  @Throttle(sharedAddressLimit)
+  @ApiOperation({ summary: 'Where a multi-restaurant order stands; once paid, each is billed' })
+  @ApiOkResponse({ description: 'Orders returned.' })
+  async groupStatus(
+    @Param('groupId', ParseUUIDPipe) groupId: string,
+    @Query() query: QrOrderStatusQueryDto,
+  ) {
+    return ok(await this.qr.groupStatus(groupId, query.key));
+  }
+
+  @Post('multi-orders/:groupId/cancel')
+  @Public()
+  @Throttle(sharedAddressLimit)
+  @ApiOperation({ summary: 'The guest gives up on paying a multi-restaurant order' })
+  @ApiOkResponse({ description: 'Orders returned.' })
+  async groupCancel(
+    @Param('groupId', ParseUUIDPipe) groupId: string,
+    @Query() query: QrOrderStatusQueryDto,
+  ) {
+    return ok(await this.qr.groupCancel(groupId, query.key));
   }
 
   @Get(':restaurantId/menu')

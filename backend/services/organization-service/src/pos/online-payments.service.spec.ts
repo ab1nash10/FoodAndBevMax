@@ -98,6 +98,7 @@ function serviceWith(grandTotal = 105, settings = config, machines: Machine[] = 
     counter: {
       findFirst: () => ({ posDeviceId: 'pos-device-1' }),
     },
+    paymentCodeSetting: { findUnique: () => Promise.resolve(null) },
     paymentMachine: {
       findMany: ({ where }: { where: { id?: string; posDeviceId?: string } }) =>
         machines.filter(
@@ -134,9 +135,12 @@ function serviceWith(grandTotal = 105, settings = config, machines: Machine[] = 
         where,
       }: {
         data: Partial<OnlinePayment>;
-        where: { id: string; status: string };
+        where: Record<string, unknown>;
       }) => {
-        const matched = payments.filter((p) => p.id === where.id && p.status === where.status);
+        // id and status, or (a split payment's parts) provider, providerRef and status.
+        const matched = payments.filter((p) =>
+          Object.entries(where).every(([key, value]) => p[key as keyof OnlinePayment] === value),
+        );
         matched.forEach((payment) => Object.assign(payment, data));
         return { count: matched.length };
       },
@@ -151,8 +155,16 @@ function serviceWith(grandTotal = 105, settings = config, machines: Machine[] = 
       collected.push({ dto, id });
       return Promise.resolve({});
     },
-    findCounter: () => Promise.resolve(counter),
-    quoteBill: () => Promise.resolve({ held: [], totals: { grandTotal } }),
+    // counter-2: another restaurant's counter at the same location, its bill ₹50.
+    findCounter: (id = counter.id) =>
+      Promise.resolve(
+        id === 'counter-3' ? { ...counter, hospitalId: 'hospital-2', id } : { ...counter, id },
+      ),
+    quoteBill: (at: { id: string }) =>
+      Promise.resolve({
+        held: [],
+        totals: { grandTotal: at.id === 'counter-1' ? grandTotal : 50 },
+      }),
   };
   const audits: string[] = [];
   const auditLog = {
@@ -279,6 +291,53 @@ test('a pending payment settles from the provider, once, as paid or expired', as
   assert.equal((await service.check(second.id)).status, 'EXPIRED');
 
   await assert.rejects(service.check('missing'), NotFoundException);
+});
+
+test('one payment for several restaurants: one link for the total, a part per counter, paid together', async () => {
+  link = { status: 'created' };
+  urls.length = 0;
+  const { payments, service } = serviceWith(105);
+  const parts = await service.startGroup(
+    [
+      { channel: 'COUNTER', counterId: 'counter-1', lines: dto.lines },
+      { channel: 'COUNTER', counterId: 'counter-2', lines: dto.lines },
+    ],
+    { customerMobile: '9876543210', customerName: 'Asha', provider: 'RAZORPAY' },
+  );
+
+  // One link, for ₹155: each part keeps its own counter and amount, on the same link.
+  assert.equal(urls.filter((url) => url.endsWith('/payment_links')).length, 1);
+  assert.deepEqual(
+    parts.map((part) => [part.counterId, part.amount, part.providerRef]),
+    [
+      ['counter-1', 105, 'plink_1'],
+      ['counter-2', 50, 'plink_1'],
+    ],
+  );
+
+  // Paid once, both parts are paid.
+  link = { payments: [{ payment_id: 'pay_9' }], status: 'paid' };
+  assert.equal((await service.check(parts[0]!.id)).status, 'PAID');
+  assert.deepEqual(
+    payments.map((payment) => [payment.status, payment.paidReference]),
+    [
+      ['PAID', 'pay_9'],
+      ['PAID', 'pay_9'],
+    ],
+  );
+  link = { status: 'created' };
+
+  // Restaurants at two locations cannot share one payment: each location has its own gateway.
+  await assert.rejects(
+    service.startGroup(
+      [
+        { channel: 'COUNTER', counterId: 'counter-1', lines: dto.lines },
+        { channel: 'COUNTER', counterId: 'counter-3', lines: dto.lines },
+      ],
+      { provider: 'RAZORPAY' },
+    ),
+    (error: unknown) => error instanceof BadRequestException,
+  );
 });
 
 test('cancelling lets an unpaid link go, but one paid meanwhile comes back paid', async () => {
@@ -456,7 +515,7 @@ test('the server cancels a till payment still waiting 30 s past its 3 minutes; o
       id,
       paidReference: null,
       provider: 'RAZORPAY',
-      providerRef: 'plink_1',
+      providerRef: `plink_${id}`,
       status: 'PENDING',
     } as unknown as OnlinePayment);
     return payments.at(-1)!;

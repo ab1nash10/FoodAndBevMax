@@ -413,10 +413,10 @@ test('a room QR lists only the restaurants that deliver to rooms, with the locat
   assert.equal(room.roomName, 'PG-ECO-06 (EWS)');
 });
 
-// Only what a guest can order now is listed (the user, 2026-12-12; QR only, the till lists the
-// rest): sold out (a Readymade or MRP item the QR counter has none of), switched off and outside
-// its serving hours are left off, not shown as not available.
-test('a sold-out dish, one switched off or out of its hours, is left off the menu', async () => {
+// The user, 2026-12-23, replacing "left off" (2026-12-12): a dish that cannot be ordered now stays
+// on the menu, frozen. Stock 0 reads "Out of stock"; switched off, deactivated or outside its
+// hours reads "Not available", so its stock is not sent.
+test('a sold-out dish, one switched off or out of its hours, is listed but not orderable', async () => {
   const dish = {
     category: null,
     foodType: 'VEG',
@@ -430,14 +430,20 @@ test('a sold-out dish, one switched off or out of its hours, is left off the men
     { ...dish, id: 'on', isOnSale: true, itemName: 'Poha', stock: null },
     { ...dish, id: 'off', isOnSale: false, itemName: 'Thandai', stock: null },
     { ...dish, id: 'sold-out', isOnSale: true, itemName: 'Patty', stock: 0 },
+    { ...dish, id: 'off-and-out', isOnSale: false, itemName: 'Roll', stock: 0 },
     { ...dish, id: 'no-room-price', isOnSale: true, itemName: 'Tea', price: null, stock: null },
   ]);
 
   const menu = await service.menu('restaurant-1', 'token');
 
   assert.deepEqual(
-    menu.items.map((item) => [item.id, item.available]),
-    [['on', true]],
+    menu.items.map((item) => [item.id, item.available, item.stock]),
+    [
+      ['on', true, null],
+      ['off', false, null],
+      ['sold-out', false, 0],
+      ['off-and-out', false, null],
+    ],
   );
 });
 

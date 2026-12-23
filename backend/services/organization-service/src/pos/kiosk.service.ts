@@ -3,6 +3,7 @@ import { MenuServeAt } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { toNumber } from '../common/values';
 import { inMenuOrder, menuOrderBy } from '../restaurant-menus/menu-order';
+import { menuItemType } from '../common/item-classification';
 import { isOnSale, sellableMenu } from './pos-pricing';
 import { PosService } from './pos.service';
 import { QrOrdersService } from './qr-orders.service';
@@ -81,7 +82,7 @@ export class KioskService {
     const left = restaurant.kioskCounterId
       ? await this.pos.stockLeft(
           { hospitalId: restaurant.hospitalId, id: restaurant.kioskCounterId },
-          menus.map((menu) => ({ itemId: menu.itemId, itemType: menu.item.itemType })),
+          menus.map((menu) => ({ itemId: menu.itemId, itemType: menuItemType(menu) })),
         )
       : new Map<string, number | null>();
 

@@ -789,7 +789,7 @@ test('a complimentary meal checks the employee but takes no discount and no paym
   assert.deepEqual(made.employee, { department: 'Human Resources', name: 'Neha' });
   assert.equal(made.isComplimentary, true);
   // In-house consumption runs its own series (the user, 2026-12-03): IHC + the location's prefix.
-  assert.equal(made.billNumber, 'IHCSKT/26-27/000946');
+  assert.equal(made.billNumber, 'IHCSKT/26/000946');
   const next = await service.createOrder(bill({ clientOrderId: 'till-paid' }), cashier);
   assert.equal(
     next.billNumber,
@@ -1302,7 +1302,7 @@ test('a bill on a closed day can no longer be cancelled', async () => {
   );
 });
 
-test('a bill whose shift a Supervisor approved can no longer be cancelled', async () => {
+test('a bill whose shift a Super Admin approved can no longer be cancelled', async () => {
   const { service } = serviceWith({ shiftApproved: true });
   const made = await service.createOrder(bill(), cashier);
 

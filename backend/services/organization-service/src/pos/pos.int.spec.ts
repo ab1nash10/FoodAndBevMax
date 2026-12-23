@@ -279,14 +279,14 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       employmentType: 'ON_ROLL',
     });
 
-    const cashier = await newUser('Restaurant/POS Operator', 'IC');
+    const cashier = await newUser('POS Operator', 'IC');
     users.cashier = cashier.token;
     users.cashierId = cashier.id;
     // The cashier works this run's till: listed on it, they typed its computer's name there.
     await listOnTill(h, h.tillKey, cashier.id);
     await h.ok('POST', '/pos/till', { computerName: `INT-TILL-${run}` }, cashier.token);
     users.kitchen = (await newUser('Kitchen Operator', 'IK')).token;
-    users.noPos = (await newUser('Inventory Manager', 'IV')).token;
+    users.noPos = (await newUser('Store Supervisor', 'IV')).token;
   }, 120_000);
 
   afterAll(() => h?.app.close());
@@ -577,7 +577,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       taxableAmount: 23.8,
       unitPrice: 25,
     });
-    expect(cash.data.billNumber).toMatch(/^[^/]+\/\d{2}-\d{2}\/\d{6}$/);
+    expect(cash.data.billNumber).toMatch(/^[^/]+\/\d{2}(-\d{2})?\/\d{6}$/);
     // The KOT carries the bill number's location code (the user, 2026-12-04).
     expect(cash.data.kotNumber).toMatch(
       new RegExp(`^${String(cash.data.billNumber).split('/')[0]}/\\d{6}/0001$`),
@@ -800,6 +800,23 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       `${tea.name} is not available right now.`,
     ]);
     await h.ok('PATCH', `/pos/menu/${tea.menuId}/availability`, { isAvailable: true });
+
+    // Deactivated: gone from the till, but still on the QR menu, where it cannot be ordered.
+    const { boardToken: qrToken } = await h.ok(
+      'POST',
+      `/restaurants/${fx.restaurantId}/board-link`,
+      { regenerate: false },
+    );
+    const qrTea = async () =>
+      items(
+        await h.ok('GET', `/qr/${fx.restaurantId}/menu?token=${qrToken as string}&channel=COUNTER`),
+      ).find((entry) => entry.id === tea.menuId);
+    expect(await qrTea()).toMatchObject({ available: true });
+    await h.ok('PUT', `/restaurant-menus/${tea.menuId}`, { isActive: false });
+    expect(await qrTea()).toMatchObject({ available: false, stock: null });
+    const till = items(await h.ok('GET', `/pos/menu?counterId=${fx.counterId}&channel=COUNTER`));
+    expect(till.some((entry) => entry.id === tea.menuId)).toBe(false);
+    await h.ok('PUT', `/restaurant-menus/${tea.menuId}`, { isActive: true });
     const missingMenu = await h.api('PATCH', `/pos/menu/${randomUUID()}/availability`, {
       isAvailable: true,
     });
@@ -1098,7 +1115,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect((await verify(sent[0]!.otp)).status, 'a code confirms once').toBe(400);
 
     // Sandwich 99.90 - 10% = 89.91, GST 2 x 2.25 = 4.50; tea is not discountable: 25.
-    // 123.70 - 9.99 + 5.70 = 119.41, rounds to 119. One sandwich comes from SOON.
+    // 123.70 - 9.99 + 5.70 = 119.41: any paise round up, to 120. One sandwich comes from SOON.
     const staffBill = await bill('staff', {
       employeeCode: staff.onRoll,
       employeeToken,
@@ -1118,9 +1135,9 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       discountPercent: 10,
       discountTotal: 9.99,
       employeeCode: staff.onRoll,
-      grandTotal: 119,
+      grandTotal: 120,
       gstTotal: 5.7,
-      roundOff: -0.41,
+      roundOff: 0.59,
       subtotal: 123.7,
     });
     const lineOf = (menuId: string) =>
@@ -1449,7 +1466,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
 
   it("the day's takings, the shift's cash count, and closing the day", async () => {
     // Takings: cancelled and complimentary bills kept apart from sales.
-    // CASH: tea 25, mixed 130, room 189, staff 119 = 463 (4); UPI 75; OTHER 100; CARD (outsourced) 25.
+    // CASH: tea 25, mixed 130, room 189, staff 120 = 464 (4); UPI 75; OTHER 100; CARD (outsourced) 25.
     // Cancelled: card 50, after-refusals 25, sandwich-4 420. Complimentary: 25.
     const summary = await h.api('GET', `/pos/summary?counterId=${fx.counterId}`);
     expect(summary.status).toBe(200);
@@ -1459,13 +1476,13 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       bills: 7,
       byPaymentMode: [
         { amount: 25, count: 1, mode: 'CARD' },
-        { amount: 463, count: 4, mode: 'CASH' },
+        { amount: 464, count: 4, mode: 'CASH' },
         { amount: 100, count: 1, mode: 'OTHER' },
         { amount: 75, count: 1, mode: 'UPI' },
       ],
       cancelled: { amount: 495, count: 3 },
       complimentary: { amount: 25, count: 1 },
-      sales: 663,
+      sales: 664,
     };
     expect({
       ...summary.data,
@@ -1635,14 +1652,14 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect([unknown.status, unknown.body.message]).toEqual([404, 'Shift not found.']);
 
     const ended = await h.api('PATCH', `/pos/shifts/${shiftId}/end`, {
-      countedCash: 1450,
+      countedCash: 1451,
       handover: false,
       note: ' Short by 13.50 ',
     });
     expect(ended.status).toBe(200);
     expect(ended.data).toMatchObject({
-      countedCash: 1450,
-      expectedCash: 1463.5,
+      countedCash: 1451,
+      expectedCash: 1464.5,
       handoverStock: null,
       note: 'Short by 13.50',
       openingCash: 1000.5,
@@ -1860,7 +1877,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const sale = await bill('cashier', { counterId: fx.counter2Id }, users.cashier);
     expect(sale.status).toBe(201);
     expect(sale.data).toMatchObject({
-      cashierName: `Int Restaurant/POS Operator ${run}`,
+      cashierName: `Int POS Operator ${run}`,
       grandTotal: 25,
     });
     // Room orders are theirs to bill; complimentary meals, cancelling and day close are not.
@@ -2099,7 +2116,14 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const kitchenMarks = (status: string) =>
       as(users.kitchen).api('PATCH', `/restaurant-orders/${openId}/status`, { status });
     await kitchenMarks('PREPARING');
+    // Ready first; its steward is given in To be picked.
     await kitchenMarks('READY');
+    await assign(openId, steward.id, users.kitchen);
+    // Picked up by its steward, once.
+    const pickUp = () => as(users.kitchen).api('POST', `/restaurant-orders/${openId}/picked-up`);
+    expect((await pickUp()).status).toBe(201);
+    expect((await pickUp()).status).toBe(409);
+    await assign(openId, null, users.kitchen);
     // No steward, no "Delivered": someone answers for every room delivery.
     const unowned = await kitchenMarks('COLLECTED');
     expect([unowned.status, unowned.body.message]).toEqual([
@@ -2124,11 +2148,14 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const stewardName = `Int Delivery Operator ${run}`;
     expect(history[0]?.text).toMatch(/^Billed at the till, bill \S+ · /);
     // The cashier giving it to the steward who already had it changed nothing, so is not a step.
-    expect(history.slice(-6).map((step) => step.text)).toEqual([
+    expect(history.slice(-9).map((step) => step.text)).toEqual([
       `Given to ${stewardName}`,
       `Taken off ${stewardName}`,
       'Kitchen started preparing',
       'Ready for delivery',
+      `Given to ${stewardName}`,
+      'Picked up for delivery',
+      `Taken off ${stewardName}`,
       `Given to ${stewardName}`,
       'Delivered at the bed',
     ]);
@@ -2311,8 +2338,8 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const again = await cancel(byHand, { reason: 'Wrong bill' });
     expect([again.status, again.body.message]).toEqual([409, 'This bill is already cancelled.']);
 
-    // A Supervisor may too (the user, 2026-12-12).
-    const supervisor = await newUser('Supervisor', 'SV');
+    // A Kitchen Supervisor may too (the user, 2026-12-23).
+    const supervisor = await newUser('Kitchen Supervisor', 'SV');
     expect((await cancel(onlineId, { reason: 'Guest left' }, supervisor.token)).status).toBe(201);
     // Its money is owed back to the guest now: Refunds.
     const owed = items(await h.ok('GET', `/order-reports/refunds?hospitalId=${fx.hospitalId}`));

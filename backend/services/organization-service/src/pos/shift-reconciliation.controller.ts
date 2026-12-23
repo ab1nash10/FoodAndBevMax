@@ -12,8 +12,8 @@ import {
 import { ShiftReconciliationService } from './shift-reconciliation.service';
 
 /**
- * Payment reconciliation per closed shift: the restaurant admin's reasons (SHIFT_RECONCILE) and
- * the Supervisor's decision (SHIFT_APPROVE). No till: these are back-office screens. Under /pos,
+ * Payment reconciliation per closed shift: the Kitchen Supervisor's reasons (SHIFT_RECONCILE) and
+ * a Super Admin's decision (SHIFT_APPROVE). No till: these are back-office screens. Under /pos,
  * so a decision refreshes the screens that show bills (live changes area "pos").
  */
 @ApiBearerAuth('access-token')
@@ -74,7 +74,7 @@ export class ShiftReconciliationController {
 
   @Post(':shiftId/send-back')
   @Permissions('SHIFT_APPROVE')
-  @ApiOperation({ summary: 'Send a shift back to the restaurant admin, saying what to fix' })
+  @ApiOperation({ summary: 'Send a shift back to the Kitchen Supervisor, saying what to fix' })
   @ApiOkResponse({ description: 'Shift sent back.' })
   async sendBack(
     @Param('shiftId', ParseUUIDPipe) shiftId: string,

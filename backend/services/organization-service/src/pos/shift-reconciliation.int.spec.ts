@@ -1,5 +1,5 @@
 // Payment reconciliation and Supervisor approval per shift (the user, 2026-11-26): a closed
-// shift's cash, UPI and card checks; the restaurant admin's reasons; the Supervisor's approval
+// shift's cash, UPI and card checks; the Kitchen Supervisor's reasons; a Super Admin's approval
 // (every shift, matched or not) or send-back; and approval making the shift's money final.
 //
 // Runs only with DATABASE_URL_TEST. Every record is this run's own.
@@ -161,9 +161,9 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
     short.billId = first.billIds[0]!;
     matched.shiftId = (await shift(0, 1, 25)).shiftId;
 
-    tokens.admin = await userWith('Admin', names.admin);
-    tokens.supervisor = await userWith('Supervisor', names.supervisor);
-    tokens.cashier = await userWith('Restaurant/POS Operator', `Int Recon Cashier ${run}`);
+    tokens.admin = await userWith('Kitchen Supervisor', names.admin);
+    tokens.supervisor = await userWith('Super Admin', names.supervisor);
+    tokens.cashier = await userWith('POS Operator', `Int Recon Cashier ${run}`);
   }, 120_000);
 
   afterAll(() => h?.app.close());
@@ -181,18 +181,18 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
       status: 'NEEDS_REASON',
     });
     expect((shortView.checks as Body[])[0]!.reasons).toContain('Wrong change given');
-    // Every shift waits for the Supervisor, matched or not.
+    // Every shift waits for a Super Admin, matched or not.
     expect(await viewOf(matched.shiftId)).toMatchObject({ checks: [], status: 'WAITING' });
   });
 
-  it('the restaurant admin gives the reasons; the cashier sees none of it', async () => {
+  it('the Kitchen Supervisor gives the reasons; the cashier sees none of it', async () => {
     expect(
       (await h.api('GET', '/pos/shift-reconciliations', undefined, tokens.cashier)).status,
     ).toBe(403);
-    // An admin gives the reasons, so does not approve them.
+    // The Kitchen Supervisor gives the reasons and does not approve.
     expect((await decide(short.shiftId, 'approve', {}, tokens.admin)).status).toBe(403);
     expect(message(await decide(short.shiftId, 'approve'))).toBe(
-      'This shift still needs the restaurant admin’s reason for each difference.',
+      'This shift still needs the Kitchen Supervisor’s reason for each difference.',
     );
     expect(message(await reasons(short.shiftId, {}))).toBe(
       'Give a reason for the cash difference.',
@@ -200,10 +200,6 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
     expect(message(await reasons(short.shiftId, { CASH: { reason: 'Other' } }))).toBe(
       'Say what happened when the reason for the cash difference is Other.',
     );
-    // The Supervisor does not give reasons.
-    expect(
-      (await reasons(short.shiftId, { CASH: { reason: 'Cash short' } }, tokens.supervisor)).status,
-    ).toBe(403);
 
     const saved = await reasons(short.shiftId, {
       CASH: { note: 'A ₹10 note given as change twice', reason: 'Wrong change given' },
@@ -245,7 +241,7 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
     ).toBe('This bill’s shift is approved, so it can no longer be cancelled.');
   });
 
-  it('a Supervisor sends a shift back with a comment; sent again, it is approved', async () => {
+  it('a Super Admin sends a shift back with a comment; sent again, it is approved', async () => {
     expect((await decide(matched.shiftId, 'send-back', { comment: '  ' })).status).toBe(400);
 
     const sentBack = await decide(matched.shiftId, 'send-back', {
@@ -256,7 +252,7 @@ describe.skipIf(!databaseUrl)('shift reconciliation (integration)', { timeout: 3
       status: 'SENT_BACK',
     });
     expect(message(await decide(matched.shiftId, 'approve'))).toBe(
-      'This shift was sent back: it waits for the restaurant admin to send it again.',
+      'This shift was sent back: it waits for the Kitchen Supervisor to send it again.',
     );
 
     // Nothing to explain: sent again as it is.

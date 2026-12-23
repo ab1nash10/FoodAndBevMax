@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'vitest';
-import { financialYear, financialYearLabel, isOnSale, priceBill } from './pos-pricing';
+import { billNumber, financialYear, financialYearLabel, isOnSale, priceBill } from './pos-pricing';
 
 test('the financial year runs April to March, shown as bill numbers show it', () => {
   assert.equal(financialYear(new Date('2027-03-31T00:00:00Z')), 2026);
@@ -87,7 +87,7 @@ test('a staff discount comes off the taxable value, GST is charged on the rest',
   );
 });
 
-test('rounding down shows a negative round-off', () => {
+test('any paise round the bill UP to the next rupee, never down', () => {
   const bill = priceBill([{ gstPercent: 5, isGstInclusive: false, quantity: 1, unitPrice: 20 }]);
 
   assert.equal(bill.grandTotal, 21);
@@ -95,9 +95,9 @@ test('rounding down shows a negative round-off', () => {
 
   const odd = priceBill([{ gstPercent: 12, isGstInclusive: false, quantity: 1, unitPrice: 11 }]);
 
-  // 11 + 1.32 = 12.32 -> 12.
-  assert.equal(odd.grandTotal, 12);
-  assert.equal(odd.roundOff, -0.32);
+  // 11 + 1.32 = 12.32 -> 13, not 12.
+  assert.equal(odd.grandTotal, 13);
+  assert.equal(odd.roundOff, 0.68);
 });
 
 test('a menu item is on sale on its days, inside one of its windows, while switched on', () => {
@@ -118,4 +118,18 @@ test('a menu item is on sale on its days, inside one of its windows, while switc
   assert.equal(isOnSale(twice, new Date('2026-10-15T02:30:00Z')), true); // 08:00
   assert.equal(isOnSale(twice, new Date('2026-10-15T05:45:00Z')), false); // 11:15
   assert.equal(isOnSale({ ...twice, daysOfWeek: ['FRIDAY'] }, lunch), false);
+});
+
+test('a bill number is at most 16 characters, as GST allows', () => {
+  // Three-letter locations keep the number as it was.
+  assert.equal(billNumber('PPG', 2026, 8), 'PPG/26-27/000008');
+  // Longer ones show only the year the financial year starts in.
+  assert.equal(billNumber('SMART', 2026, 111), 'SMART/26/000111');
+  assert.equal(billNumber('IHCPPG', 2026, 8), 'IHCPPG/26/000008');
+  // Past six, punctuation goes and the code is cut.
+  assert.equal(billNumber('INV-BLK', 2026, 1), 'INVBLK/26/000001');
+  assert.equal(billNumber('IHCPATPARGANJ', 2026, 999999), 'IHCPAT/26/999999');
+  for (const head of ['A', 'ABC', 'ABCD', 'IHCABCDEFGH']) {
+    assert.ok(billNumber(head, 2099, 999999).length <= 16, head);
+  }
 });

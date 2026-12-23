@@ -179,3 +179,52 @@ export class CreateKioskPaidOrderDto {
   @MaxLength(500)
   guestToken!: string;
 }
+
+/** One restaurant's dishes in a multi-restaurant QR order. */
+export class MultiQrOrderPartDto {
+  @ApiProperty()
+  @IsUUID()
+  restaurantId!: string;
+
+  @ApiProperty({ type: [QrOrderLineDto] })
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @Type(() => QrOrderLineDto)
+  @ValidateNested({ each: true })
+  lines!: QrOrderLineDto[];
+}
+
+/** A multi-restaurant QR order: dishes from several restaurants, paid once, picked up at each. */
+export class CreateMultiQrOrderDto {
+  @ApiProperty({
+    description: 'The phone’s own id for this order: sending it again is the same order.',
+  })
+  @IsString()
+  @MaxLength(64)
+  @Matches(/\S/)
+  clientOrderId!: string;
+
+  @ApiProperty({ type: [MultiQrOrderPartDto] })
+  @ArrayMinSize(1)
+  @ArrayMaxSize(30)
+  @Type(() => MultiQrOrderPartDto)
+  @ValidateNested({ each: true })
+  parts!: MultiQrOrderPartDto[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  instructions?: string;
+
+  @ApiProperty({ description: "The guest's sign-in (name and mobile, confirmed by OTP)." })
+  @IsString()
+  @MaxLength(500)
+  guestToken!: string;
+
+  @ApiPropertyOptional({ description: 'The page the payment provider sends the guest back to.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  returnUrl?: string;
+}

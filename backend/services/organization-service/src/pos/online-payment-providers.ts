@@ -338,6 +338,21 @@ export interface PinelabsMachine {
   storeId?: string;
 }
 
+/** Plutus' own AllowedPaymentMode codes, used until others are saved. */
+export const PINELABS_CODES = { CARD: '1', UPI: '10' };
+
+/** The code to send for a card or UPI sale: the saved one (Payment codes), else Plutus' own. */
+export async function pinelabsCode(
+  prisma: Pick<Prisma.TransactionClient, 'paymentCodeSetting'>,
+  mode: 'CARD' | 'UPI',
+) {
+  const saved = await prisma.paymentCodeSetting.findUnique({ where: { id: 1 } });
+
+  return (
+    (mode === 'UPI' ? saved?.pinelabsUpiCode : saved?.pinelabsCardCode) || PINELABS_CODES[mode]
+  );
+}
+
 // Plutus statuses that end a payment unpaid. Anything else not approved (a plain "ERROR", say)
 // keeps it waiting on the machine, so a hiccup never closes a payment the guest may be making.
 const plutusClosed = /CANCEL|DECLIN|EXPIR|FAIL|REJECT|VOID/i;
@@ -351,6 +366,7 @@ export function pinelabs(
   baseUrl: string,
   machine: PinelabsMachine,
   mode: 'CARD' | 'UPI' = 'CARD',
+  code: string = PINELABS_CODES[mode],
 ): PaymentProvider {
   const credentials = {
     IMEI: machine.imei,
@@ -406,8 +422,8 @@ export function pinelabs(
       const body = await post('UploadBilledTransaction', {
         ...credentials,
         ...terminal,
-        // Plutus' Card (1) or UPI Sale (10, a UPI QR on the machine).
-        AllowedPaymentMode: mode === 'UPI' ? '10' : '1',
+        // Plutus' Card (1) or UPI Sale (10, a UPI QR on the machine), or the codes saved for them.
+        AllowedPaymentMode: code,
         Amount: Math.round(amount * 100),
         // The machine gives up on its own at 3 minutes too, if no till or server cancels it.
         AutoCancelDurationInMinutes: 3,

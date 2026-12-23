@@ -11,6 +11,7 @@ import {
   OnlinePaymentProvider,
   OnlinePaymentStatus,
   OrderStatus,
+  type OrderChannel,
   PaymentMode,
   type OnlinePayment,
   type Prisma,
@@ -26,6 +27,7 @@ import {
   findCardMachine,
   providersAt,
   pinelabs,
+  pinelabsCode,
   plutusBaseUrl,
   providerLabels,
   type PaymentProvider,
@@ -121,7 +123,7 @@ export class OnlinePaymentsService {
     // On the machine: a card, unless the till asked for its UPI QR.
     const machineMode = dto.paymentMode === PaymentMode.UPI ? PaymentMode.UPI : PaymentMode.CARD;
     const provider = machine
-      ? pinelabs(this.plutusUrl, machine, machineMode)
+      ? pinelabs(this.plutusUrl, machine, machineMode, await pinelabsCode(this.prisma, machineMode))
       : (await this.providersAt(counter.hospitalId)).get(dto.provider);
 
     if (dto.provider === 'PINELABS' && this.plutusUrl && !machine) {
@@ -239,6 +241,132 @@ export class OnlinePaymentsService {
     return created;
   }
 
+  /**
+   * One guest payment for orders from several restaurants (the multi-restaurant QR, the user
+   * 2026-12-23): one link for the total, kept as a part per restaurant counter, each with its own
+   * amount, stock held and bill, on the same provider reference. Paid or let go together (check,
+   * cancel); each part is billed, cancelled and refunded on its own, for its own amount.
+   * Guests only, and one location: its gateway takes the money.
+   */
+  async startGroup(
+    parts: Array<{
+      channel: OrderChannel;
+      counterId: string;
+      employeeCode?: string;
+      lines: Array<{ menuId: string; quantity: number }>;
+    }>,
+    payer: {
+      customerMobile?: string;
+      customerName?: string;
+      provider: OnlinePaymentProvider;
+    },
+    returnUrl?: string,
+    embedded = false,
+  ) {
+    const counters = await Promise.all(parts.map((part) => this.pos.findCounter(part.counterId)));
+    const hospitalId = counters[0]!.hospitalId;
+
+    if (counters.some((counter) => counter.hospitalId !== hospitalId)) {
+      throw new BadRequestException(
+        'These restaurants are at different locations: order from each on its own.',
+      );
+    }
+
+    const provider = (await this.providersAt(hospitalId)).get(payer.provider);
+
+    if (!provider || payer.provider === 'PINELABS') {
+      throw new BadRequestException(
+        `${providerLabels[payer.provider]} is not set up for this location. Pick it as the location's Online Payment Option, with its keys.`,
+      );
+    }
+
+    const sales = parts.map((part) => ({ ...part, provider: payer.provider }));
+    const quotes = await Promise.all(
+      sales.map((sale, index) => this.pos.quoteBill(counters[index]!, sale, { guest: true })),
+    );
+    const amounts = quotes.map((quote) => quote.totals.grandTotal);
+    const total = Math.round(amounts.reduce((sum, amount) => sum + amount, 0) * 100) / 100;
+
+    if (amounts.some((amount) => amount <= 0)) {
+      throw new BadRequestException('There is nothing to pay on this bill.');
+    }
+
+    const ids = parts.map(() => randomUUID());
+    const customer = {
+      mobile: optionalText(payer.customerMobile) ?? null,
+      name: optionalText(payer.customerName) ?? null,
+    };
+    const link = await provider.create({
+      amount: total,
+      customer,
+      description: counters.map((counter) => counter.restaurant.restaurantName).join(', '),
+      embedded,
+      reference: ids[0]!,
+      returnUrl,
+    });
+
+    let stored: OnlinePayment[];
+    try {
+      stored = await this.prisma.$transaction(async (tx) => {
+        const rows: OnlinePayment[] = [];
+
+        for (const [index, counter] of counters.entries()) {
+          let held = quotes[index]!.held;
+
+          if (held.length > 0) {
+            await this.pos.lockCounterStock(tx, counter.id);
+            ({ held } = await this.pos.quoteBill(counter, sales[index]!, {
+              client: tx,
+              guest: true,
+            }));
+          }
+
+          rows.push(
+            await tx.onlinePayment.create({
+              data: {
+                amount: amounts[index]!,
+                counterId: counter.id,
+                createdBy: null,
+                customerMobile: customer.mobile,
+                customerName: customer.name,
+                heldItems: held.length > 0 ? (held as unknown as Prisma.InputJsonArray) : undefined,
+                hospitalId,
+                id: ids[index]!,
+                paymentUrl: link.paymentUrl,
+                provider: payer.provider,
+                providerRef: link.providerRef,
+              },
+            }),
+          );
+        }
+
+        return rows;
+      });
+    } catch (error) {
+      await provider.cancel(link.providerRef, total).catch(() => undefined);
+      throw error;
+    }
+
+    void this.auditLog?.record({
+      action: 'CREATE',
+      entityId: ids[0]!,
+      entityName: 'online_payments',
+      hospitalId,
+      newValue: {
+        amounts,
+        counterIds: parts.map((part) => part.counterId),
+        provider: payer.provider,
+      },
+      summary: `${payer.provider} payment of ${total} started for ${parts.length} restaurants`,
+    });
+
+    return stored.map((row) => ({
+      ...toView(row),
+      counterId: row.counterId,
+      providerRef: row.providerRef,
+    }));
+  }
+
   /** A Pay later bill's total, while its payment is still due at this location. */
   private async dueTotal(orderId: string, hospitalId: string) {
     const bill = await this.prisma.restaurantOrder.findFirst({
@@ -280,15 +408,20 @@ export class OnlinePaymentsService {
       return toView(payment);
     }
 
-    // Only a pending one moves: two tills checking at once settle it the same way, once.
+    // Only a pending one moves: two tills checking at once settle it the same way, once. The
+    // parts of a split payment (startGroup) share the reference and settle with it.
     const settled = await this.prisma.onlinePayment.updateMany({
       data: state.paid
         ? { paidAt: new Date(), paidReference: state.reference, status: OnlinePaymentStatus.PAID }
         : { status: OnlinePaymentStatus.EXPIRED },
-      where: { id, status: OnlinePaymentStatus.PENDING },
+      where: {
+        provider: payment.provider,
+        providerRef: payment.providerRef,
+        status: OnlinePaymentStatus.PENDING,
+      },
     });
 
-    if (settled.count === 1) {
+    if (settled.count > 0) {
       this.recordStatusChange(
         payment,
         state.paid ? OnlinePaymentStatus.PAID : OnlinePaymentStatus.EXPIRED,
@@ -317,12 +450,17 @@ export class OnlinePaymentsService {
       return this.check(id);
     }
 
+    // With the other parts of a split payment: the link is gone for all of them.
     const cancelled = await this.prisma.onlinePayment.updateMany({
       data: { status: OnlinePaymentStatus.CANCELLED },
-      where: { id, status: OnlinePaymentStatus.PENDING },
+      where: {
+        provider: payment.provider,
+        providerRef: payment.providerRef,
+        status: OnlinePaymentStatus.PENDING,
+      },
     });
 
-    if (cancelled.count === 1) {
+    if (cancelled.count > 0) {
       this.recordStatusChange(payment, OnlinePaymentStatus.CANCELLED);
     }
 

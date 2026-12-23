@@ -29,6 +29,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { optionalText, toNumber } from '../common/values';
 import type {
   CreateKioskPaidOrderDto,
+  CreateMultiQrOrderDto,
   CreateQrOrderDto,
   QrChannel,
   QrGuestOtpDto,
@@ -172,6 +173,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
             },
             address: true,
             atTableDining: true,
+            coverImageUrl: true,
             hospital: { select: { address: true, city: true, hospitalName: true, state: true } },
             hospitalId: true,
             id: true,
@@ -223,6 +225,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     const room = await this.prisma.room.findFirst({
       select: {
         hospital: { select: { address: true, city: true, hospitalName: true, state: true } },
+        bedId: true,
         hospitalId: true,
         roomName: true,
       },
@@ -303,6 +306,8 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
           };
         }),
       ),
+      /** The bed in that room; null for a whole room. */
+      bedId: room.bedId,
       roomName: room.roomName,
     };
   }
@@ -373,11 +378,16 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     const counter = await this.openCounter(restaurant, restaurant.qrCounterId);
     const served = restaurant.inRoomDiningEnabled ? channel : 'COUNTER';
     const menu = restaurant.qrCounterId
-      ? await this.pos.menu({ channel: served, counterId: restaurant.qrCounterId })
+      ? await this.pos.menu(
+          { channel: served, counterId: restaurant.qrCounterId },
+          { withInactive: true },
+        )
       : null;
 
     return {
       address: restaurant.address ?? addressOf(restaurant.hospital),
+      /** Shown as a banner over the guest's menu. */
+      coverImageUrl: restaurant.coverImageUrl,
       locationName: restaurant.location?.locationName ?? restaurant.hospital.hospitalName,
       /** False while the QR counter has no shift open: the page then takes no orders. */
       open: counter !== null,
@@ -388,10 +398,11 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       roomDelivery: restaurant.inRoomDiningEnabled,
       staffDiscount: restaurant.staffDiscountApplicable,
       items: (menu?.items ?? [])
-        // Not sold this way at all (no room price), not on sale now, or sold out: not on this menu.
-        .filter((item) => item.price !== null && item.isOnSale && item.stock !== 0)
+        // Not sold this way at all (no room price): not on this menu. Off sale or sold out: listed,
+        // but frozen (the user, 2026-12-23).
+        .filter((item) => item.price !== null)
         .map((item) => ({
-          available: true,
+          available: item.isOnSale && item.stock !== 0,
           category: item.category,
           foodType: item.foodType,
           gstPercent: item.gstPercent,
@@ -401,7 +412,8 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
           itemName: item.itemName,
           preparationTimeMinutes: item.preparationTimeMinutes,
           price: item.price!,
-          stock: item.stock,
+          // 0 reads "Out of stock"; a dish off sale is "Not available", whatever its stock.
+          stock: item.isOnSale ? item.stock : null,
         })),
     };
   }
@@ -602,7 +614,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     const room =
       channel === OrderChannel.ROOM && dto.roomId
         ? await this.prisma.room.findFirst({
-            select: { roomName: true },
+            select: { bedId: true, roomName: true },
             where: {
               deletedAt: null,
               hospitalId: restaurant.hospitalId,
@@ -656,7 +668,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     const staff = await this.staffByMobile(restaurant, guest.mobile);
 
     return this.place({
-      bedNumber: null,
+      bedNumber: room?.bedId ?? null,
       channel,
       clientOrderId,
       counter,
@@ -680,6 +692,313 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
    * The location's UPI gateway (Razorpay or PayU), if it has one set up. One picked without its
    * keys is not offered: a guest is told to pay another way, not what an admin must fix.
    */
+  /**
+   * A multi-restaurant QR (the user, 2026-12-23): its restaurants, each with its ordering secret
+   * and whether it takes orders now, in the order they were picked. Pickup at each counter.
+   */
+  async multi(id: string) {
+    const qr = await this.multiQr(id);
+    const restaurants = await this.prisma.restaurant.findMany({
+      select: {
+        boardToken: true,
+        counters: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            shifts: { select: { id: true }, take: 1, where: { status: CounterShiftStatus.OPEN } },
+          },
+          take: 1,
+          where: { deletedAt: null, isActive: true },
+        },
+        coverImageUrl: true,
+        id: true,
+        openingTime: true,
+        restaurantName: true,
+        thumbnailUrl: true,
+      },
+      where: {
+        counters: { some: { deletedAt: null, isActive: true } },
+        deletedAt: null,
+        hospitalId: qr.hospitalId,
+        id: { in: qr.restaurantIds },
+        isActive: true,
+      },
+    });
+    const picked = qr.restaurantIds.flatMap(
+      (restaurantId) => restaurants.find((restaurant) => restaurant.id === restaurantId) ?? [],
+    );
+
+    return {
+      locationName: qr.hospital.hospitalName,
+      name: qr.name,
+      restaurants: await Promise.all(
+        picked.map(async (restaurant) => ({
+          coverImageUrl: restaurant.coverImageUrl,
+          id: restaurant.id,
+          open: Boolean(restaurant.counters[0]?.shifts.length),
+          opensAt: restaurant.openingTime,
+          restaurantName: restaurant.restaurantName,
+          thumbnailUrl: restaurant.thumbnailUrl,
+          token: restaurant.boardToken ?? (await this.newBoardToken(restaurant.id)),
+        })),
+      ),
+    };
+  }
+
+  private async multiQr(id: string) {
+    const qr = await this.prisma.multiRestaurantQr.findFirst({
+      select: {
+        hospital: { select: { hospitalName: true } },
+        hospitalId: true,
+        name: true,
+        restaurantIds: true,
+      },
+      where: { deletedAt: null, hospital: { deletedAt: null, isActive: true }, id, isActive: true },
+    });
+
+    if (!qr) throw new NotFoundException('This QR code is no longer valid.');
+
+    return qr;
+  }
+
+  /**
+   * Dishes from several of a multi-restaurant QR's restaurants, paid once (the user, 2026-12-23):
+   * one payment split into a part per restaurant (OnlinePaymentsService.startGroup), and an order
+   * per restaurant, billed at its QR counter once paid and picked up there, as a pickup QR order.
+   * Sending the same clientOrderId again returns the same orders.
+   */
+  async createMultiOrder(id: string, dto: CreateMultiQrOrderDto) {
+    const qr = await this.multiQr(id);
+
+    if (dto.parts.some((part) => !qr.restaurantIds.includes(part.restaurantId))) {
+      throw new BadRequestException('This QR does not order from that restaurant.');
+    }
+
+    return this.placeGroup(dto, { hospitalId: qr.hospitalId });
+  }
+
+  /**
+   * One order from a bed's QR across the location's In Room Dining restaurants: paid once, then
+   * each restaurant's order is billed at its QR counter and delivered to that bed.
+   */
+  async createRoomOrder(roomId: string, dto: CreateMultiQrOrderDto) {
+    const room = await this.prisma.room.findFirst({
+      select: { bedId: true, hospitalId: true, roomName: true },
+      where: {
+        deletedAt: null,
+        hospital: { deletedAt: null, isActive: true },
+        id: roomId,
+        isActive: true,
+        restaurantId: null,
+      },
+    });
+
+    if (!room) throw new NotFoundException('This QR code is no longer valid.');
+
+    return this.placeGroup(dto, { hospitalId: room.hospitalId, room });
+  }
+
+  /** The orders of one payment, a restaurant each: to a bed (`room`), else picked up. */
+  private async placeGroup(
+    dto: CreateMultiQrOrderDto,
+    { hospitalId, room }: { hospitalId: string; room?: { bedId: string | null; roomName: string } },
+  ) {
+    const channel = room ? OrderChannel.ROOM : OrderChannel.COUNTER;
+    const guest = this.guestFrom(dto.guestToken);
+    const clientOrderId = dto.clientOrderId.trim();
+    const restaurantIds = dto.parts.map((part) => part.restaurantId);
+
+    if (new Set(restaurantIds).size !== restaurantIds.length) {
+      throw new BadRequestException('Each restaurant once, with all its dishes.');
+    }
+    const existing = await this.prisma.qrOrder.findUnique({
+      select: { groupId: true },
+      where: { restaurantId_clientOrderId: { clientOrderId, restaurantId: restaurantIds[0]! } },
+    });
+
+    if (existing?.groupId) return this.groupView(existing.groupId);
+
+    const tokens = await this.prisma.restaurant.findMany({
+      select: { boardToken: true, id: true },
+      where: {
+        id: { in: restaurantIds },
+        ...(room ? { inRoomDiningEnabled: true, isActive: true, deletedAt: null } : {}),
+      },
+    });
+
+    if (room && tokens.length < restaurantIds.length) {
+      throw new BadRequestException('One of these restaurants does not deliver to rooms.');
+    }
+
+    const parts = await Promise.all(
+      dto.parts.map(async (part) => {
+        const token = tokens.find((row) => row.id === part.restaurantId)?.boardToken;
+        const restaurant = await this.restaurant(
+          part.restaurantId,
+          token ?? (await this.newBoardToken(part.restaurantId)),
+        );
+        const open = await this.openCounter(restaurant, restaurant.qrCounterId);
+
+        if (!open || restaurant.hospitalId !== hospitalId) {
+          throw new ConflictException(
+            `${restaurant.restaurantName} is not taking orders right now. Remove its dishes to order the rest.`,
+          );
+        }
+
+        const staff = await this.staffByMobile(restaurant, guest.mobile);
+
+        return {
+          counter: await this.pos.findCounter(open.id),
+          employeeCode: staff?.employeeCode,
+          lines: part.lines.map(({ menuId, quantity }) => ({ menuId, quantity })),
+          restaurantId: restaurant.id,
+        };
+      }),
+    );
+    const provider = await this.upiProvider(hospitalId);
+
+    if (!provider) {
+      throw new ConflictException(
+        'These restaurants cannot take UPI payments on the phone yet. Please order at the counter.',
+      );
+    }
+
+    const groupId = randomUUID();
+    const payments = await this.onlinePayments.startGroup(
+      parts.map((part) => ({
+        channel,
+        counterId: part.counter.id,
+        employeeCode: part.employeeCode,
+        lines: part.lines,
+      })),
+      { customerMobile: guest.mobile, customerName: guest.name, provider },
+      returnAddress(dto.returnUrl, groupId, this.keyFor(`group:${groupId}`)),
+      provider === 'RAZORPAY',
+    );
+
+    try {
+      await this.prisma.$transaction(
+        parts.map((part, index) =>
+          this.prisma.qrOrder.create({
+            data: {
+              bedNumber: room?.bedId ?? null,
+              channel,
+              clientOrderId,
+              counterId: part.counter.id,
+              employeeCode: part.employeeCode ?? null,
+              grandTotal: payments[index]!.amount,
+              groupId,
+              hospitalId,
+              instructions: optionalText(dto.instructions) ?? null,
+              lines: part.lines,
+              onlinePaymentId: payments[index]!.id,
+              restaurantId: part.restaurantId,
+              roomNumber: room?.roomName ?? null,
+              source: GuestOrderSource.QR,
+              tableName: null,
+            },
+          }),
+        ),
+      );
+    } catch (error) {
+      // A double tap that raced past the check above: the first one's orders are the answer.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const raced = await this.prisma.qrOrder.findUniqueOrThrow({
+          where: { restaurantId_clientOrderId: { clientOrderId, restaurantId: restaurantIds[0]! } },
+        });
+        if (raced.groupId) return this.groupView(raced.groupId);
+      }
+      throw error;
+    }
+
+    void this.auditLog?.record({
+      action: 'CREATE',
+      entityId: groupId,
+      entityName: 'qr_orders',
+      hospitalId,
+      newValue: { amounts: payments.map((payment) => payment.amount), restaurantIds },
+      summary: `${room ? 'Room' : 'Multi-restaurant QR'} order placed: ${parts.length} restaurants, paid once by UPI`,
+    });
+
+    return this.groupView(groupId);
+  }
+
+  /** Where the guest's multi-restaurant order stands: paid together, then each restaurant's own. */
+  async groupStatus(groupId: string, key: string) {
+    for (const order of await this.ownGroup(groupId, key)) {
+      if (order.status === QrOrderStatus.AWAITING_PAYMENT) {
+        await this.settle(order, (await this.onlinePayments.check(order.onlinePaymentId)).status);
+      }
+    }
+
+    return this.groupView(groupId);
+  }
+
+  /** The guest gives up on paying: the one payment is let go (billed if paid meanwhile). */
+  async groupCancel(groupId: string, key: string) {
+    for (const order of await this.ownGroup(groupId, key)) {
+      if (order.status === QrOrderStatus.AWAITING_PAYMENT) {
+        await this.settle(order, (await this.onlinePayments.cancel(order.onlinePaymentId)).status);
+      }
+    }
+
+    return this.groupView(groupId);
+  }
+
+  private async ownGroup(groupId: string, key: string) {
+    const expected = Buffer.from(this.keyFor(`group:${groupId}`));
+    const given = Buffer.from(key);
+
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      throw new NotFoundException('Order not found.');
+    }
+
+    const orders = await this.prisma.qrOrder.findMany({
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      where: { groupId },
+    });
+
+    if (orders.length === 0) throw new NotFoundException('Order not found.');
+
+    return orders;
+  }
+
+  /**
+   * The orders placed together: each restaurant's as its own page shows it (its key opens its
+   * invoice and its Cancel), and the one payment: its total, checkout or link while it waits.
+   */
+  private async groupView(groupId: string) {
+    const orders = await this.prisma.qrOrder.findMany({
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+      where: { groupId },
+    });
+    const parts = await Promise.all(orders.map((order) => this.view(order.id)));
+    const grandTotal =
+      Math.round(parts.reduce((sum, part) => sum + part.grandTotal, 0) * 100) / 100;
+    const first = parts[0]!;
+
+    return {
+      checkout: first.checkout
+        ? {
+            ...first.checkout,
+            amount: Math.round(grandTotal * 100),
+            name: parts.map((part) => part.restaurantName).join(', '),
+          }
+        : null,
+      grandTotal,
+      id: groupId,
+      key: this.keyFor(`group:${groupId}`),
+      parts,
+      paymentUrl: first.paymentUrl,
+      provider: first.provider,
+      settled: parts.every((part) => part.settled),
+      /** AWAITING_PAYMENT until the one payment settles; then each part has its own status. */
+      status: parts.some((part) => part.status === QrOrderStatus.AWAITING_PAYMENT)
+        ? QrOrderStatus.AWAITING_PAYMENT
+        : first.status,
+    };
+  }
+
   private async upiProvider(hospitalId: string) {
     const gateways = await providersAt(this.prisma, this.config, hospitalId);
 
@@ -1183,6 +1502,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
               },
             },
             orderNumber: true,
+            delayMinutes: true,
             placedAt: true,
             readyAt: true,
             status: true,
@@ -1275,10 +1595,13 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       readyAt: billed?.readyAt?.toISOString() ?? null,
       readyBy:
         billed && prepMinutes
-          ? new Date(billed.placedAt.valueOf() + prepMinutes * 60_000).toISOString()
+          ? new Date(
+              billed.placedAt.valueOf() + (prepMinutes + (billed.delayMinutes ?? 0)) * 60_000,
+            ).toISOString()
           : null,
       /** The restaurant's phone, for the guest's Call restaurant button. */
       restaurantMobile: order.restaurant.mobile || null,
+      restaurantId: order.restaurantId,
       restaurantName: order.restaurant.restaurantName,
       roomNumber: order.roomNumber,
       /**

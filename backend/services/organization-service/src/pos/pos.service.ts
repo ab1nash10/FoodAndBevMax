@@ -27,6 +27,7 @@ import {
 } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { openField } from '../common/field-crypto';
+import { menuItemType } from '../common/item-classification';
 import { bestDiscountRule } from '../employee-discounts/employee-discount-rules';
 import { batchKey, heldForReturn } from '../erp-grns/held-batches';
 import { getOrderBy, getPageMeta, getPagination, toStatusCounts } from '../common/pagination';
@@ -61,8 +62,8 @@ import {
   providersAt,
 } from './online-payment-providers';
 import {
+  billNumber,
   financialYear,
-  financialYearLabel,
   isOnSale,
   priceBill,
   sellableMenu,
@@ -131,7 +132,11 @@ const stockOf = (stock: Map<string, number>, itemId: string, itemType: ItemType 
 function stockTakes(
   priced: ReadonlyArray<{
     line: Pick<PosOrderLineDto, 'batchNumber' | 'expiryDate'>;
-    menu: { item: { itemName: string; itemType: ItemType | null }; itemId: string };
+    menu: {
+      item: { itemName: string; itemType: ItemType | null };
+      itemId: string;
+      storeId: string | null;
+    };
     quantity: number;
   }>,
   scannedAtTill: boolean,
@@ -139,7 +144,9 @@ function stockTakes(
   const toTake = new Map<string, StockTake>();
 
   for (const { line, menu, quantity } of priced) {
-    const isMrp = menu.item.itemType === ItemType.MRP;
+    // The menu entry's own type: one item may be MRP here and Readymade elsewhere (2026-12-23).
+    const type = menuItemType(menu);
+    const isMrp = type === ItemType.MRP;
     const batchNumber = isMrp ? (optionalText(line.batchNumber) ?? null) : null;
 
     if (isMrp && !batchNumber && scannedAtTill) {
@@ -152,7 +159,7 @@ function stockTakes(
     const key = `${menu.itemId}|${batchNumber?.toLowerCase() ?? ''}|${expiryDate ?? ''}`;
     toTake.set(key, {
       batchNumber,
-      counted: counts(menu.item.itemType),
+      counted: counts(type),
       expiryDate,
       itemId: menu.itemId,
       name: menu.item.itemName,
@@ -857,8 +864,8 @@ export class PosService {
 
     // ponytail: every bed at once (about 600 at the largest location), searched on the till.
     return this.prisma.room.findMany({
-      orderBy: { roomName: 'asc' },
-      select: { id: true, roomName: true },
+      orderBy: [{ roomName: 'asc' }, { bedId: 'asc' }],
+      select: { bedId: true, id: true, roomName: true },
       take: 5000,
       where: {
         deletedAt: null,
@@ -892,29 +899,37 @@ export class PosService {
    * The counter restaurant's menu for a channel: price for that channel, GST, food type,
    * category, whether it is on sale now, and the counter's stock (null when the counter does not
    * keep stock of it, e.g. tea made to order).
+   *
+   * `withInactive` (the guests' QR menu) also lists deactivated entries, never on sale, unless
+   * the same item is on the menu in an active one.
    */
-  async menu(query: PosMenuQueryDto) {
+  async menu(query: PosMenuQueryDto, { withInactive = false } = {}) {
     const counter = await this.findCounter(query.counterId);
     const now = new Date();
     // In the restaurant's own order (Menu order screen); the QR page lists this menu too.
-    const menus = await inMenuOrder(
+    const rows = await inMenuOrder(
       this.prisma,
       counter.restaurantId,
       await this.prisma.restaurantMenu.findMany({
         include: {
           category: { select: { categoryName: true, id: true, sortOrder: true } },
-          item: { select: { itemCode: true, itemName: true, itemType: true, type: true } },
+          item: {
+            select: { isActive: true, itemCode: true, itemName: true, itemType: true, type: true },
+          },
         },
         orderBy: menuOrderBy,
         where: {
           deletedAt: null,
-          isActive: true,
           ...sellableMenu,
+          ...(withInactive ? { item: { deletedAt: null } } : { isActive: true }),
           restaurantId: counter.restaurantId,
           serveAt: { in: servedOn(query.channel) },
         },
       }),
     );
+    const isActive = (menu: (typeof rows)[number]) => menu.isActive && menu.item.isActive;
+    const activeItems = new Set(rows.filter(isActive).map((menu) => menu.itemId));
+    const menus = rows.filter((menu) => isActive(menu) || !activeItems.has(menu.itemId));
     const itemIds = menus.map((menu) => menu.itemId);
     const { batches, held, stock } = await this.counterStock(
       counter.id,
@@ -930,8 +945,8 @@ export class PosService {
         // Stock on hold for a return to the vendor: at the counter, not for sale.
         ...(held.get(menu.itemId) ? { held: held.get(menu.itemId) } : {}),
         // MRP items sell by the batch scanned off the pack (2026-12-04): the counter's batches.
-        ...(menu.item.itemType === ItemType.MRP ? { batches: batches.get(menu.itemId) ?? [] } : {}),
-        itemType: menu.item.itemType,
+        ...(menuItemType(menu) === ItemType.MRP ? { batches: batches.get(menu.itemId) ?? [] } : {}),
+        itemType: menuItemType(menu),
         availableTimes: menu.availableTimes,
         category: menu.category,
         daysOfWeek: menu.daysOfWeek,
@@ -941,14 +956,14 @@ export class PosService {
         isAvailable: menu.isAvailable,
         isDiscountable: menu.isDiscountable,
         isGstInclusive: menu.isGstInclusive,
-        isOnSale: isOnSale(menu, now),
+        isOnSale: isActive(menu) && isOnSale(menu, now),
         itemCode: menu.item.itemCode,
         itemId: menu.itemId,
         itemName: menu.item.itemName,
         menuItemCode: menu.menuItemCode,
         preparationTimeMinutes: menu.preparationTimeMinutes,
         price: channelPrice(menu, query.channel),
-        stock: stockOf(stock, menu.itemId, menu.item.itemType),
+        stock: stockOf(stock, menu.itemId, menuItemType(menu)),
       })),
     };
   }
@@ -1715,13 +1730,13 @@ export class PosService {
       where: { businessDate, counterId: counter.id, source: OrderSource.COUNTER },
     });
     // The short location code (the prefix without MAX, as the ERP unit), the financial year and
-    // six digits (the user, 2026-12-04): PPG/26-27/000042, 16 characters as GST allows.
-    const prefix = `${isComplimentary ? 'IHC' : ''}${erpUnit(counter.hospital)}/${financialYearLabel(counts.sequenceYear ?? year)}`;
+    // six digits (the user, 2026-12-04), within GST's 16 characters.
+    const head = `${isComplimentary ? 'IHC' : ''}${erpUnit(counter.hospital)}`;
 
     const order = await tx.restaurantOrder.create({
       data: {
         bedNumber: optionalText(dto.bedNumber),
-        billNumber: `${prefix}/${String(taken).padStart(6, '0')}`,
+        billNumber: billNumber(head, counts.sequenceYear ?? year, taken),
         businessDate,
         channel: dto.channel,
         complimentaryReason: isComplimentary ? optionalText(dto.complimentaryReason) : null,

@@ -77,7 +77,8 @@ export function priceBill(inputs: readonly PricedInput[]): BillTotals {
     },
   );
   const exact = subtotal - discountTotal + gstTotal;
-  const grand = Math.round(exact / 100) * 100;
+  // Any paise round UP to the next rupee, never down (user, 2026-12-23).
+  const grand = Math.ceil(exact / 100) * 100;
 
   return {
     discountTotal: toRupees(discountTotal),
@@ -165,4 +166,18 @@ export function isInSchedule(
     (schedule.days.length === 0 || schedule.days.includes(weekday as string)) &&
     (!schedule.from || !schedule.to || isWithin(schedule.from, schedule.to, minute))
   );
+}
+
+/**
+ * A bill number within GST's 16 characters (the user, 2026-12-23): PPG/26-27/000042. A code
+ * longer than three letters (SMART, IHC slips) shows the year's start only, SMART/26/000042, and
+ * one longer than six loses its punctuation and is cut. `head` is the location's code, with IHC
+ * in front for a complimentary slip.
+ */
+export function billNumber(head: string, year: number, sequence: number): string {
+  const label = financialYearLabel(year);
+  const short = head.length > 3;
+  const code = head.length > 6 ? head.replace(/[^a-z0-9]/gi, '').slice(0, 6) : head;
+
+  return `${code}/${short ? label.slice(0, 2) : label}/${String(sequence).padStart(6, '0')}`;
 }

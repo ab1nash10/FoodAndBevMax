@@ -100,7 +100,7 @@ export class ApproveShiftDto {
 }
 
 export class SendBackShiftDto {
-  @ApiProperty({ description: 'What the restaurant admin should fix.', maxLength: 300 })
+  @ApiProperty({ description: 'What the Kitchen Supervisor should fix.', maxLength: 300 })
   @IsString()
   @IsNotEmpty({ message: 'Say what should be fixed.' })
   @MaxLength(300)

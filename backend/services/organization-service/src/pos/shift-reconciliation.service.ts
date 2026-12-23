@@ -79,7 +79,7 @@ interface LoadedPayment {
 
 /**
  * Payment reconciliation and Supervisor approval, per closed shift (the user, 2026-11-26). The
- * restaurant admin gives a reason for each cash, UPI and card difference; a Supervisor then
+ * Kitchen Supervisor gives a reason for each cash, UPI and card difference; a Super Admin then
  * approves every shift, matched or not, or sends it back with a comment. Approval makes the
  * shift's money final: its bills can no longer be amended or cancelled, and its restaurant's day
  * can go to the ERP once all its shifts are approved. Reads are limited to the user's locations
@@ -116,7 +116,7 @@ export class ShiftReconciliationService {
     };
   }
 
-  /** The restaurant admin's reasons for the shift's differences: it then waits for approval. */
+  /** The Kitchen Supervisor's reasons for the shift's differences: it then waits for approval. */
   async saveReasons(shiftId: string, dto: SaveShiftReasonsDto, context: ActorContext) {
     await this.prisma.$transaction(async (tx) => {
       const { shift, view } = await this.loadForChange(tx, shiftId);
@@ -209,7 +209,7 @@ export class ShiftReconciliationService {
     return this.one(shiftId);
   }
 
-  /** A Supervisor sends the shift back to the restaurant admin, saying what to fix. */
+  /** A Supervisor sends the shift back to the Kitchen Supervisor, saying what to fix. */
   async sendBack(shiftId: string, dto: SendBackShiftDto, context: ActorContext) {
     await this.prisma.$transaction(async (tx) => {
       const { shift, view } = await this.loadForChange(tx, shiftId);
@@ -345,8 +345,8 @@ export class ShiftReconciliationService {
 
 const notWaiting: Record<'APPROVED' | 'NEEDS_REASON' | 'SENT_BACK', string> = {
   APPROVED: 'This shift is already approved.',
-  NEEDS_REASON: 'This shift still needs the restaurant admin’s reason for each difference.',
-  SENT_BACK: 'This shift was sent back: it waits for the restaurant admin to send it again.',
+  NEEDS_REASON: 'This shift still needs the Kitchen Supervisor’s reason for each difference.',
+  SENT_BACK: 'This shift was sent back: it waits for the Kitchen Supervisor to send it again.',
 };
 
 function toView(
