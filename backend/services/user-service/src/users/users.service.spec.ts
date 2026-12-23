@@ -40,7 +40,7 @@ const roles = {
   kitchen: role('role-kitchen', 'Kitchen', 'SINGLE', ['perm-kot']),
   menu: role('role-menu', 'Menu Lead', 'SINGLE', ['perm-menu']),
   delivery: role('role-delivery', 'Delivery Operator', 'SINGLE', []),
-  pos: role('role-pos', 'Restaurant/POS Operator', 'SINGLE', ['perm-kot']),
+  pos: role('role-pos', 'POS Operator', 'SINGLE', ['perm-kot']),
   retired: role('role-retired', 'Retired', 'SINGLE', [], 'INACTIVE'),
   superAdmin: role('role-sa', 'Super Admin', 'ALL', ['perm-kot', 'perm-menu', 'perm-user']),
 };
@@ -108,13 +108,13 @@ const badRequest = (pattern: RegExp) => (error: unknown) =>
 const forbidden = (pattern: RegExp) => (error: unknown) =>
   error instanceof ForbiddenException && pattern.test(error.message);
 
-const newUser = (roleId: string, hospitalIds?: string[]) => ({
+const newUser = (roleIds: string | string[], hospitalIds?: string[]) => ({
   email: 'Asha.K@Max.IN',
   employeeCode: 'EMP9',
   hospitalIds,
   mobile: '9876543210',
   name: 'Asha K',
-  roleId,
+  roleIds: [roleIds].flat(),
 });
 
 function usersService(options: { createError?: Error; superAdminsLeft?: number } = {}) {
@@ -304,7 +304,7 @@ test('a non-Super Admin can never grant the Super Admin role', async () => {
   await assert.rejects(service.create(newUser('role-sa', ['h1']), admin), onlySuperAdmin);
   await assert.rejects(service.assignRole('u-cook', { roleId: 'role-sa' }, admin), onlySuperAdmin);
   await assert.rejects(
-    service.update('u-cook', { hospitalIds: ['h1'], roleId: 'role-sa' }, admin),
+    service.update('u-cook', { hospitalIds: ['h1'], roleIds: ['role-sa'] }, admin),
     onlySuperAdmin,
   );
 
@@ -321,7 +321,7 @@ test('a non-Super Admin cannot edit, demote, delete or re-permission a Super Adm
     { designation: 'Owner' },
     { email: 'mine@max.in' },
     { status: 'DISABLED' as const },
-    { hospitalIds: ['h1'], roleId: 'role-kitchen' },
+    { hospitalIds: ['h1'], roleIds: ['role-kitchen'] },
   ]) {
     await assert.rejects(service.update('u-sa', dto, admin), onlySuperAdmin, JSON.stringify(dto));
   }
@@ -450,7 +450,7 @@ test('an admin stays inside their own locations, scope and permissions', async (
   // A user who already holds a role the admin could not grant keeps saving with it.
   await service.update(
     'u-menu',
-    { hospitalIds: ['h2'], name: 'Meera S', roleId: 'role-menu' },
+    { hospitalIds: ['h2'], name: 'Meera S', roleIds: ['role-menu'] },
     admin,
   );
 });
@@ -460,7 +460,7 @@ test('only a Super Admin may change their own role, locations, status, permissio
   const ownChange = forbidden(/You cannot change your own/);
 
   await assert.rejects(
-    service.update('u-admin', { hospitalIds: ['h1'], roleId: 'role-kitchen' }, admin),
+    service.update('u-admin', { hospitalIds: ['h1'], roleIds: ['role-kitchen'] }, admin),
     ownChange,
   );
   await assert.rejects(service.update('u-admin', { hospitalIds: ['h1'] }, admin), ownChange);
@@ -479,7 +479,7 @@ test('only a Super Admin may change their own role, locations, status, permissio
   // Re-sending the same role, locations and status with a new name is not a self change.
   const saved = await service.update(
     'u-admin',
-    { hospitalIds: ['h2', 'h1'], name: 'Anil K', roleId: 'role-admin', status: 'ACTIVE' },
+    { hospitalIds: ['h2', 'h1'], name: 'Anil K', roleIds: ['role-admin'], status: 'ACTIVE' },
     admin,
   );
   assert.equal(saved?.name, 'Anil K');
@@ -536,7 +536,7 @@ test('re-sending unchanged details keeps the user signed in; a real change ends 
   const sessionsEnded = () =>
     wrote('user.updateMany').filter((args) => JSON.stringify(args).includes('sessionVersion'));
 
-  await service.update('u-cook', { ...cook, roleId: 'role-kitchen', status: 'ACTIVE' }, admin);
+  await service.update('u-cook', { ...cook, roleIds: ['role-kitchen'], status: 'ACTIVE' }, admin);
   assert.equal(sessionsEnded().length, 0);
 
   for (const dto of [
@@ -591,7 +591,7 @@ test('an admin cannot disable, re-role, move, re-permission or delete a user hol
   for (const dto of [
     { status: 'DISABLED' as const },
     { hospitalIds: ['h1'] },
-    { hospitalIds: ['h2'], roleId: 'role-kitchen' },
+    { hospitalIds: ['h2'], roleIds: ['role-kitchen'] },
   ]) {
     await assert.rejects(
       service.update('u-menu', dto, admin),
@@ -725,93 +725,108 @@ test('assigning locations in bulk is all or nothing, held to each user’s role'
   ]);
 });
 
-test('a user holds one role, plus at most one operator role beside an admin-side role', async () => {
-  const create = (
-    roleId: string,
-    operatorRoleId: string | null,
-    hospitalIds = ['h1'],
-    operatorHospitalId: string | undefined = operatorRoleId ? hospitalIds[0] : undefined,
-  ) =>
+const names = (user: { roles: Array<{ name: string }> } | undefined) =>
+  user?.roles.map(({ name }) => name);
+
+test('a user holds any number of roles, of which at most one is an operator role', async () => {
+  const create = (roleIds: string[], hospitalIds = ['h1'], operatorHospitalId?: string) =>
     usersService().service.create(
-      { ...newUser(roleId, hospitalIds), operatorHospitalId, operatorRoleId },
+      { ...newUser(roleIds, hospitalIds), operatorHospitalId },
       superAdmin,
     );
-  const names = (user: { roles: Array<{ name: string }> } | undefined) =>
-    user?.roles.map(({ name }) => name);
 
-  // Admin + Restaurant/POS Operator; the Admin role still decides the locations (several).
-  const both = await create('role-admin', 'role-pos', ['h1', 'h2']);
-  assert.deepEqual(names(both), ['Admin', 'Restaurant/POS Operator']);
+  // The widest role decides the locations (several here) and comes first, however they were sent.
+  const all = await create(['role-pos', 'role-menu', 'role-admin'], ['h1', 'h2'], 'h2');
+  assert.deepEqual(names(all), ['Admin', 'Menu Lead', 'POS Operator']);
+  assert.equal(all?.locationScope, 'MULTI');
   assert.deepEqual(
-    both?.hospitals.map(({ id }) => id),
+    all?.hospitals.map(({ id }) => id),
     ['h1', 'h2'],
   );
   assert.deepEqual(
-    both?.roles.map(({ isAddOn }) => isAddOn),
-    [false, true],
+    all?.roles.map(({ isOperator }) => isOperator),
+    [false, false, true],
   );
-  // The operator role works at one location of theirs (the user, 2026-12-17).
-  assert.equal(both?.operatorHospitalId, 'h1');
+
+  // Beside another role, an operator role works at one location of theirs (2026-12-17).
+  assert.equal(all?.operatorHospitalId, 'h2');
   await assert.rejects(
-    create('role-admin', 'role-pos', ['h1', 'h2'], ''),
+    create(['role-admin', 'role-pos'], ['h1', 'h2']),
     badRequest(/Choose the operator location/),
   );
   await assert.rejects(
-    create('role-admin', 'role-pos', ['h1'], 'h2'),
+    create(['role-admin', 'role-pos'], ['h1'], 'h2'),
     badRequest(/must be one of their locations/),
   );
 
-  // Never two operator roles, and only an operator role goes in the operator slot.
-  await assert.rejects(create('role-pos', 'role-delivery'), badRequest(/already an operator role/));
-  await assert.rejects(create('role-admin', 'role-menu'), badRequest(/operator role must be/));
-  await assert.rejects(create('role-admin', 'role-sa'), badRequest(/operator role must be/));
-  assert.deepEqual(names(await create('role-pos', null)), ['Restaurant/POS Operator']);
+  // Never two operator roles, with or without another role.
+  for (const roleIds of [
+    ['role-pos', 'role-delivery'],
+    ['role-admin', 'role-pos', 'role-delivery'],
+  ]) {
+    await assert.rejects(create(roleIds, ['h1'], 'h1'), badRequest(/Only one operator role/));
+  }
+
+  // On its own it works at the login's one location.
+  const pos = await create(['role-pos'], ['h1'], 'h1');
+  assert.deepEqual(names(pos), ['POS Operator']);
+  assert.equal(pos?.operatorHospitalId, null);
 });
 
-test('an edit adds, keeps or removes the operator role', async () => {
+test('an edit adds, keeps or removes roles', async () => {
   const { service, users } = usersService();
-  const names = () => users.get('u-admin')?.roles.map(({ role: held }) => held.name);
-  const anil = { hospitalIds: ['h1', 'h2'], roleId: 'role-admin' };
+  const held = () => users.get('u-admin')?.roles.map(({ role: { name } }) => name);
+  const hospitalIds = ['h1', 'h2'];
 
   await assert.rejects(
-    service.update('u-admin', { ...anil, operatorRoleId: 'role-delivery' }, superAdmin),
+    service.update(
+      'u-admin',
+      { hospitalIds, roleIds: ['role-admin', 'role-delivery'] },
+      superAdmin,
+    ),
     badRequest(/Choose the operator location/),
   );
   await service.update(
     'u-admin',
-    { ...anil, operatorHospitalId: 'h2', operatorRoleId: 'role-delivery' },
+    { hospitalIds, operatorHospitalId: 'h2', roleIds: ['role-admin', 'role-delivery'] },
     superAdmin,
   );
-  assert.deepEqual(names(), ['Admin', 'Delivery Operator']);
+  assert.deepEqual(held(), ['Admin', 'Delivery Operator']);
 
-  // Left out, it stays.
+  // Left out, the roles stay; so do the locations when only the roles are sent.
   await service.update('u-admin', { name: 'Anil K' }, superAdmin);
-  await service.update('u-admin', anil, superAdmin);
-  assert.deepEqual(names(), ['Admin', 'Delivery Operator']);
+  await service.update(
+    'u-admin',
+    { roleIds: ['role-admin', 'role-menu', 'role-delivery'] },
+    superAdmin,
+  );
+  assert.deepEqual(held(), ['Admin', 'Menu Lead', 'Delivery Operator']);
+  assert.equal(users.get('u-admin')?.assignedHospitals.length, 2);
 
-  // Changing the main role to an operator role while one is held beside it is refused.
   await assert.rejects(
-    service.update('u-admin', { hospitalIds: ['h1'], roleId: 'role-pos' }, superAdmin),
-    badRequest(/already an operator role/),
+    service.update('u-admin', { roleIds: ['role-admin', 'role-pos', 'role-delivery'] }, superAdmin),
+    badRequest(/Only one operator role/),
   );
 
+  // In bulk too, the operator location has to stay one of theirs.
   assert.equal(users.get('u-admin')?.operatorHospitalId, 'h2');
+  await assert.rejects(
+    service.assignLocations({ hospitalIds: ['h1'], userIds: ['u-admin'] }, superAdmin),
+    badRequest(/must be one of their locations/),
+  );
 
-  await service.update('u-admin', { ...anil, operatorRoleId: null }, superAdmin);
-  assert.deepEqual(names(), ['Admin']);
+  await service.update('u-admin', { hospitalIds, roleIds: ['role-admin'] }, superAdmin);
+  assert.deepEqual(held(), ['Admin']);
   assert.equal(users.get('u-admin')?.operatorHospitalId, null);
 });
 
-test('the main role comes first, however the roles were stored', async () => {
+test('the widest role comes first and the operator role last, however they were stored', async () => {
   const { service, users } = usersService();
-  users.get('u-admin')!.roles = [{ role: roles.pos }, { role: roles.admin }];
+  users.get('u-admin')!.roles = [{ role: roles.pos }, { role: roles.menu }, { role: roles.admin }];
 
   const anil = await service.getById('u-admin', superAdmin);
 
-  assert.deepEqual(
-    anil.roles.map(({ name }) => name),
-    ['Admin', 'Restaurant/POS Operator'],
-  );
+  assert.deepEqual(names(anil), ['Admin', 'Menu Lead', 'POS Operator']);
   assert.equal(anil.locationScope, 'MULTI');
 });
 

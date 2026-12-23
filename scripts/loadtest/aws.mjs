@@ -28,15 +28,15 @@ const base = (process.env.AAHAR_URL ?? '').replace(/\/+$/, '');
 if (process.env.LOADTEST_INSECURE === '1') process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
 const email = (n) => `loadtest-${String(n).padStart(4, '0')}@aahar.test`;
-// The same split as seed-users.sql: half cashiers, then inventory, kitchen and admins.
+// The same split as seed-users.sql: half cashiers, then store supervisors, kitchen and kitchen supervisors.
 const roleOf = (n) =>
   n <= 500
-    ? 'Restaurant/POS Operator'
+    ? 'POS Operator'
     : n <= 750
-      ? 'Inventory Manager'
+      ? 'Store Supervisor'
       : n <= 900
         ? 'Kitchen Operator'
-        : 'Admin';
+        : 'Kitchen Supervisor';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function need(name) {
@@ -115,10 +115,10 @@ async function setup() {
   const roles = (await api('GET', '/roles?limit=100', token)).data;
   const roleIds = Object.fromEntries((roles.items ?? roles).map((role) => [role.name, role.id]));
   for (const name of [
-    'Restaurant/POS Operator',
-    'Inventory Manager',
+    'POS Operator',
+    'Store Supervisor',
     'Kitchen Operator',
-    'Admin',
+    'Kitchen Supervisor',
   ]) {
     if (!roleIds[name]) throw new Error(`no role named ${name}`);
   }
@@ -163,7 +163,7 @@ async function setup() {
         mobile: String(7000000000 + n),
         name: `Load Test ${n}`,
         password,
-        roleId: roleIds[roleOf(n)],
+        roleIds: [roleIds[roleOf(n)]],
       });
       if (res.status >= 300) throw new Error(`user ${n}: ${res.status} ${res.message}`);
       userIds[n] = res.data.id;

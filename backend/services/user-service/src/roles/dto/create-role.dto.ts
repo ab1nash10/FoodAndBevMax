@@ -12,7 +12,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { DisplayName } from '../../common/display-name.decorator';
 
 export class CreateRoleDto {
-  @ApiProperty({ example: 'Admin' })
+  @ApiProperty({ example: 'Auditor' })
   @IsNotEmpty()
   @IsString()
   @MaxLength(80)

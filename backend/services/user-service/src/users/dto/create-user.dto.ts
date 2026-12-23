@@ -1,6 +1,7 @@
 import { UserStatus } from '@prisma/client';
 import {
   ArrayMaxSize,
+  ArrayNotEmpty,
   ArrayUnique,
   IsArray,
   IsEmail,
@@ -40,21 +41,21 @@ export class CreateUserDto {
   @IsEmail()
   email!: string;
 
-  @ApiProperty()
-  @IsUUID()
-  roleId!: string;
-
-  @ApiPropertyOptional({
-    description: 'Restaurant/POS, Delivery or Kitchen Operator, held beside the main role.',
-    nullable: true,
+  @ApiProperty({
+    description:
+      'Every role the user holds. At most one of them an operator role (Delivery, Kitchen or POS Operator).',
+    type: [String],
   })
-  @IsOptional()
-  @IsUUID()
-  operatorRoleId?: string | null;
+  @ArrayMaxSize(20)
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @IsArray()
+  @IsUUID(undefined, { each: true })
+  roleIds!: string[];
 
   @ApiPropertyOptional({
     description:
-      'With an operator role beside an admin role: the one location they work at as an operator (one of their locations).',
+      'With an operator role beside another role: the one location they work at as an operator (one of their locations).',
     nullable: true,
   })
   @IsOptional()

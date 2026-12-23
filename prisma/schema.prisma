@@ -429,6 +429,7 @@ model Hospital {
   kitchenProductions       KitchenProduction[]
   kitchens                 Kitchen[]
   rooms                    Room[]
+  multiRestaurantQrs       MultiRestaurantQr[]
   locations                Location[]
   assignedUsers            UserHospital[]
   itemPrices               ItemPrice[]
@@ -582,7 +583,10 @@ model Room {
   /// Set for a table: the restaurant it stands in. Null for a room or bed.
   restaurantId String?   @map("restaurant_id") @db.Uuid
   roomCode     String    @unique @map("room_code")
+  /// A room's or bed's Room no.; a table's name.
   roomName     String    @map("room_name")
+  /// The bed in that room ("A"); null for a whole room and for a table.
+  bedId        String?   @map("bed_id") @db.VarChar(50)
   isActive     Boolean   @default(true) @map("is_active")
   createdAt    DateTime  @default(now()) @map("created_at")
   createdBy    String?   @map("created_by") @db.Uuid
@@ -873,6 +877,10 @@ model RestaurantOrder {
   /// The steward (a Delivery Operator) taking it to the guest, and when they were given it.
   stewardId         String?      @map("steward_id") @db.Uuid
   stewardAssignedAt DateTime?    @map("steward_assigned_at")
+  /// A room order taken off the kitchen's pass: on the board, "To be delivered".
+  pickedUpAt        DateTime?    @map("picked_up_at")
+  /// Minutes the kitchen has pushed its expected-ready time back (Delay 5 / 10 / 15).
+  delayMinutes      Int          @default(0) @map("delay_minutes")
   /// The steward's "Couldn't deliver": why, when and who. The order came off them; giving it to a
   /// steward again clears these.
   undeliveredReason String?      @map("undelivered_reason")
@@ -1113,7 +1121,8 @@ model OnlinePayment {
   qrOrder        QrOrder?
   paymentMachine PaymentMachine?  @relation(fields: [paymentMachineId], references: [id])
 
-  @@unique([provider, providerRef])
+  /// A split payment's parts share the provider reference, one per restaurant counter.
+  @@unique([provider, providerRef, counterId])
   @@index([counterId, status])
   @@index([hospitalId])
   @@map("online_payments")
@@ -1212,6 +1221,8 @@ model QrOrder {
   grandTotal      Decimal          @map("grand_total") @db.Decimal(12, 2)
   onlinePaymentId String           @unique @map("online_payment_id") @db.Uuid
   billedOrderId   String?          @unique @map("billed_order_id") @db.Uuid
+  /// The orders a guest placed together from a multi-restaurant QR, paid once: one per restaurant.
+  groupId         String?          @map("group_id") @db.Uuid
   status          QrOrderStatus    @default(AWAITING_PAYMENT)
   /// Why a paid order could not be billed.
   failureReason   String?          @map("failure_reason")
@@ -1225,7 +1236,28 @@ model QrOrder {
 
   @@unique([restaurantId, clientOrderId])
   @@index([hospitalId, status])
+  @@index([groupId])
   @@map("qr_orders")
+}
+
+/// One QR for several restaurants at a location (the user, 2026-12-23): the guest picks dishes
+/// from any of them and pays once; each restaurant gets its own order, picked up at its counter.
+model MultiRestaurantQr {
+  id            String    @id @default(uuid()) @db.Uuid
+  hospitalId    String    @map("hospital_id") @db.Uuid
+  name          String    @db.VarChar(80)
+  restaurantIds String[]  @map("restaurant_ids") @db.Uuid
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  createdBy     String?   @map("created_by") @db.Uuid
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  updatedBy     String?   @map("updated_by") @db.Uuid
+  deletedAt     DateTime? @map("deleted_at")
+
+  hospital Hospital @relation(fields: [hospitalId], references: [id])
+
+  @@index([hospitalId])
+  @@map("multi_restaurant_qrs")
 }
 
 /// An OTP sent to an employee's registered mobile for their staff discount at QR checkout.
@@ -1857,6 +1889,20 @@ model ErpItemCode {
 
   @@index([itemId])
   @@map("erp_item_codes")
+}
+
+/// The codes F&B sends a gateway to say how the guest pays (the user, 2026-12-23): Pine Labs'
+/// AllowedPaymentMode. One row; unset columns mean Plutus' own codes.
+model PaymentCodeSetting {
+  id               Int      @id @default(1) @map("payment_code_setting_id") @db.SmallInt
+  pinelabsCardCode String   @map("pinelabs_card_code")
+  pinelabsUpiCode  String   @map("pinelabs_upi_code")
+  /// The payment methods and their codes, as edited ([{ code, name }]); null = the Pine Labs document.
+  pinelabsModes    Json?    @map("pinelabs_modes")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+  updatedBy        String?  @map("updated_by") @db.Uuid
+
+  @@map("payment_code_settings")
 }
 
 model ErpGrnSetting {

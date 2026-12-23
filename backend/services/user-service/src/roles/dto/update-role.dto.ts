@@ -14,7 +14,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { DisplayName } from '../../common/display-name.decorator';
 
 export class UpdateRoleDto {
-  @ApiPropertyOptional({ example: 'Admin' })
+  @ApiPropertyOptional({ example: 'Auditor' })
   @IsOptional()
   @IsNotEmpty()
   @IsString()

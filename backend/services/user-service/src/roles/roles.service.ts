@@ -9,7 +9,7 @@ import { Prisma, RecordStatus } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { assertCanChangeRoles, assertHoldsPermissions } from '../common/actor-scope';
-import { isAddOnRole, isOperatorRole } from '../common/operator-roles';
+import { isOperatorRole } from '../common/operator-roles';
 import { assertSuperAdminActor, isSuperAdminRole } from '../common/super-admin';
 import { AssignPermissionsDto } from './dto/assign-permissions.dto';
 import { CreateRoleDto } from './dto/create-role.dto';
@@ -42,8 +42,7 @@ function toRoleResponse(role: RoleWithPermissions) {
     deletedAt: role.deletedAt,
     description: role.description,
     id: role.id,
-    /** May be held as the operator role beside another role. */
-    isAddOn: isAddOnRole(role.name),
+    /** A login holds at most one of these. */
     isOperator: isOperatorRole(role.name),
     locationScope: role.locationScope,
     name: role.name,

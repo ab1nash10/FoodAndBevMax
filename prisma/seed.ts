@@ -199,7 +199,7 @@ const defaultPermissions = [
     'COMPLIMENTARY',
     'Approve and bill complimentary meals',
   ],
-  // Ticked per operator on the Operators screen (2026-12-07); migration
+  // Ticked per operator on the Users screen (2026-12-07); migration
   // 20261207180000_operator_access_permissions gave them to whoever did the job before.
   ['POS_COUNTER_ORDER', 'POS_ORDER', 'COUNTER', 'Bill counter (walk-in) orders'],
   ['POS_TABLE_ORDER', 'POS_ORDER', 'TABLE', 'Bill table orders at a counter'],
@@ -281,44 +281,11 @@ async function main() {
       },
     });
 
-    const admin = await tx.role.upsert({
-      create: {
-        description: 'Administration role for day-to-day management',
-        locationScope: LocationScope.MULTI,
-        name: 'Admin',
-      },
-      update: {
-        deletedAt: null,
-        description: 'Administration role for day-to-day management',
-        locationScope: LocationScope.MULTI,
-      },
-      where: {
-        name: 'Admin',
-      },
-    });
-
     await tx.rolePermission.createMany({
       data: permissions.map((permission) => ({
         permissionId: permission.id,
         roleId: superAdmin.id,
       })),
-      skipDuplicates: true,
-    });
-
-    await tx.rolePermission.createMany({
-      data: permissions
-        // Posting to the ERP is a finance decision: Super Admin only until granted on purpose.
-        // Approving shifts is the Supervisor's: an admin gives the reasons, so does not approve them.
-        .filter(
-          (permission) =>
-            !permission.code.endsWith('_DELETE') &&
-            permission.code !== 'ERP_POSTING_SEND' &&
-            permission.code !== 'SHIFT_APPROVE',
-        )
-        .map((permission) => ({
-          permissionId: permission.id,
-          roleId: admin.id,
-        })),
       skipDuplicates: true,
     });
 

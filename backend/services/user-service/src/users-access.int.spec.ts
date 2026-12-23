@@ -82,7 +82,6 @@ const userShape = {
     {
       description: null,
       id: 'string',
-      isAddOn: 'boolean',
       isOperator: 'boolean',
       locationScope: 'string',
       name: 'string',
@@ -186,7 +185,7 @@ describe.skipIf(!databaseUrl)(
         hospitalIds: [hA],
         mobile: nextMobile(),
         name: `int api user ${n}`,
-        roleId: staffRoleId,
+        roleIds: [staffRoleId],
         ...overrides,
       };
     }
@@ -383,7 +382,8 @@ describe.skipIf(!databaseUrl)(
         const invalid: Array<[Body, string]> = [
           [{ email: undefined }, 'email must be an email'],
           [{ mobile: '12345' }, 'mobile must match /^\\d{10}$/ regular expression'],
-          [{ roleId: 'nope' }, 'roleId must be a UUID'],
+          [{ roleIds: ['nope'] }, 'each value in roleIds must be a UUID'],
+          [{ roleIds: [] }, 'roleIds should not be empty'],
           [{ hospitalIds: ['nope'] }, 'each value in hospitalIds must be a UUID'],
           [{ status: 'GONE' }, 'status must be one of the following values: ACTIVE, DISABLED'],
           [{ avatarUrl: 'javascript:alert(1)' }, 'avatarUrl must be a relative path or https URL'],
@@ -406,16 +406,16 @@ describe.skipIf(!databaseUrl)(
 
         const single = `The Int Staff ${run} role works at a single location, so exactly one location must be assigned`;
         const rules: Array<[Body, string]> = [
-          [{ roleId: randomUUID() }, 'Role not found'],
+          [{ roleIds: [randomUUID()] }, 'Role not found'],
           [{ hospitalIds: [] }, single],
           [{ hospitalIds: [hA, hB] }, single],
           [{ hospitalIds: [randomUUID()] }, 'One or more locations were not found'],
           [
-            { hospitalIds: [], roleId: multiRoleId },
+            { hospitalIds: [], roleIds: [multiRoleId] },
             `The Int Multi ${run} role requires at least one assigned location`,
           ],
           [
-            { hospitalIds: [], roleId: globalRoleId },
+            { hospitalIds: [], roleIds: [globalRoleId] },
             `Choose a default location for the Int Global ${run} role`,
           ],
         ];
@@ -454,11 +454,14 @@ describe.skipIf(!databaseUrl)(
         expect([row.createdBy, row.hospitalId, row.sessionVersion]).toEqual([superAdminId, hA, 0]);
 
         // A MULTI role keeps every location; the first becomes the default.
-        const multi = await apiUser({ hospitalIds: [hB, hA], roleId: multiRoleId });
+        const multi = await apiUser({ hospitalIds: [hB, hA], roleIds: [multiRoleId] });
         expect(multi.defaultLocationId).toBe(hB);
         expect((multi.hospitals as Body[]).map(({ id }) => id).sort()).toEqual([hA, hB].sort());
         // An ALL role still starts somewhere.
-        const global = await apiUser({ roleId: globalRoleId });
+        const global = await apiUser({ roleIds: [globalRoleId] });
+        // Working everywhere, they are listed at every location.
+        const listedAtB = await ok('GET', `/users?search=${run}&limit=100&hospitalId=${hB}`);
+        expect((listedAtB.items as Body[]).map(({ id }) => id)).toContain(global.id);
         expect([global.locationScope, global.defaultLocationId]).toEqual(['ALL', hA]);
       });
 
@@ -529,22 +532,19 @@ describe.skipIf(!databaseUrl)(
         expect(await idsOf('status=DISABLED')).not.toContain(inA.id);
         expect(await idsOf(`roleId=${adminRoleId}`)).toEqual([adminId]);
 
-        // The operator roles (a fixed list) have their own screen; everyone else is on Admins.
+        // Everyone is on the one Users screen, operators too.
         const kitchenOperator = await prisma.role.upsert({
           create: { locationScope: 'SINGLE', name: 'Kitchen Operator' },
           update: {},
           where: { name: 'Kitchen Operator' },
         });
-        const operator = await apiUser({ roleId: kitchenOperator.id });
+        const operator = await apiUser({ roleIds: [kitchenOperator.id] });
         expect(operator.roles).toEqual([
           expect.objectContaining({ isOperator: true, name: 'Kitchen Operator' }),
         ]);
         expect(inA.roles).toEqual([expect.objectContaining({ isOperator: false })]);
-        expect(await idsOf('group=OPERATORS')).toEqual([operator.id]);
-        expect(await idsOf('group=ADMINS')).toEqual(
-          expect.arrayContaining([inA.id, inB.id, adminId]),
-        );
-        expect(await idsOf('group=ADMINS')).not.toContain(operator.id);
+        expect(await idsOf('')).toEqual(expect.arrayContaining([inA.id, operator.id, adminId]));
+        expect(await idsOf(`roleId=${kitchenOperator.id}`)).toEqual([operator.id]);
         // When they last signed in, as the auth service stamps it.
         const signedInAt = new Date('2026-11-18T10:19:58.000Z');
         await prisma.user.update({
@@ -565,7 +565,7 @@ describe.skipIf(!databaseUrl)(
           'limit=0',
           'page=0',
           'status=GONE',
-          'group=EVERYONE',
+          'group=ADMINS',
           'roleId=nope',
           'hospitalId=1',
         ]) {
@@ -584,25 +584,27 @@ describe.skipIf(!databaseUrl)(
         ]);
       });
 
-      it('one role plus one operator role, on Admins and Operators both; inactive comes off its POS devices', async () => {
+      it('several roles, at most one of them an operator role; inactive comes off its POS devices', async () => {
         const named = (name: string) =>
           prisma.role.upsert({
             create: { locationScope: 'SINGLE', name },
             update: {},
             where: { name },
           });
-        const pos = await named('Restaurant/POS Operator');
+        const pos = await named('POS Operator');
         const delivery = await named('Delivery Operator');
-        const idsOf = async (query: string) =>
-          ((await ok('GET', `/users?search=${run}&limit=100&${query}`)).items as Body[]).map(
-            ({ id }) => id,
-          );
+        const roleNames = (user: Body) => (user.roles as Body[]).map(({ name }) => name);
+        const at = async (hospitalId: string) =>
+          (
+            (await ok('GET', `/users?search=${run}&limit=100&hospitalId=${hospitalId}`))
+              .items as Body[]
+          ).map(({ id }) => id);
 
-        // An operator works at one location (the user, 2026-12-17), even beside an admin role.
-        const beside = { hospitalIds: [hA, hB], operatorRoleId: pos.id, roleId: multiRoleId };
+        // An operator works at one location (the user, 2026-12-17), even beside another role.
+        const beside = { hospitalIds: [hA, hB], roleIds: [multiRoleId, pos.id] };
         expect(refused(await api('POST', '/users', newUserBody(beside)))).toEqual([
           400,
-          'Choose the operator location: a Restaurant/POS Operator works at one location',
+          'Choose the operator location: a POS Operator works at one location',
         ]);
         expect(
           refused(
@@ -617,41 +619,35 @@ describe.skipIf(!databaseUrl)(
           ),
         ).toEqual([400, 'The operator location must be one of their locations']);
 
-        // A multi-location role with Restaurant/POS Operator beside it: an admin at both places, an
-        // operator at one.
-        const both = await apiUser({ ...beside, operatorHospitalId: hA });
-        expect(both.operatorHospitalId).toBe(hA);
-        expect((both.roles as Body[]).map(({ isAddOn, name }) => [name, isAddOn])).toEqual([
-          [`Int Multi ${run}`, false],
-          ['Restaurant/POS Operator', true],
-        ]);
-        const onlyPos = await apiUser({ roleId: pos.id });
-        // One sign-in, two screens (the user, 2026-12-12): Admins for the admin role, Operators for
-        // the operator role beside it.
-        expect(await idsOf('group=ADMINS')).toContain(both.id);
-        expect(await idsOf('group=OPERATORS')).toContain(both.id);
-        expect(await idsOf('group=OPERATORS')).toContain(onlyPos.id);
-        expect(await idsOf('group=ADMINS')).not.toContain(onlyPos.id);
-        // On Operators, only at the location they operate at.
-        expect(await idsOf(`group=OPERATORS&hospitalId=${hA}`)).toContain(both.id);
-        expect(await idsOf(`group=OPERATORS&hospitalId=${hB}`)).not.toContain(both.id);
-        expect(await idsOf(`group=ADMINS&hospitalId=${hB}`)).toContain(both.id);
-
         // Never two operator roles.
-        expect(
-          refused(
-            await api(
-              'POST',
-              '/users',
-              newUserBody({ operatorRoleId: delivery.id, roleId: pos.id }),
-            ),
-          ),
-        ).toEqual([
-          400,
-          'Restaurant/POS Operator is already an operator role, so a second operator role cannot be added',
+        for (const roleIds of [
+          [pos.id, delivery.id],
+          [multiRoleId, pos.id, delivery.id],
+        ]) {
+          expect(
+            refused(await api('POST', '/users', newUserBody({ operatorHospitalId: hA, roleIds }))),
+          ).toEqual([
+            400,
+            'Only one operator role can be held at a time: Delivery Operator, Kitchen Operator, POS Operator',
+          ]);
+        }
+
+        const several = await apiUser({
+          hospitalIds: [hA, hB],
+          operatorHospitalId: hA,
+          roleIds: [pos.id, staffRoleId, multiRoleId],
+        });
+        expect(several.operatorHospitalId).toBe(hA);
+        expect(roleNames(several)).toEqual([
+          `Int Multi ${run}`,
+          `Int Staff ${run}`,
+          'POS Operator',
         ]);
+        expect(await at(hA)).toContain(several.id);
+        expect(await at(hB)).toContain(several.id);
 
         // Made inactive, they come off the POS device they were on.
+        const onlyPos = await apiUser({ roleIds: [pos.id] });
         const device = await prisma.posDevice.create({
           data: { code: `int-${run}`, hospitalId: hA, name: `Int till ${run}` },
         });
@@ -661,34 +657,18 @@ describe.skipIf(!databaseUrl)(
         await ok('PUT', `/users/${String(onlyPos.id)}`, { status: 'DISABLED' });
         expect(await prisma.posDeviceUser.count({ where: { posDeviceId: device.id } })).toBe(0);
 
-        // The operator role comes off again with null.
-        const back = await ok('PUT', `/users/${String(both.id)}`, {
-          hospitalIds: [hA, hB],
-          operatorRoleId: null,
-          roleId: multiRoleId,
-        });
-        expect((back.roles as Body[]).map(({ name }) => name)).toEqual([`Int Multi ${run}`]);
-        expect(back.operatorHospitalId).toBeNull();
-        expect(await idsOf('group=OPERATORS')).not.toContain(both.id);
-
-        // Added from the Operators screen with only the operator role: the same account, its admin
-        // role and locations untouched, now on both screens; None there takes it off again.
-        const added = await ok('PUT', `/users/${String(both.id)}`, {
+        // Roles sent on their own leave the locations as they are.
+        const swapped = await ok('PUT', `/users/${String(several.id)}`, {
           operatorHospitalId: hB,
-          operatorRoleId: delivery.id,
+          roleIds: [multiRoleId, delivery.id],
         });
-        expect(added.operatorHospitalId).toBe(hB);
-        expect((added.roles as Body[]).map(({ name }) => name)).toEqual([
-          `Int Multi ${run}`,
-          'Delivery Operator',
-        ]);
-        expect((added.hospitals as Body[]).map(({ id }) => id).sort()).toEqual([hA, hB].sort());
-        expect(await idsOf('group=OPERATORS')).toContain(both.id);
-        expect(await idsOf('group=ADMINS')).toContain(both.id);
-        const off = await ok('PUT', `/users/${String(both.id)}`, { operatorRoleId: null });
-        expect((off.roles as Body[]).map(({ name }) => name)).toEqual([`Int Multi ${run}`]);
-        expect(await idsOf('group=OPERATORS')).not.toContain(both.id);
-        expect(await idsOf('group=ADMINS')).toContain(both.id);
+        expect(swapped.operatorHospitalId).toBe(hB);
+        expect(roleNames(swapped)).toEqual([`Int Multi ${run}`, 'Delivery Operator']);
+        expect((swapped.hospitals as Body[]).map(({ id }) => id).sort()).toEqual([hA, hB].sort());
+
+        const off = await ok('PUT', `/users/${String(several.id)}`, { roleIds: [multiRoleId] });
+        expect(roleNames(off)).toEqual([`Int Multi ${run}`]);
+        expect(off.operatorHospitalId).toBeNull();
       });
 
       it('update, deactivate and reactivate: each real change ends the user’s sessions', async () => {
@@ -701,7 +681,7 @@ describe.skipIf(!databaseUrl)(
         const same = await ok('PUT', `/users/${id}`, {
           hospitalIds: [hA],
           name: user.name,
-          roleId: staffRoleId,
+          roleIds: [staffRoleId],
           status: 'ACTIVE',
         });
         expect(same).toMatchObject({ name: user.name });
@@ -797,7 +777,7 @@ describe.skipIf(!databaseUrl)(
 
       it('assign a role, and locations in bulk (all or nothing)', async () => {
         const single = await apiUser();
-        const multi = await apiUser({ hospitalIds: [hA, hB], roleId: multiRoleId });
+        const multi = await apiUser({ hospitalIds: [hA, hB], roleIds: [multiRoleId] });
 
         // Role change: the user keeps their locations but is held to the new role's scope.
         const toMulti = await ok('POST', `/users/${String(single.id)}/roles`, {
@@ -860,7 +840,7 @@ describe.skipIf(!databaseUrl)(
       it('an admin sees and manages only users who work inside their locations', async () => {
         const inA = await apiUser();
         const inB = await apiUser({ hospitalIds: [hB] });
-        const inBoth = await apiUser({ hospitalIds: [hA, hB], roleId: multiRoleId });
+        const inBoth = await apiUser({ hospitalIds: [hA, hB], roleIds: [multiRoleId] });
 
         const visible = (
           (await ok('GET', `/users?search=${run}&limit=100`, undefined, adminToken)).items as Body[]
@@ -927,12 +907,14 @@ describe.skipIf(!databaseUrl)(
 
         // No granting a wider scope or permissions the admin lacks.
         expect(
-          refused(await api('POST', '/users', newUserBody({ roleId: globalRoleId }), adminToken)),
+          refused(
+            await api('POST', '/users', newUserBody({ roleIds: [globalRoleId] }), adminToken),
+          ),
         ).toEqual([403, `You cannot assign the Int Global ${run} role`]);
         for (const [method, path, body] of [
-          ['POST', '/users', newUserBody({ roleId: extraRoleId })],
+          ['POST', '/users', newUserBody({ roleIds: [extraRoleId] })],
           ['POST', `/users/${String(inA.id)}/roles`, { roleId: extraRoleId }],
-          ['PUT', `/users/${String(inA.id)}`, { hospitalIds: [hA], roleId: extraRoleId }],
+          ['PUT', `/users/${String(inA.id)}`, { hospitalIds: [hA], roleIds: [extraRoleId] }],
           ['PUT', `/users/${String(inA.id)}/permissions`, { permissionIds: [perm[otherPermCode]] }],
         ] as Array<[string, string, Body]>) {
           expect(refused(await api(method, path, body, adminToken))).toEqual([
@@ -997,7 +979,7 @@ describe.skipIf(!databaseUrl)(
 
       it('an admin cannot disable, re-role, move, re-permission or delete someone holding more', async () => {
         // Inside the admin's location, but holding a permission the admin lacks.
-        const extra = await apiUser({ roleId: extraRoleId });
+        const extra = await apiUser({ roleIds: [extraRoleId] });
         const id = String(extra.id);
         const before = await prisma.user.findUniqueOrThrow({ where: { id } });
         const holdsMore = (what: string) =>
@@ -1008,7 +990,7 @@ describe.skipIf(!databaseUrl)(
           [
             'PUT',
             `/users/${id}`,
-            { hospitalIds: [hA], roleId: staffRoleId },
+            { hospitalIds: [hA], roleIds: [staffRoleId] },
             'role, locations or status',
           ],
           ['POST', `/users/${id}/roles`, { roleId: staffRoleId }, 'role'],
@@ -1046,7 +1028,7 @@ describe.skipIf(!databaseUrl)(
       let saUser: Body = {};
 
       it('a Super Admin may grant Super Admin on create, and edit a Super Admin user', async () => {
-        saUser = await apiUser({ roleId: saRoleId, status: 'DISABLED' });
+        saUser = await apiUser({ roleIds: [saRoleId], status: 'DISABLED' });
         expect(saUser).toMatchObject({
           locationScope: 'ALL',
           roles: [{ name: 'Super Admin' }],
@@ -1076,15 +1058,15 @@ describe.skipIf(!databaseUrl)(
           // Editing, demoting, disabling or deleting a Super Admin user.
           ['PUT', `/users/${id}`, { name: 'Taken Over' }],
           ['PUT', `/users/${id}`, { status: 'ACTIVE' }],
-          ['PUT', `/users/${id}`, { hospitalIds: [hA], roleId: staffRoleId }],
+          ['PUT', `/users/${id}`, { hospitalIds: [hA], roleIds: [staffRoleId] }],
           ['DELETE', `/users/${id}`, undefined],
           ['POST', `/users/${id}/roles`, { roleId: staffRoleId }],
           ['PUT', `/users/${id}/permissions`, { permissionIds: [] }],
           ['POST', '/users/locations', { hospitalIds: [hA], userIds: [String(target.id), id] }],
           // Granting Super Admin to anyone.
-          ['POST', '/users', newUserBody({ roleId: saRoleId })],
+          ['POST', '/users', newUserBody({ roleIds: [saRoleId] })],
           ['POST', `/users/${String(target.id)}/roles`, { roleId: saRoleId }],
-          ['PUT', `/users/${String(target.id)}`, { hospitalIds: [hA], roleId: saRoleId }],
+          ['PUT', `/users/${String(target.id)}`, { hospitalIds: [hA], roleIds: [saRoleId] }],
           // Changing the Super Admin role itself.
           ['PUT', `/roles/${saRoleId}`, { description: 'Mine now' }],
           ['PUT', `/roles/${saRoleId}`, { permissionIds: [] }],
@@ -1164,7 +1146,10 @@ describe.skipIf(!databaseUrl)(
         const other = await apiUser({ status: 'DISABLED' });
         const granted = await ok('POST', `/users/${String(other.id)}/roles`, { roleId: saRoleId });
         expect(granted).toMatchObject({ locationScope: 'ALL', roles: [{ name: 'Super Admin' }] });
-        const viaUpdate = await ok('PUT', `/users/${id}`, { hospitalIds: [hA], roleId: saRoleId });
+        const viaUpdate = await ok('PUT', `/users/${id}`, {
+          hospitalIds: [hA],
+          roleIds: [saRoleId],
+        });
         expect(viaUpdate).toMatchObject({ roles: [{ name: 'Super Admin' }] });
       });
     });
@@ -1240,7 +1225,7 @@ describe.skipIf(!databaseUrl)(
       });
 
       it('an admin cannot take over the sign-in of someone holding access they lack', async () => {
-        const extra = await apiUser({ roleId: extraRoleId });
+        const extra = await apiUser({ roleIds: [extraRoleId] });
         expect(
           refused(
             await api('PUT', `/users/${String(extra.id)}`, { mobile: nextMobile() }, adminToken),
@@ -1267,7 +1252,7 @@ describe.skipIf(!databaseUrl)(
 
     describe('per-user permission overrides', () => {
       it('reads the effective set, stores only the differences from the role, and applies them', async () => {
-        const user = await apiUser({ roleId: viewerRoleId });
+        const user = await apiUser({ roleIds: [viewerRoleId] });
         const id = String(user.id);
 
         const before = await ok('GET', `/users/${id}/permissions`, undefined, adminToken);
@@ -1352,7 +1337,7 @@ describe.skipIf(!databaseUrl)(
               locationScope: 'SINGLE',
               name: `Int Till ${run}`,
               permissions: {
-                create: ['POS_COUNTER_ORDER', 'POS_PRINT_BILL'].map((code) => ({
+                create: ['POS_ORDER_HISTORY', 'POS_PRINT_BILL'].map((code) => ({
                   permissionId: perm[code] ?? '',
                 })),
               },
@@ -1371,18 +1356,18 @@ describe.skipIf(!databaseUrl)(
 
         // Ticked on the form: the role's counter orders kept, its bill printing off, rooms on.
         const created = await apiUser({
-          access: ['POS_ROOM_ORDER', 'POS_COUNTER_ORDER'],
-          roleId: tillRoleId,
+          access: ['POS_MENU_UPDATE', 'POS_ORDER_HISTORY'],
+          roleIds: [tillRoleId],
         });
         const id = String(created.id);
-        expect(created.access).toEqual(['POS_COUNTER_ORDER', 'POS_ROOM_ORDER']);
+        expect(created.access).toEqual(['POS_MENU_UPDATE', 'POS_ORDER_HISTORY']);
         expect(await overridesOf(id)).toEqual([
+          ['POS_MENU_UPDATE', true],
           ['POS_PRINT_BILL', false],
-          ['POS_ROOM_ORDER', true],
         ]);
         const listed = await ok('GET', `/users?search=${String(created.email)}`);
         expect((listed.items as Body[]).map((user) => user.access)).toEqual([
-          ['POS_COUNTER_ORDER', 'POS_ROOM_ORDER'],
+          ['POS_MENU_UPDATE', 'POS_ORDER_HISTORY'],
         ]);
         expect(
           (
@@ -1391,17 +1376,17 @@ describe.skipIf(!databaseUrl)(
           )
             .slice()
             .sort(),
-        ).toEqual(['POS_COUNTER_ORDER', 'POS_ROOM_ORDER']);
+        ).toEqual(['POS_MENU_UPDATE', 'POS_ORDER_HISTORY']);
 
         // Left out, the ticks stay; sent back to the role's own, no overrides are left.
         expect((await ok('PUT', `/users/${id}`, { name: 'int till renamed' })).access).toEqual([
-          'POS_COUNTER_ORDER',
-          'POS_ROOM_ORDER',
+          'POS_MENU_UPDATE',
+          'POS_ORDER_HISTORY',
         ]);
         const reset = await ok('PUT', `/users/${id}`, {
-          access: ['POS_PRINT_BILL', 'POS_COUNTER_ORDER'],
+          access: ['POS_PRINT_BILL', 'POS_ORDER_HISTORY'],
         });
-        expect(reset.access).toEqual(['POS_COUNTER_ORDER', 'POS_PRINT_BILL']);
+        expect(reset.access).toEqual(['POS_ORDER_HISTORY', 'POS_PRINT_BILL']);
         expect(await overridesOf(id)).toEqual([]);
 
         // Only operator ticks, and never one the actor does not hold.
@@ -1410,17 +1395,17 @@ describe.skipIf(!databaseUrl)(
         expect(String(outside.body.message)).toContain(
           'each value in access must be one of the following values',
         );
-        const staffAtA = await apiUser({ roleId: staffRoleId });
+        const staffAtA = await apiUser({ roleIds: [staffRoleId] });
         expect(
           refused(
             await api(
               'PUT',
               `/users/${String(staffAtA.id)}`,
-              { access: ['POS_ROOM_ORDER'] },
+              { access: ['POS_MENU_UPDATE'] },
               adminToken,
             ),
           ),
-        ).toEqual([403, 'You cannot grant permissions you do not hold: POS_ROOM_ORDER']);
+        ).toEqual([403, 'You cannot grant permissions you do not hold: POS_MENU_UPDATE']);
         expect(await overridesOf(String(staffAtA.id))).toEqual([]);
       });
     });
@@ -1439,7 +1424,6 @@ describe.skipIf(!databaseUrl)(
           deletedAt: null,
           description: 'string',
           id: 'string',
-          isAddOn: 'boolean',
           isOperator: 'boolean',
           locationScope: 'string',
           name: 'string',
@@ -1511,7 +1495,7 @@ describe.skipIf(!databaseUrl)(
         expect((await api('GET', '/roles?status=GONE')).status).toBe(400);
 
         // A user holding the role gets its rights, live.
-        const holder = await apiUser({ roleId: id });
+        const holder = await apiUser({ roleIds: [id] });
         const holderToken = await tokenOf(String(holder.id));
         expect((await api('GET', '/users', undefined, holderToken)).status).toBe(200);
 

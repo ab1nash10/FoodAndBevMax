@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { isOperatorRole } from './operator-roles';
+import { OPERATOR_ACCESS, OPERATOR_ROLES, isOperatorRole } from './operator-roles';
 
-describe('operator roles', () => {
-  it('puts the Restaurant/POS Operator (once POS Cashier) on Operators, admins elsewhere', () => {
-    expect(isOperatorRole('Restaurant/POS Operator')).toBe(true);
-    expect(isOperatorRole('POS Cashier')).toBe(false);
-    expect(isOperatorRole('Admin')).toBe(false);
+describe('roles (the user, 2026-12-23)', () => {
+  it('has three operator roles, of which a login holds at most one', () => {
+    expect(OPERATOR_ROLES).toEqual(['Delivery Operator', 'Kitchen Operator', 'POS Operator']);
+    expect(isOperatorRole('Store Supervisor')).toBe(false);
   });
 
-  it('lists the Supervisor, who approves shifts, on Operators', () => {
-    expect(isOperatorRole('Supervisor')).toBe(true);
+  it('leaves approving complimentary meals off the ticks: only Super Admins approve', () => {
+    expect(OPERATOR_ACCESS).not.toContain('POS_COMPLIMENTARY_APPROVE');
   });
 });

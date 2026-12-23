@@ -8,11 +8,15 @@ import { createPrismaAdapter } from '../backend/packages/auth/src/prisma-adapter
  *
  * `locationScope` encodes the hierarchy:
  *   ALL    - every location (Super Admin)
- *   MULTI  - the locations explicitly assigned (Admin)
- *   SINGLE - exactly the one location assigned to the user (everyone else)
+ *   MULTI  - the locations explicitly assigned (supervisors and auditors)
+ *   SINGLE - exactly the one location assigned to the user (operators)
+ *
+ * The roles are the user's list of 2026-12-23. There is no Admin role: its work is split between
+ * the two supervisors, and set-up (users, locations, rooms, POS devices, employees, items) and
+ * every approval (shifts, refunds, complimentary meals) are the Super Admin's.
  *
  * Permission codes are limited to those that guard an endpoint that exists today.
- * Restaurant/POS Operator and Delivery Operator are deliberately thin until the ordering, billing,
+ * POS Operator and Delivery Operator are deliberately thin until the ordering, billing,
  * KOT and delivery modules ship their own permissions.
  */
 export const OPERATIONAL_ROLES: Array<{
@@ -24,10 +28,10 @@ export const OPERATIONAL_ROLES: Array<{
   {
     description: 'Billing, POS orders and payments at any counter of their location',
     locationScope: LocationScope.SINGLE,
-    name: 'Restaurant/POS Operator',
+    name: 'POS Operator',
     // Bills, receives stock at the counter and switches menu items on or off there, and passes
     // ready-made leftovers to another restaurant (or takes them in); cancelling a bill (a refund
-    // and a stock reversal) stays with Admins.
+    // and a stock reversal) stays with the Kitchen Supervisor.
     permissionCodes: [
       'COUNTER_STOCK_RECEIVE',
       'COUNTER_STOCK_VIEW',
@@ -94,10 +98,12 @@ export const OPERATIONAL_ROLES: Array<{
     ],
   },
   {
-    description: 'Stock receipt, movement and distribution to counters',
-    locationScope: LocationScope.SINGLE,
-    name: 'Inventory Manager',
+    description: 'Stores, GRNs, stock, transfers and returns at their locations',
+    locationScope: LocationScope.MULTI,
+    name: 'Store Supervisor',
     permissionCodes: [
+      'COUNTER_STOCK_VIEW',
+      'COUNTER_VIEW',
       'GRN_POST',
       'GRN_VIEW',
       'ITEM_CATEGORY_VIEW',
@@ -106,8 +112,12 @@ export const OPERATIONAL_ROLES: Array<{
       'KITCHEN_VIEW',
       'RESTAURANT_STOCK_VIEW',
       'RESTAURANT_VIEW',
+      'STOCK_DISCARD',
       'STOCK_VIEW',
+      'STORE_ITEM_CREATE',
+      'STORE_ITEM_UPDATE',
       'STORE_ITEM_VIEW',
+      'STORE_UPDATE',
       'STORE_VIEW',
       'TRANSFER_ACKNOWLEDGE',
       'TRANSFER_CANCEL',
@@ -117,26 +127,81 @@ export const OPERATIONAL_ROLES: Array<{
     ],
   },
   {
+    description: 'Kitchen, ready-made stock, menus, orders, bills and shifts at their locations',
+    locationScope: LocationScope.MULTI,
+    name: 'Kitchen Supervisor',
+    // Amends and cancels bills, and gives the reasons for a shift's differences; a Super Admin
+    // approves the shift. Bills nothing at a till (no POS_ORDER_CREATE): that is a POS Operator's.
+    permissionCodes: [
+      'COUNTER_STOCK_VIEW',
+      'COUNTER_VIEW',
+      'ITEM_CATEGORY_VIEW',
+      'ITEM_PRICE_VIEW',
+      'ITEM_VIEW',
+      'KITCHEN_ITEM_CREATE',
+      'KITCHEN_ITEM_UPDATE',
+      'KITCHEN_ITEM_VIEW',
+      'KITCHEN_PRODUCTION_CREATE',
+      'KITCHEN_PRODUCTION_POST',
+      'KITCHEN_PRODUCTION_UPDATE',
+      'KITCHEN_PRODUCTION_VIEW',
+      'KITCHEN_STOCK_VIEW',
+      'KITCHEN_TRANSFER_CREATE',
+      'KITCHEN_TRANSFER_DISPATCH',
+      'KITCHEN_TRANSFER_VIEW',
+      'KITCHEN_UPDATE',
+      'KITCHEN_VIEW',
+      'ORDER_AMEND',
+      'ORDER_REPORT_VIEW',
+      'ORDER_STEWARD_ASSIGN',
+      'ORDER_UPDATE',
+      'ORDER_VIEW',
+      'POS_COUNTER_ORDER',
+      'POS_DAY_CLOSE',
+      'POS_MENU_UPDATE',
+      'POS_ONLINE_ORDER',
+      'POS_ORDER_CANCEL',
+      'POS_ORDER_HISTORY',
+      'POS_ORDER_VIEW',
+      'POS_PRINT_BILL',
+      'POS_PRINT_COLLECTION',
+      'POS_PRINT_KOT',
+      'POS_ROOM_ORDER',
+      'POS_TABLE_ORDER',
+      'RESTAURANT_MENU_CREATE',
+      'RESTAURANT_MENU_UPDATE',
+      'RESTAURANT_MENU_VIEW',
+      'RESTAURANT_STOCK_VIEW',
+      'RESTAURANT_VIEW',
+      'SHIFT_RECONCILE',
+      'TIME_SLOT_CREATE',
+      'TIME_SLOT_UPDATE',
+      'TIME_SLOT_VIEW',
+    ],
+  },
+  {
+    description: 'Runs and downloads the reports of their locations',
+    locationScope: LocationScope.MULTI,
+    name: 'Auditor',
+    permissionCodes: [
+      'REPORT_APC',
+      'REPORT_CANCELLED',
+      'REPORT_ERP',
+      'REPORT_IHC',
+      'REPORT_ITEM_SALES',
+      'REPORT_ITEM_SUMMARY',
+      'REPORT_SALES',
+      'REPORT_SALES_ADMIN',
+      'REPORT_TAX',
+      'REPORT_UNPAID',
+    ],
+  },
+  {
     description: 'Order assignment and delivery at an assigned location',
     locationScope: LocationScope.SINGLE,
     name: 'Delivery Operator',
     // My Deliveries: the room orders given to them, marked delivered at the bed.
     permissionCodes: ['ITEM_VIEW', 'ORDER_DELIVER', 'RESTAURANT_MENU_VIEW', 'RESTAURANT_VIEW'],
-  },
-  {
-    description: "Approves each closed shift's money check at their location, or sends it back",
-    locationScope: LocationScope.SINGLE,
-    name: 'Supervisor',
-    // POS → Approvals (the user, 2026-11-26): every shift, matched or not, after the restaurant
-    // admin's reasons. Order amendments too (the user, 2026-12-12): a bill's payment mode, or
-    // cancelling it, under Orders & reports.
-    permissionCodes: [
-      'COUNTER_VIEW',
-      'ORDER_AMEND',
-      'ORDER_REPORT_VIEW',
-      'RESTAURANT_VIEW',
-      'SHIFT_APPROVE',
-    ],
   },
 ];
 
@@ -189,10 +254,6 @@ async function main(): Promise<void> {
       await tx.role.updateMany({
         data: { locationScope: LocationScope.ALL },
         where: { name: 'Super Admin' },
-      });
-      await tx.role.updateMany({
-        data: { locationScope: LocationScope.MULTI },
-        where: { name: 'Admin' },
       });
       await seedOperationalRoles(tx);
     });
