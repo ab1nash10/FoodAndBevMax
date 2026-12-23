@@ -6,6 +6,9 @@ import { vi } from 'vitest';
 const state = { permissions: [] as string[], roles: [] as string[] };
 
 /** The user holds exactly these permissions (and roles) for the rest of the test. */
+/** The one logout every useAuth() hands out, so a test can see it was called. */
+export const signOut = vi.fn(() => Promise.resolve());
+
 export function signedIn(permissions: string[], roles: string[] = []) {
   state.permissions = permissions;
   state.roles = roles;
@@ -26,7 +29,7 @@ export function useAuth() {
     isAuthenticated: true,
     isReady: true,
     login: vi.fn(),
-    logout: vi.fn(() => Promise.resolve()),
+    logout: signOut,
     permissions: state.permissions,
     refreshSession: vi.fn(() => Promise.resolve(true)),
     refreshToken: 'test-refresh',

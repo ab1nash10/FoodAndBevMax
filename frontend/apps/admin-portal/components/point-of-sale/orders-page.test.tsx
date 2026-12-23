@@ -72,9 +72,9 @@ describe('the till’s open orders', () => {
     expect(api.listRestaurantOrders).toHaveBeenCalledWith('r1');
     const tabs = within(screen.getByRole('group', { name: 'Order source' }));
     expect(tabs.getByRole('button', { name: /All/ })).toHaveTextContent('3');
-    expect(tabs.getByRole('button', { name: /Counter/ })).toHaveTextContent('1');
+    expect(tabs.getByRole('button', { name: /POS/ })).toHaveTextContent('1');
     expect(tabs.getByRole('button', { name: /Room/ })).toHaveTextContent('1');
-    expect(tabs.getByRole('button', { name: /Online & kiosk/ })).toHaveTextContent('1');
+    expect(tabs.getByRole('button', { name: /Online/ })).toHaveTextContent('1');
   });
 
   it('shows only room orders from the link that asks for them', async () => {
@@ -105,7 +105,7 @@ describe('the till’s open orders', () => {
     await screen.findByText('A-4');
     const tabs = within(screen.getByRole('group', { name: 'Order source' }));
     expect(tabs.getByRole('button', { name: /Table/ })).toHaveTextContent('1');
-    expect(tabs.getByRole('button', { name: /Counter/ })).toHaveTextContent('1');
+    expect(tabs.getByRole('button', { name: /POS/ })).toHaveTextContent('1');
     expect(screen.getByText('Table Window 2')).toBeInTheDocument();
 
     await user.type(screen.getByRole('searchbox', { name: 'Search orders' }), 'window');
@@ -163,6 +163,60 @@ describe('the kinds of order ticked on the operator', () => {
     const tabs = within(screen.getByRole('group', { name: 'Order source' }));
     expect(tabs.getByRole('button', { name: /All/ })).toHaveTextContent('1');
     expect(tabs.queryByRole('button', { name: /Room/ })).not.toBeInTheDocument();
-    expect(tabs.queryByRole('button', { name: /Online & kiosk/ })).not.toBeInTheDocument();
+    expect(tabs.queryByRole('button', { name: /Online/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('the order board’s stages (the user, 2026-12-23)', () => {
+  const stages = () => within(screen.getByRole('group', { name: 'Order stage' }));
+
+  it('splits Active, In kitchen and Delivery, and Delivery into to be picked and delivered', async () => {
+    api.listRestaurantOrders.mockImplementation(() =>
+      reply([
+        order('A-1'),
+        order('A-2', { status: 'PREPARING' }),
+        order('A-3', { status: 'READY' }),
+        order('A-4', {
+          channel: 'ROOM',
+          roomNumber: '412',
+          status: 'READY',
+          stewardId: 's1',
+          pickedUpAt: new Date().toISOString(),
+        }),
+      ]),
+    );
+    const { user } = renderScreen(<PosOrdersPageClient />);
+
+    expect(await screen.findByText('A-1')).toBeInTheDocument();
+    expect(screen.queryByText('A-2')).not.toBeInTheDocument();
+    expect(stages().getByRole('button', { name: /Active/ })).toHaveTextContent('1');
+    expect(stages().getByRole('button', { name: /In kitchen/ })).toHaveTextContent('1');
+    expect(stages().getByRole('button', { name: /Delivery/ })).toHaveTextContent('2');
+
+    await user.click(stages().getByRole('button', { name: /In kitchen/ }));
+    expect(screen.getByText('A-2')).toBeInTheDocument();
+    expect(screen.queryByText('A-1')).not.toBeInTheDocument();
+
+    await user.click(stages().getByRole('button', { name: /Delivery/ }));
+    const steps = within(screen.getByRole('group', { name: 'Delivery step' }));
+    expect(steps.getByRole('button', { name: /To be picked/ })).toHaveTextContent('1');
+    expect(steps.getByRole('button', { name: /To be delivered/ })).toHaveTextContent('1');
+    expect(screen.getByText('A-3')).toBeInTheDocument();
+    expect(screen.queryByText('A-4')).not.toBeInTheDocument();
+
+    await user.click(steps.getByRole('button', { name: /To be delivered/ }));
+    expect(screen.getByText('A-4')).toBeInTheDocument();
+    expect(screen.queryByText('A-3')).not.toBeInTheDocument();
+  });
+
+  it('offers History and the POS to those who may open them', async () => {
+    signedIn(['POS_COUNTER_ORDER', 'POS_ORDER_HISTORY', 'POS_ORDER_CREATE']);
+    renderScreen(<PosOrdersPageClient />);
+
+    expect(await screen.findByRole('link', { name: 'History' })).toHaveAttribute(
+      'href',
+      '/pos/history',
+    );
+    expect(screen.getByRole('link', { name: 'POS' })).toHaveAttribute('href', '/pos/billing');
   });
 });

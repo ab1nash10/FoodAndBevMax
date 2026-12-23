@@ -43,8 +43,8 @@ const reasonsGiven = (shift: ShiftReconciliation) =>
     .join(' · ') || '—';
 
 /**
- * POS → Approvals (the user, 2026-11-26): every closed shift waits here for a Supervisor,
- * matched or not, once the restaurant admin has given a reason for each difference. Approving
+ * POS → Approvals (the user, 2026-11-26): every closed shift waits here for a Super Admin,
+ * matched or not, once the Kitchen Supervisor has given a reason for each difference. Approving
  * makes its money final; sending it back says what to fix.
  */
 export function ApprovalsPageClient() {
@@ -102,8 +102,8 @@ export function ApprovalsPageClient() {
       {needingReasons ? (
         <p className="text-sm text-ds-muted">
           {needingReasons === 1
-            ? '1 shift still needs the restaurant admin’s reasons before it comes here.'
-            : `${needingReasons} shifts still need the restaurant admin’s reasons before they come here.`}
+            ? '1 shift still needs the Kitchen Supervisor’s reasons before it comes here.'
+            : `${needingReasons} shifts still need the Kitchen Supervisor’s reasons before they come here.`}
         </p>
       ) : null}
       {open ? (
@@ -140,7 +140,7 @@ function ApprovalPanel({
     onError: failed,
     onSuccess: decided(
       'Shift sent back',
-      `${shiftTitle(shift)} goes back to the restaurant admin.`,
+      `${shiftTitle(shift)} goes back to the Kitchen Supervisor.`,
     ),
   });
   const busy = approve.isPending || sendBack.isPending;
@@ -227,13 +227,13 @@ function ApprovalPanel({
           </div>
         ) : shift.status === 'APPROVED' ? (
           <p className="rounded-card border border-ds-status-ok-fg/25 bg-ds-status-ok-bg px-4 py-3 text-sm font-semibold text-ds-status-ok-fg">
-            Approved by {shift.decidedByName ?? 'a Supervisor'}
+            Approved by {shift.decidedByName ?? 'a Super Admin'}
             {shift.decidedAt ? ` on ${formatDateTime(shift.decidedAt)}` : ''}.
             {shift.comment ? ` “${shift.comment}”` : ''}
           </p>
         ) : shift.status === 'SENT_BACK' ? (
           <p className="rounded-card border border-ds-status-bad-fg/25 bg-ds-status-bad-bg px-4 py-3 text-sm font-semibold text-ds-status-bad-fg">
-            Sent back by {shift.decidedByName ?? 'a Supervisor'}
+            Sent back by {shift.decidedByName ?? 'a Super Admin'}
             {shift.comment ? `: “${shift.comment}”` : ''}
           </p>
         ) : null}

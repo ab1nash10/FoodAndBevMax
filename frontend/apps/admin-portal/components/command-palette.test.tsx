@@ -6,7 +6,7 @@ import { signedIn } from '@/test/auth';
 import { atLocation, ppg } from '@/test/location';
 import { at, router } from '@/test/next-navigation';
 import { openCommandPalette } from '@/lib/command-palette-events';
-import { CommandPalette, type PalettePage } from './command-palette';
+import { CommandPalette, createCommands, type PalettePage } from './command-palette';
 
 vi.mock('next/navigation', () => import('@/test/next-navigation'));
 vi.mock('@/components/auth-provider', () => import('@/test/auth'));
@@ -83,6 +83,10 @@ describe('the command palette', () => {
       expect.stringContaining('Items'),
     ]);
     expect(goTo.getByRole('option', { name: /Transfers/ })).toHaveTextContent('2 pending');
+  });
+
+  it('never offers a create shortcut without a permission of its own', () => {
+    expect(createCommands.filter(({ permissions }) => !permissions.length)).toEqual([]);
   });
 
   it('filters pages by what is typed and opens the one picked with Enter', async () => {

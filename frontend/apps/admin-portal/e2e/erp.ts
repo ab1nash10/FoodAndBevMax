@@ -15,7 +15,7 @@ export function env(name: string): string {
 /** Calls the organization API as the signed-in e2e user; returns the response's data. */
 export async function api<T>(
   request: APIRequestContext,
-  method: 'GET' | 'PATCH' | 'POST',
+  method: 'DELETE' | 'GET' | 'PATCH' | 'POST',
   path: string,
   data?: object,
 ): Promise<T> {

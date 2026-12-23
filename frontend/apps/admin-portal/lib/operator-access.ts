@@ -1,30 +1,14 @@
 /**
  * The access ticks on an operator's record (the user's screen, 2026-12-07), each a set of
- * permission codes. A tick that differs from what the operator's type (role) gives is saved as a
- * per-person override. The backend accepts exactly these codes: OPERATOR_ACCESS in user-service
+ * permission codes. A tick that differs from what the person's roles give is saved as a per-person
+ * override. Approving complimentary meals is a Super Admin's, so it has no tick. Which kinds of order an
+ * operator bills has none either: the role gives them all (the user, 2026-12-23). The backend accepts exactly these codes: OPERATOR_ACCESS in user-service
  * common/operator-roles.ts. Keep the two in step.
  */
 export const operatorAccess: ReadonlyArray<{
   boxes: ReadonlyArray<{ codes: readonly string[]; hint?: string; label: string }>;
   heading: string;
 }> = [
-  {
-    boxes: [
-      {
-        codes: ['POS_COUNTER_ORDER'],
-        hint: 'Walk-in orders billed at the till',
-        label: 'POS orders',
-      },
-      { codes: ['POS_ROOM_ORDER'], label: 'Room orders' },
-      { codes: ['POS_TABLE_ORDER'], label: 'Table orders' },
-      {
-        codes: ['POS_ONLINE_ORDER'],
-        hint: 'Kiosk, QR and other apps’ orders',
-        label: 'Other/online orders',
-      },
-    ],
-    heading: 'Type of order access',
-  },
   {
     boxes: [
       {
@@ -50,10 +34,7 @@ export const operatorAccess: ReadonlyArray<{
     heading: 'More options',
   },
   {
-    boxes: [
-      { codes: ['POS_COMPLIMENTARY_ADD'], label: 'Can add complimentary meal' },
-      { codes: ['POS_COMPLIMENTARY_APPROVE'], label: 'Can approve complimentary meal' },
-    ],
+    boxes: [{ codes: ['POS_COMPLIMENTARY_ADD'], label: 'Can add complimentary meal' }],
     heading: 'Complimentary meal',
   },
 ];
@@ -62,7 +43,7 @@ export const operatorAccessCodes = operatorAccess.flatMap(({ boxes }) =>
   boxes.flatMap(({ codes }) => codes),
 );
 
-/** The ticks a role (an operator type) gives: its codes among the operator access codes. */
+/** The ticks a role gives: its codes among the operator access codes. */
 export function accessOfRole(role: { permissions?: Array<{ code: string }> } | undefined) {
   return (role?.permissions ?? [])
     .map(({ code }) => code)

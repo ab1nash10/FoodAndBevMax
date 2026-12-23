@@ -3,7 +3,7 @@ import { expect, test, type Route } from '@playwright/test';
 /**
  * Room service from a bed's QR, on a patient's phone: the bed and the restaurants that deliver
  * to it (open or closed), the menu with category tabs, the order with its bill, a last check of
- * the bed, then the order's progress and My orders. The QR API is stood in for here, so no
+ * the bed, then the paid order, one per restaurant, and My orders. The QR API is stood in for here, so no
  * payment is opened and nothing is billed.
  */
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { height: 800, width: 390 } });
@@ -106,10 +106,32 @@ test('a bed QR orders to that bed: restaurants, menu, order, a last check, progr
   await page.route('**/qr/restaurant-1/guest-discount?*', (route) =>
     json(route, { discountPercent: 0 }),
   );
-  await page.route('**/qr/restaurant-1/orders?*', (route) => {
-    placed = route.request().postDataJSON() as Record<string, unknown>;
-    return json(route, { id: 'order-1', key: 'k', paymentUrl: null, status: 'AWAITING_PAYMENT' });
+  const group = (part: unknown) => ({
+    checkout: null,
+    grandTotal: 175,
+    id: 'group-1',
+    key: 'g',
+    parts: [part],
+    paymentUrl: '',
+    provider: 'RAZORPAY',
+    settled: false,
+    status: 'BILLED',
   });
+  const part = {
+    id: 'order-1',
+    key: 'k',
+    kitchenStatus: 'PREPARING',
+    orderNumber: '17',
+    restaurantId: 'restaurant-1',
+    restaurantName: 'Room Service',
+    roomNumber: bed,
+    status: 'BILLED',
+  };
+  await page.route('**/qr/rooms/room-1/orders', (route) => {
+    placed = route.request().postDataJSON() as Record<string, unknown>;
+    return json(route, group(part));
+  });
+  await page.route('**/qr/multi-orders/group-1?*', (route) => json(route, group(part)));
   await page.route('**/qr/orders/order-1?*', (route) =>
     json(route, {
       billNumber: 'MAX/0017',
@@ -140,13 +162,13 @@ test('a bed QR orders to that bed: restaurants, menu, order, a last check, progr
   await expect(where).toContainText(bed);
   await expect(where).toContainText('MAX-PATPARGANJ, New Delhi, Delhi');
   await expect(
-    page.getByRole('link', { name: /Room Service.*Open now.*Ready in 25–40 min/ }),
+    page.getByRole('button', { name: /Room Service.*Open now.*Ready in 25–40 min/ }),
   ).toBeVisible();
   await expect(page.getByText('Opens at 8:30 am')).toBeVisible();
-  await expect(page.getByRole('link', { name: /Juice Bar/ })).toHaveCount(0);
-  await page.getByRole('link', { name: /Room Service/ }).click();
+  await expect(page.getByRole('button', { name: /Juice Bar/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /Room Service/ }).click();
 
-  // The menu: the bed fixed, category tabs, filter chips, dishes not available now.
+  // The menu: the bed fixed, category tabs, filter chips, dishes frozen while not available.
   await expect(page.getByRole('heading', { level: 1, name: 'Room Service' })).toBeVisible();
   await expect(page.getByText(`To ${bed}`)).toBeVisible();
   const tabs = page.getByRole('navigation', { name: 'Categories' });
@@ -155,7 +177,7 @@ test('a bed QR orders to that bed: restaurants, menu, order, a last check, progr
     'true',
   );
   await tabs.getByRole('button', { name: 'Bakery' }).click();
-  await expect(page.getByText('Not available now')).toBeInViewport();
+  await expect(page.getByText('Not available', { exact: true })).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Add Saffron Thandai' })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Egg', exact: true }).click();
@@ -169,16 +191,12 @@ test('a bed QR orders to that bed: restaurants, menu, order, a last check, progr
   await page.getByRole('button', { name: 'Add Multigrain Sandwich' }).click();
   await page.getByRole('button', { name: /1 item · ₹175 View order/ }).click();
 
-  // The order: where it goes first, then the dishes and a short bill.
+  // The order: each restaurant's dishes, delivered to the bed, and one total.
   await expect(page.getByRole('heading', { name: 'Your order' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Where it goes' })).toContainText(
-    `Delivering to ${bed}`,
+  await expect(page.getByRole('region', { name: 'Room Service' })).toContainText(
+    `Delivered to ${bed}`,
   );
-  const bill = page.getByRole('region', { name: 'Bill' });
-  await expect(bill).toContainText('Item total₹166.66');
-  await expect(bill).toContainText('GST (5%)₹8.34');
-  await expect(bill).toContainText('CGST (2.5%)₹4.17');
-  await expect(bill).toContainText('To pay₹175.00');
+  await expect(page.getByRole('region', { name: 'Bill' })).toContainText('To pay₹175.00');
   await expect(page.getByLabel('Room', { exact: true })).toHaveCount(0);
 
   // Cooking instructions stay folded away until wanted.
@@ -211,34 +229,22 @@ test('a bed QR orders to that bed: restaurants, menu, order, a last check, progr
   await page.getByRole('button', { name: /Pay ₹175 by UPI/ }).click();
   await confirm.getByRole('button', { name: 'Yes, pay ₹175' }).click();
 
-  // Its progress: paid, being prepared, when to expect it, and what was ordered.
-  await expect(page.getByRole('heading', { name: 'Order 17' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Being prepared' })).toBeVisible();
-  await expect(page.getByText('Expected by 11:22 am.')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Order progress' })).toContainText('Paid · 10:42 am');
-  await expect(page.getByRole('region', { name: 'Your dishes' })).toContainText(
-    '1 × Multigrain Sandwich',
-  );
+  // Paid: the restaurant's order with its number, brought to the bed.
+  await expect(page.getByText('Each order is brought to your bed.')).toBeVisible();
+  const restaurantOrder = page.getByRole('region', { name: 'Room Service' });
+  await expect(restaurantOrder).toContainText('Order number 17');
+  await expect(restaurantOrder).toContainText('Being prepared');
   expect(placed).toMatchObject({
-    channel: 'ROOM',
     instructions: 'Less spicy',
-    lines: [{ menuId: 'menu-1', quantity: 1 }],
-    roomId: 'room-1',
+    parts: [{ lines: [{ menuId: 'menu-1', quantity: 1 }], restaurantId: 'restaurant-1' }],
   });
   // Who it is comes from the sign-in, not from anything typed on the order.
   expect(placed?.guestToken).toBe('signed-guest');
   expect(placed).not.toHaveProperty('customerName');
-  expect(String(placed?.returnUrl)).toContain('roomId=room-1');
+  expect(String(placed?.returnUrl)).toContain('order/room/room-1');
 
-  // My orders: every order from this phone.
-  await page.getByRole('button', { name: 'My orders' }).click();
-  await expect(page.getByRole('heading', { name: 'My orders' })).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: /Room Service.*Order 17 · Being prepared/ }),
-  ).toBeVisible();
-
-  // Back on the bed's page, the order in progress comes first.
-  await page.getByRole('button', { name: 'Back' }).click();
-  await page.getByRole('link', { name: 'Back' }).click();
-  await expect(page.getByRole('button', { name: /Your order 17.*Being prepared/ })).toBeVisible();
+  // Its own page: tracking, cancel and the bill.
+  await restaurantOrder.getByRole('link', { name: 'Track, cancel or get the bill' }).click();
+  await expect(page.getByRole('heading', { name: 'Order 17' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Order progress' })).toContainText('Paid · 10:42 am');
 });

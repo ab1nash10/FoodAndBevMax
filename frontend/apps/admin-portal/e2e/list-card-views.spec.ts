@@ -7,8 +7,6 @@ test.beforeAll(() => signIn());
 // Each of these lists opens as a table and switches to cards and back, like Items.
 const pages = [
   { label: 'Show categories as', path: 'masters/item-categories' },
-  { label: 'Show store items as', path: 'masters/item-mapping?tab=store' },
-  { label: 'Show kitchen items as', path: 'masters/item-mapping?tab=kitchen' },
   { label: 'Show menu items as', path: 'masters/restaurant-menus' },
 ];
 

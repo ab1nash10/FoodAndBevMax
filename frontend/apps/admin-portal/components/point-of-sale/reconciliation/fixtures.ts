@@ -73,7 +73,7 @@ export const shortShift: ShiftReconciliation = {
   status: 'NEEDS_REASON',
 };
 
-/** The short shift once the restaurant admin gave its reasons. */
+/** The short shift once the Kitchen Supervisor gave its reasons. */
 export const reasonedShift: ShiftReconciliation = {
   ...shortShift,
   reasons: {

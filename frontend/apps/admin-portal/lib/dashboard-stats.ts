@@ -909,30 +909,6 @@ export function setupSteps(
     label: 'Add items',
   });
 
-  if (counts.storeItems !== undefined || counts.kitchenItems !== undefined) {
-    const storeDone = (counts.storeItems ?? 1) > 0;
-    const kitchenDone = (counts.kitchenItems ?? 1) > 0;
-
-    steps.push({
-      cta: {
-        href: `/masters/item-mapping?tab=${storeDone ? 'kitchen' : 'store'}`,
-        label: 'Map items',
-      },
-      detail:
-        storeDone && kitchenDone
-          ? [
-              counts.storeItems !== undefined ? `${counts.storeItems} store` : '',
-              counts.kitchenItems !== undefined ? `${counts.kitchenItems} kitchen` : '',
-            ]
-              .filter(Boolean)
-              .join(' · ') + ' mappings'
-          : 'Only mapped items can be received or produced',
-      done: storeDone && kitchenDone,
-      key: 'mappings',
-      title: 'Map items to stores & kitchens',
-    });
-  }
-
   if (counts.menus !== undefined) {
     const menusDone = counts.menus > 0;
 

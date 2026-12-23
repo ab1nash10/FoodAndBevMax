@@ -81,7 +81,7 @@ export function useDayShifts() {
 
 /**
  * POS → Reconciliation (the user, 2026-11-26): each closed shift's cash, UPI and card against its
- * bills. The restaurant admin gives a reason for each difference; the shift then waits for a
+ * bills. The Kitchen Supervisor gives a reason for each difference; the shift then waits for a
  * Supervisor's approval (POS → Approvals), as a matched shift does at once.
  */
 export function ReconciliationPageClient() {
@@ -93,7 +93,7 @@ export function ReconciliationPageClient() {
     <section className="space-y-4">
       <AppPageHeader
         action={filters}
-        description="Each closed shift: what its bills say against the money actually received. Give a reason for each difference; the shift then goes to a Supervisor for approval."
+        description="Each closed shift: what its bills say against the money actually received. Give a reason for each difference; the shift then goes to a Super Admin for approval."
         title="Reconciliation"
       />
       <ShiftTable
@@ -214,10 +214,10 @@ export function ShiftTable({
 /** Who acted last, and when: under the status chip. */
 function statusNote(shift: ShiftReconciliation): string {
   if ((shift.status === 'APPROVED' || shift.status === 'SENT_BACK') && shift.decidedAt) {
-    return `${shift.decidedByName ?? 'Supervisor'}, ${formatDateTime(shift.decidedAt)}`;
+    return `${shift.decidedByName ?? 'Super Admin'}, ${formatDateTime(shift.decidedAt)}`;
   }
   if (shift.status === 'WAITING' && shift.submittedAt) {
-    return `Sent by ${shift.submittedByName ?? 'an admin'}`;
+    return `Sent by ${shift.submittedByName ?? 'a supervisor'}`;
   }
 
   return '';
@@ -230,7 +230,7 @@ const editable = (shift: ShiftReconciliation) =>
   shift.status === 'SENT_BACK' ||
   (shift.status === 'WAITING' && shift.checks.length > 0);
 
-/** A shift's money and, for each difference, the reason the restaurant admin gives. */
+/** A shift's money and, for each difference, the reason the Kitchen Supervisor gives. */
 function ReasonsPanel({
   onClose,
   shift,
@@ -272,7 +272,7 @@ function ReasonsPanel({
       showToast({ description: getApiErrorMessage(error), title: 'Not sent', variant: 'error' }),
     onSuccess: async () => {
       showToast({
-        description: `${shiftTitle(shift)} is with the Supervisor for approval.`,
+        description: `${shiftTitle(shift)} is with a Super Admin for approval.`,
         title: 'Sent for approval',
         variant: 'success',
       });
@@ -314,7 +314,7 @@ function ReasonsPanel({
         {shift.status === 'SENT_BACK' ? (
           <div className="rounded-card border border-ds-status-bad-fg/25 bg-ds-status-bad-bg px-4 py-3 text-sm">
             <p className="font-semibold text-ds-status-bad-fg">
-              Sent back by {shift.decidedByName ?? 'the Supervisor'}
+              Sent back by {shift.decidedByName ?? 'a Super Admin'}
             </p>
             {shift.comment ? <p className="mt-1 text-ds-text">“{shift.comment}”</p> : null}
           </div>
@@ -408,7 +408,7 @@ function StandingNote({ shift }: Readonly<{ shift: ShiftReconciliation }>) {
   if (shift.status === 'APPROVED') {
     return (
       <p className={ok}>
-        Approved by {shift.decidedByName ?? 'the Supervisor'}
+        Approved by {shift.decidedByName ?? 'a Super Admin'}
         {shift.decidedAt ? ` on ${formatDateTime(shift.decidedAt)}` : ''}. Its bills are locked:
         payment modes can no longer be changed.
         {shift.comment ? ` “${shift.comment}”` : ''}
@@ -416,12 +416,12 @@ function StandingNote({ shift }: Readonly<{ shift: ShiftReconciliation }>) {
     );
   }
   if (shift.status === 'WAITING' && shift.checks.length === 0) {
-    return <p className={ok}>Everything matches. It is with the Supervisor for approval.</p>;
+    return <p className={ok}>Everything matches. It is with a Super Admin for approval.</p>;
   }
   if (shift.status === 'WAITING') {
     return (
       <p className={info}>
-        Sent by {shift.submittedByName ?? 'an admin'}: with the Supervisor for approval. You can
+        Sent by {shift.submittedByName ?? 'a supervisor'}: with a Super Admin for approval. You can
         still change a reason until it is decided.
       </p>
     );

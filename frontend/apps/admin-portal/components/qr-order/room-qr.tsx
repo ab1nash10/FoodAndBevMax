@@ -1,38 +1,50 @@
 'use client';
 
+import type { KioskCartLine } from '@/lib/kiosk';
 import type { QrRoom } from '@aahar/api-client';
+import { roomLabel } from '@/lib/room-label';
 import { useQuery } from '@tanstack/react-query';
 import { BedDouble, ChevronRight, ConciergeBell, Loader2, ReceiptText } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { MaxHealthcareMark } from '@/components/design-system';
 import { getApiErrorMessage, publicOrganizationApi } from '@/lib/api';
-import { withBasePath } from '@/lib/base-path';
+import { cartTotals, setQuantity } from '@/lib/kiosk';
 import {
   clockLabel,
   myOrders,
   orderStatus,
   progressSteps,
   readyLabel,
+  returnUrlFor,
+  saveOrder,
+  savedOrder,
   timeOf,
 } from '@/lib/qr-order';
 import { cn } from '@/lib/utils';
+import { MultiCheckout, MultiProgress, OrderBar, RestaurantMenu, type Carts } from './multi-order';
 import { MyOrders, Notice, QrScreen } from './qr-order';
 
 type Restaurant = QrRoom['restaurants'][number];
-
-const orderHref = (restaurant: Restaurant, roomId: string, roomName: string) =>
-  withBasePath(
-    `/order/${restaurant.id}?${new URLSearchParams({ room: roomName, roomId, token: restaurant.token })}`,
-  );
 
 const card = 'flex items-center gap-3.5 rounded-[18px] p-4';
 
 /**
  * A bed's QR: where the food goes, this phone's order in progress, and the restaurants that
- * deliver to rooms there (In Room Dining), open or not. Each open one opens its menu with the
- * bed filled in.
+ * deliver to rooms there (In Room Dining), open or not. Dishes from any of the open ones go in
+ * one order, paid once and delivered to the bed (the user, 2026-12-23).
  */
-export function RoomQr({ roomId }: Readonly<{ roomId: string }>) {
+export function RoomQr({
+  orderId,
+  orderKey,
+  roomId,
+}: Readonly<{ orderId?: string; orderKey?: string; roomId: string }>) {
+  const scanned = { restaurantId: `multi:room:${roomId}` };
+  const [active, setActive] = useState<{ id: string; key: string } | null>(
+    orderId && orderKey ? { id: orderId, key: orderKey } : null,
+  );
+  const [carts, setCarts] = useState<Carts>({});
+  const [browsing, setBrowsing] = useState<string | null>(null);
+  const [checkout, setCheckout] = useState(false);
   const [orders, setOrders] = useState<null | 'all' | { id: string; key: string }>(null);
   const [latest, setLatest] = useState<{ id: string; key: string } | null>(null);
   const roomQuery = useQuery({
@@ -49,13 +61,84 @@ export function RoomQr({ roomId }: Readonly<{ roomId: string }>) {
     refetchInterval: 15_000,
     retry: false,
   });
+  // Back from the payment page, or the bed's QR opened again: the order this phone placed here.
+  useEffect(() => {
+    if (active) saveOrder(scanned, active);
+    else setActive(savedOrder(scanned));
+  }, []);
+  const setCart = (restaurantId: string, update: (cart: KioskCartLine[]) => KioskCartLine[]) =>
+    setCarts((current) => ({ ...current, [restaurantId]: update(current[restaurantId] ?? []) }));
   const room = roomQuery.data;
+  const filled = (room?.restaurants ?? []).filter(({ id }) => (carts[id] ?? []).length > 0);
+  const itemCount = filled
+    .flatMap(({ id }) => carts[id]!)
+    .reduce((sum, line) => sum + line.quantity, 0);
+  const total = filled.reduce((sum, { id }) => sum + cartTotals(carts[id]!, 0).grandTotal, 0);
+  const restaurant = room?.restaurants.find(({ id }) => id === browsing);
   const going = latestQuery.data && !latestQuery.data.settled ? latestQuery.data : null;
 
   if (orders) {
     return (
       <QrScreen>
         <MyOrders initial={orders === 'all' ? null : orders} onBack={() => setOrders(null)} />
+      </QrScreen>
+    );
+  }
+
+  if (active) {
+    return (
+      <QrScreen>
+        <MultiProgress
+          bed={room ? roomLabel(room) : 'your bed'}
+          onStartOver={() => {
+            saveOrder(scanned, null);
+            setActive(null);
+            setCarts({});
+            setCheckout(false);
+            setBrowsing(null);
+            window.history.replaceState(null, '', returnUrlFor(window.location.href));
+          }}
+          order={active}
+          restaurants={room?.restaurants ?? []}
+        />
+      </QrScreen>
+    );
+  }
+  if (room && checkout && filled.length > 0) {
+    return (
+      <QrScreen>
+        <MultiCheckout
+          bed={roomLabel(room)}
+          carts={carts}
+          location={room.locationName}
+          onBack={() => setCheckout(false)}
+          onChange={(restaurantId, item, quantity) =>
+            setCart(restaurantId, (cart) => setQuantity(cart, item, quantity))
+          }
+          onPlaced={(order) => {
+            saveOrder(scanned, order);
+            setActive(order);
+          }}
+          place={async (input) =>
+            (await publicOrganizationApi.createRoomQrOrder(roomId, input)).data
+          }
+          restaurants={filled}
+        />
+      </QrScreen>
+    );
+  }
+  if (room && restaurant) {
+    return (
+      <QrScreen>
+        <RestaurantMenu
+          bed={roomLabel(room)}
+          cart={carts[restaurant.id] ?? []}
+          onBack={() => setBrowsing(null)}
+          onCheckout={() => setCheckout(true)}
+          onOrders={() => setOrders('all')}
+          restaurant={restaurant}
+          setCart={(update) => setCart(restaurant.id, update)}
+        />
       </QrScreen>
     );
   }
@@ -99,7 +182,7 @@ export function RoomQr({ roomId }: Readonly<{ roomId: string }>) {
               </span>
               <div className="min-w-0">
                 <p className="text-[13px] font-semibold text-orange-800">Delivering to your bed</p>
-                <p className="text-[19px] font-extrabold leading-tight">{room.roomName}</p>
+                <p className="text-[19px] font-extrabold leading-tight">{roomLabel(room)}</p>
                 <p className="text-sm text-ds-muted">{room.locationAddress ?? room.locationName}</p>
               </div>
             </section>
@@ -149,7 +232,11 @@ export function RoomQr({ roomId }: Readonly<{ roomId: string }>) {
                 {room.restaurants.map((restaurant) => (
                   <li key={restaurant.id}>
                     <RestaurantCard
-                      href={orderHref(restaurant, roomId, room.roomName)}
+                      count={(carts[restaurant.id] ?? []).reduce(
+                        (sum, line) => sum + line.quantity,
+                        0,
+                      )}
+                      onPick={() => setBrowsing(restaurant.id)}
                       restaurant={restaurant}
                     />
                   </li>
@@ -159,11 +246,18 @@ export function RoomQr({ roomId }: Readonly<{ roomId: string }>) {
           </>
         )}
       </div>
+      {itemCount ? (
+        <OrderBar itemCount={itemCount} onClick={() => setCheckout(true)} total={total} />
+      ) : null}
     </QrScreen>
   );
 }
 
-function RestaurantCard({ href, restaurant }: Readonly<{ href: string; restaurant: Restaurant }>) {
+function RestaurantCard({
+  count,
+  onPick,
+  restaurant,
+}: Readonly<{ count: number; onPick: () => void; restaurant: Restaurant }>) {
   const icon = (
     <span
       className={cn(
@@ -198,12 +292,13 @@ function RestaurantCard({ href, restaurant }: Readonly<{ href: string; restauran
   }
 
   return (
-    <a
+    <button
       className={cn(
         card,
-        'bg-ds-surface text-ds-text shadow-xs focus-visible:outline-2 focus-visible:outline-ds-primary',
+        'w-full bg-ds-surface text-left text-ds-text shadow-xs focus-visible:outline-2 focus-visible:outline-ds-primary',
       )}
-      href={href}
+      onClick={onPick}
+      type="button"
     >
       {icon}
       <span className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -217,7 +312,12 @@ function RestaurantCard({ href, restaurant }: Readonly<{ href: string; restauran
           ) : null}
         </span>
       </span>
+      {count ? (
+        <span className="rounded-full bg-ds-primary-soft px-2.5 py-1 text-sm font-bold text-ds-link">
+          {count} in order
+        </span>
+      ) : null}
       <ChevronRight aria-hidden="true" className="h-5 w-5 text-ds-muted" />
-    </a>
+    </button>
   );
 }

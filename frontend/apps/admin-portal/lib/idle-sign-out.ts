@@ -1,10 +1,19 @@
 /**
- * Signing out after 8 hours without activity (the user, 2026-11-23), the POS till too (2026-12-16).
+ * Signing out after an hour without activity (the user, 2026-12-23; 8 hours from 2026-11-23).
+ * Operators (POS, Delivery, Kitchen) are never signed out for being idle: their session lasts
+ * until they log out or end their shift (keepsSessionWhileIdle).
  * Activity is the person at the screen (mouse, keyboard, touch, wheel), never the portal's own
  * background requests. The time of the last input sits in localStorage, so every tab of the
- * browser shares it (and a browser opened again after 8 hours reads it before anything shows).
+ * browser shares it (and a browser opened again after the limit reads it before anything shows).
  */
-export const IDLE_LIMIT_MS = 8 * 60 * 60 * 1000;
+export const IDLE_LIMIT_MS = 60 * 60 * 1000;
+
+/** The operator roles, whose sign-in lasts until they log out or end their shift. */
+export const OPERATOR_ROLES = ['POS Operator', 'Delivery Operator', 'Kitchen Operator'];
+
+export function keepsSessionWhileIdle(roles: readonly string[]): boolean {
+  return roles.some((role) => OPERATOR_ROLES.includes(role));
+}
 export const LAST_ACTIVITY_KEY = 'aahar.last-activity';
 /** How often an open tab looks at the clock. */
 const CHECK_EVERY_MS = 60_000;
@@ -27,7 +36,7 @@ interface WatchedWindow extends Listeners {
   setInterval(callback: () => void, ms: number): number;
 }
 
-/** The browser's last input was 8 hours or more ago. Nothing recorded yet is not idle. */
+/** The browser's last input was the idle limit or more ago. Nothing recorded yet is not idle. */
 export function idleTooLong(storage: ActivityStore, now: number): boolean {
   const last = storage.getItem(LAST_ACTIVITY_KEY);
 
@@ -35,7 +44,7 @@ export function idleTooLong(storage: ActivityStore, now: number): boolean {
 }
 
 /**
- * Calls `onIdle` once 8 hours pass with no input in any tab, checking every minute and whenever
+ * Calls `onIdle` once the idle limit passes with no input in any tab, checking every minute and whenever
  * the tab comes back (a computer that slept). Returns the unsubscribe; it unsubscribes itself before
  * calling `onIdle`.
  */

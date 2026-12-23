@@ -211,11 +211,11 @@ describe('the portal shell', () => {
     expect(screen.queryByRole('heading', { name: 'Items page' })).not.toBeInTheDocument();
   });
 
-  it('leaves an ended session to the sign-in redirect that says why (8 idle hours)', async () => {
+  it('leaves an ended session to the sign-in redirect that says why (an idle hour)', async () => {
     override.auth = {
       currentUser: null,
       isAuthenticated: false,
-      sessionNotice: 'You were signed out after 8 hours without activity. Please login again.',
+      sessionNotice: 'You were signed out after an hour without activity. Please login again.',
     };
     renderShell();
 

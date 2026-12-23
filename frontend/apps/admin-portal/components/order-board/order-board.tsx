@@ -52,7 +52,7 @@ export function OrderBoard({ demo, restaurantId, sound, theme, token }: Readonly
   } else if (invalidLink) {
     body = (
       <BoardMessage
-        detail="It was replaced or the restaurant was removed. Ask the restaurant admin for the current link (Restaurants → Activity)."
+        detail="It was replaced or the restaurant was removed. Ask a Super Admin for the current link (Restaurants → Activity)."
         icon={Link2Off}
         title="This board link is no longer valid"
         tone="pending"

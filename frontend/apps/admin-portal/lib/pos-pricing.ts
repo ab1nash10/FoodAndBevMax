@@ -33,7 +33,8 @@ export function previewBill(inputs: readonly PricedInput[]) {
   }
 
   const exact = subtotal - discountTotal + gstTotal;
-  const grand = Math.round(exact / 100) * 100;
+  // Any paise round UP to the next rupee, never down (user, 2026-12-23).
+  const grand = Math.ceil(exact / 100) * 100;
 
   return {
     discountTotal: discountTotal / 100,

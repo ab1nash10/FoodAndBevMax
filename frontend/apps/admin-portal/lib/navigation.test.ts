@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import {
@@ -11,6 +11,7 @@ import {
   navigationGroups,
 } from './navigation';
 import nextConfig from '../next.config';
+import { OPERATIONAL_ROLES } from '../../../../prisma/seed-roles';
 
 const holding =
   (...codes: string[]) =>
@@ -104,7 +105,7 @@ test('stock work is split by kind of location: Store, Kitchen, Restaurant (the u
   expect(group('POS')).toContain('/deliveries');
 });
 
-test('Reconciliation is for whoever gives shift reasons, Approvals for the Supervisor', () => {
+test('Reconciliation is for whoever gives shift reasons, Approvals for a Super Admin', () => {
   const admin = holding('SHIFT_RECONCILE', 'POS_ORDER_VIEW', 'TRANSFER_VIEW');
   const supervisor = holding('SHIFT_APPROVE', 'COUNTER_VIEW', 'RESTAURANT_VIEW');
 
@@ -112,7 +113,7 @@ test('Reconciliation is for whoever gives shift reasons, Approvals for the Super
   expect(canOpenPath('/pos/approvals', admin)).toBe(false);
   expect(canOpenPath('/pos/approvals', supervisor)).toBe(true);
   expect(canOpenPath('/pos/reconciliation', supervisor)).toBe(false);
-  // The Supervisor's work is the approvals queue: that is where they land.
+  // The approver's work is the approvals queue: that is where they land.
   expect(homeHref(supervisor)).toBe('/pos/approvals');
 });
 
@@ -161,8 +162,9 @@ test('moved screens forward from their old addresses to a screen that opens', as
     '/kitchen/tablet': '/inventory/stock',
     '/masters/counters': '/masters/pos',
     '/masters/counters/new': '/masters/pos',
-    '/masters/kitchen-items': '/masters/item-mapping?tab=kitchen',
-    '/masters/store-items': '/masters/item-mapping?tab=store',
+    '/masters/item-mapping': '/masters/restaurant-menus',
+    '/masters/kitchen-items': '/masters/restaurant-menus',
+    '/masters/store-items': '/masters/restaurant-menus',
     '/reports/audit': '/logs/activity',
   })) {
     expect(forwards[from], from).toBe(to);
@@ -221,11 +223,79 @@ test('an edit form opens only for someone who may save it', () => {
   expect(canOpenPath('/masters/restaurants/r1/edit', holding('RESTAURANT_VIEW'))).toBe(false);
 });
 
-test('Access has an Admins screen and an Operators screen, both for whoever may view users', () => {
-  expect(findPage('/users')?.label).toBe('Admins');
-  expect(findPage('/operators')?.label).toBe('Operators');
-  expect(canOpenPath('/operators', holding('USER_VIEW'))).toBe(true);
-  expect(canOpenPath('/operators', holding('ITEM_VIEW'))).toBe(false);
+test('everyone is on one Users screen, for whoever may view users', () => {
+  expect(findPage('/users')?.label).toBe('Users');
+  expect(findPage('/operators')).toBeUndefined();
+  expect(canOpenPath('/users', holding('USER_VIEW'))).toBe(true);
+  expect(canOpenPath('/users', holding('ITEM_VIEW'))).toBe(false);
+});
+
+// The user's role list (2026-12-23): Admin is gone, its work split by area.
+describe('the seeded roles', () => {
+  const role = (name: string) => OPERATIONAL_ROLES.find((entry) => entry.name === name)!;
+  const pagesOf = (name: string) =>
+    navigationGroups.flatMap((group) =>
+      group.items
+        .filter(
+          (page) =>
+            !page.hidden &&
+            page.permissions?.some((code) => role(name).permissionCodes.includes(code)),
+        )
+        .map((page) => page.label),
+    );
+
+  test('are the agreed ones beside Super Admin', () => {
+    expect(
+      Object.fromEntries(OPERATIONAL_ROLES.map((entry) => [entry.name, entry.locationScope])),
+    ).toEqual({
+      Auditor: 'MULTI',
+      'Delivery Operator': 'SINGLE',
+      'Kitchen Operator': 'SINGLE',
+      'Kitchen Supervisor': 'MULTI',
+      'POS Operator': 'SINGLE',
+      'Store Supervisor': 'MULTI',
+    });
+  });
+
+  test('leave approvals, users and set-up to Super Admins', () => {
+    const superAdminOnly =
+      /^(POS_COMPLIMENTARY_APPROVE|REFUND_APPROVE|SHIFT_APPROVE|ERP_POSTING_SEND|(USER|ROLE|HOSPITAL|EMPLOYEE|EMPLOYEE_DISCOUNT|ROOM)_.*|(POS_DEVICE|PAYMENT_MACHINE|RESTAURANT|ITEM)_(CREATE|UPDATE))$/;
+    for (const { name, permissionCodes } of OPERATIONAL_ROLES) {
+      expect([name, permissionCodes.filter((code) => superAdminOnly.test(code))]).toEqual([
+        name,
+        [],
+      ]);
+    }
+  });
+
+  test('an Auditor runs reports and nothing else', () => {
+    expect(role('Auditor').permissionCodes).toHaveLength(10);
+    expect(pagesOf('Auditor')).toEqual(['Reports', 'ERP posting']);
+  });
+
+  test('a Store Supervisor has the store’s screens, a Kitchen Supervisor the kitchen’s and bills', () => {
+    const store = pagesOf('Store Supervisor');
+    const kitchen = pagesOf('Kitchen Supervisor');
+
+    expect(store).toEqual(
+      expect.arrayContaining(['Stores', 'ERP GRNs', 'Store stock', 'Transfers', 'Count returns']),
+    );
+    expect(store).not.toContain('Orders & reports');
+    expect(kitchen).toEqual(
+      expect.arrayContaining([
+        'Restaurant menus',
+        'Orders & reports',
+        'Orders',
+        'Reconciliation',
+        'Inventory stock',
+        'Distribute stock',
+        'Counter shifts',
+      ]),
+    );
+    for (const label of ['Billing', 'Approvals', 'ERP GRNs', 'Users', 'Locations']) {
+      expect(kitchen).not.toContain(label);
+    }
+  });
 });
 
 test('a restaurant returns stock to the store, and the store team counts it in', () => {

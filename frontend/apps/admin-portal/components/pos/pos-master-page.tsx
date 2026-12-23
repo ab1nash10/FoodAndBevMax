@@ -10,15 +10,17 @@ import { organizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { setUrlParams, useUrlParam } from '@/lib/use-url-state';
 import { cn } from '@/lib/utils';
+import { PaymentCodesTab } from '@/components/pos/payment-codes-tab';
 import { PaymentMachinesTab } from '@/components/pos/payment-machines-tab';
 import { PosDevicesTab } from '@/components/pos/pos-devices-tab';
 
-type PosTab = 'devices' | 'payments';
+type PosTab = 'devices' | 'payments' | 'codes';
 
 // Counters have no tab: each device makes or links its own as it is saved (2026-12-04).
 const allTabs: Array<{ id: PosTab; label: string; permission: string }> = [
   { id: 'devices', label: 'POS devices', permission: 'POS_DEVICE_VIEW' },
   { id: 'payments', label: 'Payment machines', permission: 'PAYMENT_MACHINE_VIEW' },
+  { id: 'codes', label: 'Payment codes', permission: 'PAYMENT_MACHINE_VIEW' },
 ];
 
 /** The tab to show: the asked one if its permission is held, else the first one that is. */
@@ -31,7 +33,11 @@ export function posTabFor(asked: PosTab, hasPermission: (code: string) => boolea
 export function PosMasterPageClient() {
   const { hasPermission } = useAuth();
   const { scopedHospitalId } = useLocationContext();
-  const [urlTab, setActiveTab] = useUrlParam<PosTab>('tab', 'devices', ['devices', 'payments']);
+  const [urlTab, setActiveTab] = useUrlParam<PosTab>('tab', 'devices', [
+    'devices',
+    'payments',
+    'codes',
+  ]);
   // A typed ?tab= the user lacks the permission for falls back to one they hold.
   const activeTab = posTabFor(urlTab, hasPermission);
   const canViewDevices = hasPermission('POS_DEVICE_VIEW');
@@ -79,7 +85,9 @@ export function PosMasterPageClient() {
   return (
     <section className="space-y-5">
       <AppPageHeader
-        count={activeTab === 'devices' ? devices?.all : machines?.all}
+        count={
+          activeTab === 'codes' ? undefined : activeTab === 'devices' ? devices?.all : machines?.all
+        }
         description="Set up POS devices, the restaurants each one bills at, and payment machines."
         title="POS"
       />
@@ -107,6 +115,7 @@ export function PosMasterPageClient() {
       </Panel>
       {activeTab === 'devices' ? <PosDevicesTab /> : null}
       {activeTab === 'payments' ? <PaymentMachinesTab /> : null}
+      {activeTab === 'codes' ? <PaymentCodesTab /> : null}
     </section>
   );
 }

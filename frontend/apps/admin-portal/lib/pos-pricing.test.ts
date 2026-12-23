@@ -30,6 +30,6 @@ test('the till previews a bill exactly as the server prices it', () => {
   );
   assert.equal(
     previewBill([{ gstPercent: 12, isGstInclusive: false, quantity: 1, unitPrice: 11 }]).roundOff,
-    -0.32,
+    0.68,
   );
 });

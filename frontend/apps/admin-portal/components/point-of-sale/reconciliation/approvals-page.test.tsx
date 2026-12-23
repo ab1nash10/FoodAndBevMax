@@ -38,7 +38,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   at('/pos/approvals', 'date=2026-11-25');
   atLocation(ppg);
-  signedIn(['SHIFT_APPROVE'], ['Supervisor']);
+  signedIn(['SHIFT_APPROVE'], ['Super Admin']);
   api.listShiftReconciliations.mockImplementation(() =>
     reply({
       date: '2026-11-25',
@@ -73,7 +73,7 @@ describe('Approvals', () => {
     expect(screen.queryByText('Farhan')).not.toBeInTheDocument();
     expect(screen.queryByText('Meena')).not.toBeInTheDocument();
     expect(
-      screen.getByText(/1 shift still needs the restaurant admin’s reasons/),
+      screen.getByText(/1 shift still needs the Kitchen Supervisor’s reasons/),
     ).toBeInTheDocument();
   });
 

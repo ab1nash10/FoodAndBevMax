@@ -21,7 +21,8 @@ type Transfer = {
 
 /**
  * The user, 2026-12-15: "To: Restaurant" sends store stock to the restaurant's counter, which its
- * till sells from; there is no Counter choice. Saved as a draft and then cancelled: no stock moves.
+ * till sells from; there is no Counter choice. One panel, like Distribute stock (2026-12-23).
+ * The dispatch is held here and the draft cancelled: no stock moves.
  */
 test('a store transfer to a restaurant goes to its counter and shows in the list', async ({
   page,
@@ -57,32 +58,23 @@ test('a store transfer to a restaurant goes to its counter and shows in the list
     store.hospitalId,
   );
   await page.goto('inventory/transfers/new');
-  // A draft kept from an earlier visit would carry its own route.
-  const startOver = page.getByRole('button', { name: 'Start over' });
-  if (await startOver.isVisible()) await startOver.click();
-
-  const route = page.getByRole('region', { name: 'Where from and to' });
-  await expect(route.getByRole('group', { name: 'Destination type' })).toHaveCount(0);
-  await expect(route.getByRole('combobox', { name: /^Operator/ })).toHaveCount(0);
-  await route.getByRole('combobox', { name: /^Store/ }).selectOption(store.id);
-  const to = route.getByRole('combobox', { name: /^Restaurant/ });
+  const panel = page.getByRole('dialog', { name: 'New transfer' });
+  await panel.getByRole('combobox', { name: /^From/ }).selectOption(`STORE:${store.id}`);
+  const to = panel.getByRole('combobox', { name: /^To/ });
   await to.selectOption(counter.id);
   await expect(to.locator('option:checked')).toHaveText(
     new RegExp(`^${counter.restaurant.restaurantName}`),
   );
-  await page.getByRole('button', { name: 'Next: items' }).click();
-
-  await page.getByRole('combobox', { name: 'Add an item' }).fill(stock.item.itemName);
-  await page
-    .getByRole('option', { name: new RegExp(stock.item.itemName) })
-    .first()
-    .click();
-  await page
-    .getByRole('spinbutton', { name: `Send quantity for ${stock.item.itemName}` })
+  await panel
+    .getByRole('spinbutton', { exact: true, name: `${stock.item.itemName} quantity` })
     .fill('1');
-  await page.getByRole('button', { name: 'Next: check and send' }).click();
-  await page.getByRole('button', { name: 'Save draft' }).click();
+  // Held at the dispatch, so no stock leaves the store.
+  await page.route('**/transfers/*/dispatch', (route) =>
+    route.fulfill({ json: { message: 'Held by the test', success: false }, status: 400 }),
+  );
+  await panel.getByRole('button', { name: 'Send transfer' }).click();
 
+  // Saved but not sent: the draft opens beside the list.
   await page.waitForURL(/inventory\/transfers\?id=/);
   const id = new URL(page.url()).searchParams.get('id')!;
   try {

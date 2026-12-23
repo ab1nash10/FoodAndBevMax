@@ -986,6 +986,31 @@ describe('what the till offers by the cashier’s rights', () => {
     expect(bed).toHaveValue('1635-D');
   });
 
+  it('sends a bed picked by room no. and bed ID as both', async () => {
+    signedIn([...tillAccess, 'POS_ROOM_ORDER']);
+    api.listPosBeds.mockImplementation(() => reply([{ bedId: 'A', id: 'b7', roomName: '701' }]));
+    api.createPosBill.mockImplementation(() =>
+      reply(savedBill({ paymentMode: 'PAY_LATER', roomNumber: '701' })),
+    );
+    const { user } = renderScreen(<BillingPageClient />);
+    await screen.findByRole('list', { name: 'Categories' });
+    await user.click(screen.getByRole('button', { name: 'Room' }));
+    await user.click(
+      within(screen.getByRole('group', { name: 'Payment mode' })).getByRole('button', {
+        name: /Pay later/,
+      }),
+    );
+    const bed = screen.getByRole('combobox', { name: 'Bed number' });
+    await user.type(bed, '701{Enter}');
+    expect(bed).toHaveValue('701 · Bed A');
+    await addTwoSandwiches(user);
+    await complete(user);
+
+    expect(api.createPosBill).toHaveBeenCalledWith(
+      expect.objectContaining({ bedNumber: 'A', roomNumber: '701' }),
+    );
+  });
+
   it('offers Room only where the restaurant has In-room dining on', async () => {
     signedIn([...tillAccess, 'POS_ROOM_ORDER']);
     api.listPosCounters.mockImplementation(() =>

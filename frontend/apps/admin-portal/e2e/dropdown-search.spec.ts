@@ -44,28 +44,6 @@ test('a list’s Sort dropdown is searched, and the pick sorts the list', async 
   await expect(page).toHaveURL(new RegExp(`sort=${target!.value.replace(':', '(%3A|:)')}`));
 });
 
-test('a dropdown inside the Filters panel is searched without closing the panel early', async ({
-  page,
-}) => {
-  page.setDefaultTimeout(30_000);
-  await page.goto('masters/item-mapping?tab=kitchen');
-  await page.getByRole('button', { name: /^Filters/ }).click();
-  const filters = page.getByRole('dialog', { name: 'Filters' });
-
-  // Clicking in the search list is inside the panel: it stays open until the pick.
-  await filters.getByLabel('Type').click();
-  await page.getByRole('combobox', { name: 'Search options' }).click();
-  await expect(filters).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(filters).toBeVisible();
-
-  await searchFor(filters.getByLabel('Type'), 'Live');
-
-  // As with the browser's list: the pick applies the filter and closes the panel.
-  await expect(filters).toBeHidden();
-  await expect(page).toHaveURL(/[?&]type=LIVE/);
-});
-
 // A click in the list reached the label around the select, which clicked the select: the
 // browser then opened its own list over the pick (the user's screenshots, 2026-12-15). Enter on
 // the select opened the browser's list too. `:open` is true while the browser's list shows.

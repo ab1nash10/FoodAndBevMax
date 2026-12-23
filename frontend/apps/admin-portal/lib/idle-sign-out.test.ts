@@ -1,8 +1,15 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'vitest';
-import { idleTooLong, LAST_ACTIVITY_KEY, watchIdle } from './idle-sign-out';
+import {
+  idleTooLong,
+  LAST_ACTIVITY_KEY,
+  watchIdle,
+  IDLE_LIMIT_MS,
+  keepsSessionWhileIdle,
+} from './idle-sign-out';
 
-const HOUR = 3_600_000;
+// Counted in eighths of the limit (it was the idle limit; 1 hour since 2026-12-23).
+const HOUR = IDLE_LIMIT_MS / 8;
 
 /** A window with listeners, a shared localStorage and a hand-driven interval. */
 function fakeWindow(storage = new Map<string, string>()) {
@@ -42,7 +49,7 @@ function watch(fake: ReturnType<typeof fakeWindow>) {
   return { signedOut: () => signedOut, stop };
 }
 
-test('signs out once 8 hours pass with no mouse, keyboard or touch, and not before', () => {
+test('signs out once the idle limit pass with no mouse, keyboard or touch, and not before', () => {
   const fake = fakeWindow();
   const { signedOut } = watch(fake);
 
@@ -52,11 +59,11 @@ test('signs out once 8 hours pass with no mouse, keyboard or touch, and not befo
 
   fake.win.now = 8 * HOUR;
   fake.tick();
-  assert.equal(signedOut(), 1, '8 hours idle: signed out');
+  assert.equal(signedOut(), 1, 'the idle limit idle: signed out');
   assert.equal(fake.listenerCount(), 0, 'and it stops watching');
 });
 
-test('any input restarts the 8 hours; the background session check does not count', () => {
+test('any input restarts the the idle limit; the background session check does not count', () => {
   const fake = fakeWindow();
   const { signedOut } = watch(fake);
 
@@ -83,7 +90,7 @@ test('input in another tab of the browser counts for this one too', () => {
   assert.equal(signedOut(), 0);
 });
 
-test('a computer that slept past 8 hours signs out as soon as the tab is back', () => {
+test('a computer that slept past the idle limit signs out as soon as the tab is back', () => {
   const fake = fakeWindow();
   const { signedOut } = watch(fake);
 
@@ -92,11 +99,24 @@ test('a computer that slept past 8 hours signs out as soon as the tab is back', 
   assert.equal(signedOut(), 1);
 });
 
-test('a browser opened again after 8 idle hours is idle too long; a new session is not', () => {
+test('a browser opened again after the idle limit is idle too long; a new session is not', () => {
   const storage = fakeWindow().win.localStorage;
   assert.equal(idleTooLong(storage, 9 * HOUR), false, 'nothing recorded yet: not idle');
 
   storage.setItem(LAST_ACTIVITY_KEY, String(HOUR));
   assert.equal(idleTooLong(storage, 8 * HOUR), false);
   assert.equal(idleTooLong(storage, 9 * HOUR), true);
+});
+
+test('the limit is 1 hour (the user, 2026-12-23)', () => {
+  assert.equal(IDLE_LIMIT_MS, 3_600_000);
+});
+
+test('operators (POS, Delivery, Kitchen) keep their session; every other role times out', () => {
+  assert.equal(keepsSessionWhileIdle(['POS Operator']), true);
+  assert.equal(keepsSessionWhileIdle(['Delivery Operator']), true);
+  assert.equal(keepsSessionWhileIdle(['Kitchen Operator']), true);
+  assert.equal(keepsSessionWhileIdle(['Super Admin']), false);
+  assert.equal(keepsSessionWhileIdle(['Kitchen Supervisor', 'Store Supervisor']), false);
+  assert.equal(keepsSessionWhileIdle([]), false);
 });

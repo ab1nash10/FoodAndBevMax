@@ -200,7 +200,7 @@ export const menuImport: ImportDefinition = {
       example: 'ITM0001',
       field: 'itemCode',
       header: 'Item code',
-      hint: 'An existing item’s code. The item must already be mapped to a kitchen or store at the restaurant’s location (Item Mapping). Each restaurant, item and category at most once in the file.',
+      hint: 'An existing item’s code. An item not sold at the restaurant’s location yet also needs Category and Kitchen code or Store code. Each restaurant, item and category at most once in the file.',
       required: true,
     },
     {

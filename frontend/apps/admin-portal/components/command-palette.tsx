@@ -73,7 +73,7 @@ export const createCommands: Array<Command & { permissions: string[] }> = [
     href: '/inventory/distribute',
     keys: 'N D',
     label: 'Distribute stock',
-    permissions: routePermissions('/inventory/distribute'),
+    permissions: ['KITCHEN_TRANSFER_CREATE'],
     tone: 'kitchens',
   },
 ];

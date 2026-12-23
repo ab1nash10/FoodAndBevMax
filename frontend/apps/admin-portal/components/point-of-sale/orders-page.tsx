@@ -1,7 +1,9 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import type { RestaurantOrder } from '@aahar/api-client';
+import { Button } from '@aahar/ui';
 import { useAuth } from '@/components/auth-provider';
 import { AppPageHeader, EmptyState } from '@/components/design-system';
 import { OrderBoard, useRestaurantOrders } from '@/components/organization/restaurant-orders-page';
@@ -14,7 +16,7 @@ import { CounterPicker, NoCounter, usePosCounter } from './shared';
 
 type OrderView = 'all' | 'counter' | 'online' | 'room' | 'table';
 
-const views: OrderView[] = ['all', 'counter', 'room', 'table', 'online'];
+const views: OrderView[] = ['all', 'room', 'counter', 'online', 'table'];
 
 function viewOf(order: RestaurantOrder): Exclude<OrderView, 'all'> {
   if (order.channel === 'ROOM') return 'room';
@@ -70,7 +72,21 @@ export function PosOrdersPageClient() {
   return (
     <section className="space-y-4">
       <AppPageHeader
-        action={<CounterPicker counter={counter} counters={counters} onChange={setCounterId} />}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            {hasPermission('POS_ORDER_HISTORY') ? (
+              <Button asChild variant="outline">
+                <Link href="/pos/history">History</Link>
+              </Button>
+            ) : null}
+            {hasPermission('POS_ORDER_CREATE') ? (
+              <Button asChild variant="outline">
+                <Link href="/pos/billing">POS</Link>
+              </Button>
+            ) : null}
+            <CounterPicker counter={counter} counters={counters} onChange={setCounterId} />
+          </div>
+        }
         count={orders.length}
         description={`Open orders at ${counter.restaurant.restaurantName}, newest last. Pending and ready numbers also show on the TV board.`}
         title="Orders"
@@ -83,10 +99,10 @@ export function PosOrdersPageClient() {
             { count: orders.length, label: 'All', value: 'all' as const },
             ...(
               [
-                { count: count('counter'), label: 'Counter', value: 'counter' },
                 { count: count('room'), label: 'Room', value: 'room' },
+                { count: count('counter'), label: 'POS', value: 'counter' },
+                { count: count('online'), label: 'Online', value: 'online' },
                 { count: count('table'), label: 'Table', value: 'table' },
-                { count: count('online'), label: 'Online & kiosk', value: 'online' },
               ] as const
             ).filter((option) => handles(option.value)),
           ]}

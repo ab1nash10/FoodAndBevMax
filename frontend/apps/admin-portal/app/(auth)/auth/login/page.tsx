@@ -104,7 +104,7 @@ export default function LoginPage() {
     showToast({
       // One browser at a time: signing in elsewhere ends this browser's session too.
       description: idle
-        ? 'You were signed out after 8 hours without activity. Please login again to continue.'
+        ? 'You were signed out after an hour without activity. Please login again to continue.'
         : 'You signed in on another browser, or your session ran out. Please login again to continue.',
       title: 'Signed out',
       variant: 'info',

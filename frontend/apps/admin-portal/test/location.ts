@@ -49,3 +49,8 @@ export function useLocationContext() {
 export function LocationProvider({ children }: { children: unknown }) {
   return children;
 }
+
+/** The user's own locations, for a location picker. */
+export function useMyLocations() {
+  return { data: state.locations, isLoading: false };
+}

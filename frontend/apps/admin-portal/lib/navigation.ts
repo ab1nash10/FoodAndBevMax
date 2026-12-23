@@ -40,6 +40,7 @@ import {
   Truck,
   Tags,
   UserCog,
+  QrCode,
   Utensils,
   UtensilsCrossed,
   UsersRound,
@@ -160,6 +161,12 @@ export const navigationGroups: NavGroup[] = [
         permissions: ['ROOM_VIEW'],
       },
       {
+        href: '/masters/multi-restaurant-qr',
+        icon: QrCode,
+        label: 'Multi-restaurant QR',
+        permissions: ['RESTAURANT_VIEW'],
+      },
+      {
         href: '/masters/employees',
         icon: UsersRound,
         label: 'Employees',
@@ -202,13 +209,6 @@ export const navigationGroups: NavGroup[] = [
         label: 'Items',
         permissions: ['ITEM_VIEW'],
         record: 'id',
-      },
-      // Store and kitchen mappings in one page (Store / Kitchen switch and tabs).
-      {
-        href: '/masters/item-mapping',
-        icon: Link2,
-        label: 'Item locations',
-        permissions: ['STORE_ITEM_VIEW', 'KITCHEN_ITEM_VIEW'],
       },
       {
         href: '/masters/restaurant-menus',
@@ -266,7 +266,7 @@ export const navigationGroups: NavGroup[] = [
         permissions: ['POS_ORDER_CREATE'],
       },
       // Back-office screens, not the till's (lib/pos-paths.ts): each closed shift's money check,
-      // the restaurant admin's reasons, and the Supervisor's approval (2026-11-26).
+      // the Kitchen Supervisor's reasons, and a Super Admin's approval (2026-11-26).
       {
         href: '/pos/reconciliation',
         icon: Scale,
@@ -486,9 +486,7 @@ export const navigationGroups: NavGroup[] = [
   {
     icon: ShieldCheck,
     items: [
-      // Operator roles (a fixed list, user-service common/operator-roles.ts) on Operators.
-      { href: '/users', icon: UserCog, label: 'Admins', permissions: ['USER_VIEW'] },
-      { href: '/operators', icon: UsersRound, label: 'Operators', permissions: ['USER_VIEW'] },
+      { href: '/users', icon: UserCog, label: 'Users', permissions: ['USER_VIEW'] },
       {
         activeAs: '/users',
         hidden: true,
@@ -516,7 +514,7 @@ export const subRoutes: SubRoute[] = [
     label: 'New transfer',
     parent: '/inventory/transfers',
     pattern: '/inventory/transfers/new',
-    permissions: ['TRANSFER_CREATE', 'KITCHEN_TRANSFER_CREATE', 'RESTAURANT_TRANSFER_SEND'],
+    permissions: ['TRANSFER_CREATE', 'RESTAURANT_TRANSFER_SEND'],
   },
   {
     label: 'Acknowledge',

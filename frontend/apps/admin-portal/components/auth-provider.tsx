@@ -14,7 +14,12 @@ import { authApi, refreshStoredSession, setApiSessionExpiredHandler, userApi } f
 import { isServiceUnavailable, serviceRetries, serviceRetryDelay } from '@/lib/query-client';
 import { isAccessTokenExpired, sessionUserFromAccessToken, type SessionUser } from '@/lib/session';
 import { watchSession } from '@/lib/session-watch';
-import { idleTooLong, LAST_ACTIVITY_KEY, watchIdle } from '@/lib/idle-sign-out';
+import {
+  idleTooLong,
+  keepsSessionWhileIdle,
+  LAST_ACTIVITY_KEY,
+  watchIdle,
+} from '@/lib/idle-sign-out';
 import { useQueryClient } from '@tanstack/react-query';
 import { LogIn } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -29,7 +34,7 @@ import {
   type ReactNode,
 } from 'react';
 
-const IDLE_NOTICE = 'You were signed out after 8 hours without activity. Please login again.';
+const IDLE_NOTICE = 'You were signed out after an hour without activity. Please login again.';
 
 interface AuthContextValue {
   accessToken: string | null;
@@ -85,7 +90,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
     [clearSessionState, router],
   );
 
-  // 8 hours without activity: end the session here and on the server.
+  // An hour without activity: end the session here and on the server (operators excepted).
   const signOutIdle = useCallback(
     (refreshToken: string | null) => {
       if (refreshToken) {
@@ -118,9 +123,12 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
         return;
       }
 
-      // Opened again after 8 idle hours (a closed browser, a computer that slept): sign out
-      // before anything shows or renews.
-      if (idleTooLong(window.localStorage, Date.now())) {
+      // Opened again after an idle hour (a closed browser, a computer that slept): sign out
+      // before anything shows or renews. Operators keep their session (the user, 2026-12-23).
+      if (
+        !keepsSessionWhileIdle(sessionUserFromAccessToken(storedAuth.accessToken)?.roles ?? []) &&
+        idleTooLong(window.localStorage, Date.now())
+      ) {
         signOutIdle(storedAuth.refreshToken);
 
         if (isMounted) {
@@ -253,13 +261,17 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
     return watchSession(() => void userApi.getMyAccess().catch(() => undefined));
   }, [isSignedIn]);
 
+  const operator = keepsSessionWhileIdle(
+    auth?.accessToken ? (sessionUserFromAccessToken(auth.accessToken)?.roles ?? []) : [],
+  );
+
   useEffect(() => {
-    if (!isSignedIn) {
+    if (!isSignedIn || operator) {
       return undefined;
     }
 
     return watchIdle(() => signOutIdle(getStoredRefreshToken()));
-  }, [isSignedIn, signOutIdle]);
+  }, [isSignedIn, operator, signOutIdle]);
 
   const signIn = useCallback(
     (tokens: AuthTokens) => {

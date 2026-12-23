@@ -4,20 +4,25 @@ import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { Input } from '@/components/ui';
 import { organizationApi } from '@/lib/api';
+import { roomLabel } from '@/lib/room-label';
 import { cn } from '@/lib/utils';
 
 const MAX_SHOWN = 8;
 
 /**
  * A room order's bed, searched in the beds of the counter's location (Rooms & tables), in any
- * case. Only a bed on that list is taken: `onChange` gets its name, or '' while the text is not
- * one. Enter takes the highlighted match. Give it a new key to start it again (after a bill).
+ * case, by room no. and bed ID ("701 · Bed A"). Only a bed on that list is taken: `onChange` gets
+ * its room no. and bed ID, or '' while the text is not one. `value` is the bed as shown. Enter takes the highlighted match. Give it a new key to start it again (after a bill).
  */
 export function BedPicker({
   counterId,
   onChange,
   value,
-}: Readonly<{ counterId: string; onChange: (bed: string) => void; value: string }>) {
+}: Readonly<{
+  counterId: string;
+  onChange: (roomNumber: string, bedId: string) => void;
+  value: string;
+}>) {
   const listId = useId();
   const [text, setText] = useState(value);
   const [open, setOpen] = useState(false);
@@ -28,16 +33,16 @@ export function BedPicker({
     // Beds change rarely: the list is fetched once per counter and searched here.
     staleTime: 10 * 60_000,
   });
-  const beds = bedsQuery.data ?? [];
+  const beds = (bedsQuery.data ?? []).map((bed) => ({ ...bed, label: roomLabel(bed) }));
   const wanted = text.trim().toLowerCase();
   const matches = wanted
-    ? beds.filter((bed) => bed.roomName.toLowerCase().includes(wanted)).slice(0, MAX_SHOWN)
+    ? beds.filter((bed) => bed.label.toLowerCase().includes(wanted)).slice(0, MAX_SHOWN)
     : [];
 
-  const pick = (bed: string) => {
-    setText(bed);
+  const pick = (bed: (typeof beds)[number]) => {
+    setText(bed.label);
     setOpen(false);
-    onChange(bed);
+    onChange(bed.roomName, bed.bedId ?? '');
   };
 
   return (
@@ -54,14 +59,14 @@ export function BedPicker({
         onBlur={() => {
           setOpen(false);
           // Typed in full: taken, in the list's own spelling.
-          const exact = beds.find((bed) => bed.roomName.toLowerCase() === wanted);
-          if (exact) pick(exact.roomName);
+          const exact = beds.find((bed) => bed.label.toLowerCase() === wanted);
+          if (exact) pick(exact);
         }}
         onChange={(event) => {
           setText(event.target.value);
           setActive(0);
           setOpen(true);
-          onChange('');
+          onChange('', '');
         }}
         onFocus={() => setOpen(true)}
         onKeyDown={(event) => {
@@ -71,7 +76,7 @@ export function BedPicker({
             setActive((current) => (current + step + matches.length) % Math.max(matches.length, 1));
           } else if (event.key === 'Enter' && matches[active]) {
             event.preventDefault();
-            pick(matches[active].roomName);
+            pick(matches[active]);
           } else if (event.key === 'Escape') {
             setOpen(false);
           }
@@ -110,11 +115,11 @@ export function BedPicker({
                 // Before the input's blur, so the click is not lost.
                 onMouseDown={(event) => {
                   event.preventDefault();
-                  pick(bed.roomName);
+                  pick(bed);
                 }}
                 role="option"
               >
-                {bed.roomName}
+                {bed.label}
               </li>
             ))
           )}

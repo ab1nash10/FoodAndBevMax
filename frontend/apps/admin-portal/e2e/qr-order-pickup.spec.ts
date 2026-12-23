@@ -110,7 +110,7 @@ test("the restaurant's QR is pickup at the counter only, with no room offered or
   await expect(details.getByLabel('Your name')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Bill' })).toContainText('Staff discount (20%)');
 
-  await page.getByRole('button', { name: /Pay ₹27 by UPI/ }).click();
+  await page.getByRole('button', { name: /Pay ₹28 by UPI/ }).click();
   await expect(
     page.getByRole('heading', { name: 'Ready to collect at the counter' }),
   ).toBeVisible();

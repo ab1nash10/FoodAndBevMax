@@ -114,8 +114,12 @@ const nextConfig: NextConfig = {
           ['/masters/companies/new', '/masters/hospitals/new'],
           ['/masters/counters', '/masters/pos'],
           ['/masters/counters/new', '/masters/pos'],
-          ['/masters/kitchen-items', '/masters/item-mapping?tab=kitchen'],
-          ['/masters/store-items', '/masters/item-mapping?tab=store'],
+          // Items are mapped as they are put on a menu (the user, 2026-12-23).
+          ['/masters/item-mapping', '/masters/restaurant-menus'],
+          ['/masters/kitchen-items', '/masters/restaurant-menus'],
+          ['/masters/store-items', '/masters/restaurant-menus'],
+          // Everyone is on one Users screen (the user, 2026-12-23).
+          ['/operators', '/users'],
           ['/reports/audit', '/logs/activity'],
         ] as const
       ).map(([source, destination]) => ({ destination, permanent: false, source })),

@@ -73,12 +73,12 @@ test('rooms import from a hospital room list, and a room QR orders to that room'
   await page.getByRole('searchbox', { name: 'Search rooms' }).fill(beds[0]!);
   await page.getByRole('button', { exact: true, name: `Edit ${beds[0]}` }).click();
   const editor = page.getByRole('dialog', { name: 'Edit room' });
-  await editor.getByLabel('Room or bed').fill(renamed);
+  await editor.getByLabel('Room no.').fill(renamed);
   await editor.getByRole('button', { name: 'Save changes' }).click();
   await expect(editor).toBeHidden();
   await page.getByRole('searchbox', { name: 'Search rooms' }).fill(renamed);
   await page.getByRole('button', { name: `Edit ${renamed}` }).click();
-  await editor.getByLabel('Room or bed').fill(beds[0]!);
+  await editor.getByLabel('Room no.').fill(beds[0]!);
   await editor.getByRole('button', { name: 'Save changes' }).click();
   await expect(editor).toBeHidden();
 
@@ -90,7 +90,7 @@ test('rooms import from a hospital room list, and a room QR orders to that room'
   const download = page.waitForEvent('download');
   await page.getByRole('button', { exact: true, name: 'Export' }).click();
   const exported = readFileSync(await (await download).path(), 'utf8');
-  expect(exported.split(/\r?\n/)[0]).toContain('Room code,Room name,Location code');
+  expect(exported.split(/\r?\n/)[0]).toContain('Room code,Room no.,Bed ID,Location code');
   expect(exported).toContain('QR link');
   expect(exported).toMatch(new RegExp(`${beds[0]}.*Active.*/order/room/[0-9a-f-]{36}`));
 
@@ -139,7 +139,7 @@ test('rooms import from a hospital room list, and a room QR orders to that room'
   // An open one opens its menu, the bed filled in and not asked; a closed one says so.
   const open = data.restaurants.find((restaurant) => restaurant.open);
   if (open) {
-    await guest.getByRole('link', { name: open.restaurantName }).click();
+    await guest.getByRole('button', { name: open.restaurantName }).click();
     await expect(guest.getByText(`To ${beds[0]}`)).toBeVisible();
   } else if (data.restaurants.length) {
     await expect(guest.getByText('Closed').first()).toBeVisible();

@@ -7,7 +7,7 @@ import {
 import { act, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '@/lib/query-keys';
-import { signedIn } from '@/test/auth';
+import { signedIn, signOut } from '@/test/auth';
 import { renderScreen, reply } from '@/test/harness';
 import { DayShiftsPanel } from './day-shifts-panel';
 import { ShiftChip, ShiftStartPanel } from './shift-controls';
@@ -190,6 +190,26 @@ describe('ending a shift', () => {
     const done = await screen.findByRole('dialog', { name: 'Shift closed' });
     expect(within(done).getByText('Difference').nextElementSibling).toHaveTextContent('−₹20.00');
     expect(done).toHaveTextContent('12 bills · ₹3,200.00 in sales this shift.');
+  });
+
+  // An operator's sign-in lasts until they end their shift (the user, 2026-12-23).
+  it.each([
+    ['an operator who ended their own shift is signed out by Done', ['POS Operator'], 1],
+    ['anyone else stays signed in after Done', ['Admin'], 0],
+  ])('%s', async (_, roles, signOuts) => {
+    signedIn(['POS_SHIFT_MANAGE'], roles);
+    api.endPosShift.mockImplementation(() => reply(shift({ status: 'CLOSED' })));
+    const { user } = renderScreen(<ShiftChip counter={counter({ open: shift() })} />);
+
+    await user.click(screen.getByRole('button', { name: /End shift/ }));
+    const dialog = screen.getByRole('dialog', { name: 'End shift' });
+    await user.type(within(dialog).getByLabelText(/Cash counted in the till/), '0');
+    await user.click(within(dialog).getByRole('button', { name: /Close sales/ }));
+    const done = await screen.findByRole('dialog', { name: 'Shift closed' });
+    if (signOuts) expect(done).toHaveTextContent('Done signs you out.');
+    await user.click(within(done).getByRole('button', { name: 'Done' }));
+
+    expect(signOut).toHaveBeenCalledTimes(signOuts);
   });
 
   it('hands the shift over to the next cashier', async () => {

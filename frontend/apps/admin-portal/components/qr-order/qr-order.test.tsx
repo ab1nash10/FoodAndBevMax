@@ -171,12 +171,37 @@ describe('the QR menu', () => {
     expect(logo()).toBeInTheDocument();
   });
 
-  it('lists a sold-out dish as not available now, with nothing to add', async () => {
+  it("shows the restaurant's cover photo as a banner over the menu", async () => {
+    api.getQrMenu.mockImplementation(() =>
+      reply(menu({ coverImageUrl: '/uploads/cafe-cover.jpg' })),
+    );
     renderScreen(<QrOrder restaurantId="r1" token="t" />);
 
-    const row = (await screen.findByText('Chicken Biryani')).closest('li')!;
-    expect(within(row).getByText('Not available now')).toBeInTheDocument();
-    expect(within(row).queryByRole('button')).not.toBeInTheDocument();
+    const cover = await screen.findByRole('img', { name: 'Cafe Max' });
+    expect(cover.getAttribute('src')).toMatch(/\/uploads\/cafe-cover\.jpg$/);
+  });
+
+  it('freezes a dish that is out of stock or not available, saying which', async () => {
+    api.getQrMenu.mockImplementation(() =>
+      reply(
+        menu({
+          items: [
+            paneer,
+            { ...omelette, available: false, stock: null },
+            { ...biryani, available: false, stock: 0 },
+          ],
+        }),
+      ),
+    );
+    renderScreen(<QrOrder restaurantId="r1" token="t" />);
+
+    const row = (name: string) => within(screen.getByText(name).closest('li')!);
+    await screen.findByText('Chicken Biryani');
+    expect(row('Chicken Biryani').getByText('Out of stock')).toBeInTheDocument();
+    expect(row('Bread Omelette').getByText('Not available')).toBeInTheDocument();
+    expect(row('Chicken Biryani').queryByRole('button')).not.toBeInTheDocument();
+    expect(row('Bread Omelette').queryByRole('button')).not.toBeInTheDocument();
+    expect(row('Paneer Tikka').getByRole('button', { name: 'Add Paneer Tikka' })).toBeEnabled();
   });
 
   it('narrows the dishes to the food types picked and to the search', async () => {

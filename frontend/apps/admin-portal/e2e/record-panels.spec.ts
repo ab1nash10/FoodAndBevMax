@@ -13,7 +13,6 @@ test.beforeAll(() => signIn());
 const lists = [
   'masters/items',
   'masters/item-categories',
-  'masters/item-mapping',
   'masters/restaurant-menus',
   'masters/employees',
   'masters/locations',

@@ -68,7 +68,9 @@ import {
   usePosCounter,
   usePosTill,
 } from './shared';
+import { roomLabel } from '@/lib/room-label';
 import { BedPicker } from './bed-picker';
+import { QrOrdersRail } from './qr-orders-rail';
 import { OnlinePaymentDialog, providerLabels } from './online-payment-dialog';
 import { onlineProvider } from './payment-collection';
 import { ShiftChip, ShiftStartPanel } from './shift-controls';
@@ -268,6 +270,7 @@ export function BillingPageClient() {
   }, [cart]);
   // A room order's bed (Rooms & tables), kept as the room number, as a bed QR's order is.
   const [roomNumber, setRoomNumber] = useState('');
+  const [bedNumber, setBedNumber] = useState('');
   // A new one starts the bed search again after each bill.
   const [bedSearch, setBedSearch] = useState(0);
   const [instructions, setInstructions] = useState('');
@@ -528,6 +531,7 @@ export function BillingPageClient() {
   function resetBill() {
     setCart([]);
     setRoomNumber('');
+    setBedNumber('');
     setBedSearch((search) => search + 1);
     setInstructions('');
     setCustomerMobile('');
@@ -807,6 +811,7 @@ export function BillingPageClient() {
             ? undefined
             : paymentReference.trim() || undefined,
         roomNumber: channel === 'ROOM' ? roomNumber.trim() : undefined,
+        bedNumber: channel === 'ROOM' && bedNumber ? bedNumber : undefined,
       } satisfies PosBillInput,
       summary: cart.map((line) => `${line.quantity} × ${line.item.itemName}`).join(', '),
       total: totals.grandTotal,
@@ -1083,8 +1088,11 @@ export function BillingPageClient() {
           <BedPicker
             counterId={counterId}
             key={bedSearch}
-            onChange={setRoomNumber}
-            value={roomNumber}
+            onChange={(room, bed) => {
+              setRoomNumber(room);
+              setBedNumber(bed);
+            }}
+            value={roomLabel({ bedId: bedNumber, roomName: roomNumber })}
           />
         ) : null}
         {/* Green when on, as the blue of a switch would vanish into the strip. */}
@@ -1162,324 +1170,344 @@ export function BillingPageClient() {
       ) : null}
 
       {/* The menu and the bill take the whole width; the till's orders are a tap away (Orders). */}
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
-        <Panel className="min-w-0 bg-ds-subtle p-3">
-          {menuQuery.isLoading ? (
-            <Skeleton className="h-72 w-full" />
-          ) : menuQuery.isError ? (
-            <p className="py-10 text-center text-sm text-ds-status-bad-fg">
-              {getApiErrorMessage(menuQuery.error)}
-            </p>
-          ) : menu.length === 0 ? (
-            <p className="py-10 text-center text-sm text-ds-muted">
-              {`Nothing on this restaurant's menu is sold for ${channel === 'ROOM' ? 'rooms' : 'the counter'}.`}
-            </p>
-          ) : browsing ? (
-            <ul aria-label="Categories" className="grid grid-cols-2 gap-3 xl:grid-cols-3">
-              {[{ count: menu.length, id: ALL_ITEMS, name: 'All items' }, ...categories].map(
-                (category) => (
-                  <li key={category.id || 'other'}>
-                    <button
-                      className="flex h-full min-h-20 w-full items-center rounded-tile border border-ds-border bg-ds-surface p-4 text-left text-[17px] leading-snug font-bold text-ds-text shadow-xs transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary active:scale-[0.98]"
-                      onClick={() => setCategoryId(category.id)}
-                      type="button"
-                    >
-                      <span>
-                        {category.name}{' '}
-                        <span className="font-normal text-ds-muted tabular-nums">
-                          ({category.count})
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                ),
-              )}
-            </ul>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <button
-                  aria-label="Back to categories"
-                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ds-text hover:bg-ds-surface focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
-                  onClick={() => {
-                    setCategoryId(null);
-                    setSearch('');
-                    setSearchMessage('');
-                  }}
-                  type="button"
-                >
-                  <ArrowLeft className="h-5 w-5" />
-                </button>
-                <h2 className="text-lg leading-snug font-bold text-ds-text">
-                  {term ? `Results for “${search.trim()}”` : (openCategory ?? 'All items')}
-                </h2>
-              </div>
-              {shown.length === 0 ? (
-                <p className="py-10 text-center text-sm text-ds-muted">No item matches.</p>
-              ) : (
-                <ul className="grid grid-cols-2 gap-3 xl:grid-cols-3">
-                  {shown.map((item) => {
-                    const inCart = quantityInCart(item.id);
-                    const reason = unavailableReason(item, inCart);
-                    const left = item.stock === null ? null : Math.max(0, item.stock - inCart);
-
-                    return (
-                      <li
-                        className={cn(
-                          'relative flex flex-col justify-between gap-3 rounded-tile border bg-ds-surface p-3 shadow-xs',
-                          inCart > 0
-                            ? 'border-ds-primary ring-1 ring-ds-primary ring-inset'
-                            : 'border-ds-border',
-                          reason && inCart === 0 && 'opacity-60',
-                        )}
-                        key={item.id}
+      <div className="flex flex-col items-stretch gap-3 lg:flex-row lg:items-start">
+        <QrOrdersRail restaurantId={counter.restaurantId} />
+        <div className="grid min-w-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
+          <Panel className="min-w-0 bg-ds-subtle p-3">
+            {menuQuery.isLoading ? (
+              <Skeleton className="h-72 w-full" />
+            ) : menuQuery.isError ? (
+              <p className="py-10 text-center text-sm text-ds-status-bad-fg">
+                {getApiErrorMessage(menuQuery.error)}
+              </p>
+            ) : menu.length === 0 ? (
+              <p className="py-10 text-center text-sm text-ds-muted">
+                {`Nothing on this restaurant's menu is sold for ${channel === 'ROOM' ? 'rooms' : 'the counter'}.`}
+              </p>
+            ) : browsing ? (
+              <ul aria-label="Categories" className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+                {[{ count: menu.length, id: ALL_ITEMS, name: 'All items' }, ...categories].map(
+                  (category) => (
+                    <li key={category.id || 'other'}>
+                      <button
+                        className="flex h-full min-h-20 w-full items-center rounded-tile border border-ds-border bg-ds-surface p-4 text-left text-[17px] leading-snug font-bold text-ds-text shadow-xs transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary active:scale-[0.98]"
+                        onClick={() => setCategoryId(category.id)}
+                        type="button"
                       >
-                        {/* What is left to add, on the card's top left (the user, 2026-12-09). */}
-                        {left === null ? null : (
-                          <span
-                            className={cn(
-                              'absolute -top-2 -left-2 grid h-6 min-w-6 place-items-center rounded-full px-1.5 font-mono text-[11.5px] font-bold text-white tabular-nums ring-2 ring-ds-page',
-                              left > 0 ? 'bg-ds-primary' : 'bg-ds-status-bad-fg',
-                            )}
-                          >
-                            {left}
-                            <span className="sr-only"> left</span>
+                        <span>
+                          {category.name}{' '}
+                          <span className="font-normal text-ds-muted tabular-nums">
+                            ({category.count})
                           </span>
-                        )}
-                        <div className="space-y-1">
-                          <div className="flex items-start gap-2">
-                            <span className="mt-0.5">
-                              <FoodTypeMarker type={item.foodType} />
-                            </span>
-                            <span className="line-clamp-2 min-w-0 flex-1 text-[14px] leading-snug font-semibold text-ds-text">
-                              {item.itemName}
-                            </span>
-                            <span className="shrink-0 font-mono text-[14px] font-semibold text-ds-text">
-                              {item.price === null ? '—' : formatMoney(item.price)}
-                            </span>
-                          </div>
-                          {reason ? (
-                            <p className="truncate pl-6 text-[11.5px] text-ds-status-bad-fg">
-                              {reason}
-                            </p>
-                          ) : null}
-                        </div>
-                        {inCart > 0 ? (
-                          <div className="expand-in flex h-10 items-center justify-between rounded-control bg-ds-primary text-white">
-                            <button
-                              aria-label={`One less ${item.itemName}`}
-                              className="grid h-full w-12 place-items-center rounded-l-control hover:bg-ds-primary-hover"
-                              onClick={() => changeQuantity(lastLineOf(item.id), -1)}
-                              type="button"
-                            >
-                              <Minus className="h-4 w-4" />
-                            </button>
-                            <button
-                              aria-label={`Type how many ${item.itemName} (now ${inCart})`}
-                              className="grid h-full flex-1 place-items-center hover:bg-ds-primary-hover"
-                              onClick={() => setQuantityFor(item)}
-                              type="button"
-                            >
-                              {/* Keyed by the count, so each add pops it again. */}
-                              <span
-                                className="pop font-mono text-sm font-bold tabular-nums"
-                                key={inCart}
-                              >
-                                {inCart}
-                              </span>
-                            </button>
-                            <button
-                              aria-label={`Add ${item.itemName}`}
+                        </span>
+                      </button>
+                    </li>
+                  ),
+                )}
+              </ul>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    aria-label="Back to categories"
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ds-text hover:bg-ds-surface focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
+                    onClick={() => {
+                      setCategoryId(null);
+                      setSearch('');
+                      setSearchMessage('');
+                    }}
+                    type="button"
+                  >
+                    <ArrowLeft className="h-5 w-5" />
+                  </button>
+                  <h2 className="text-lg leading-snug font-bold text-ds-text">
+                    {term ? `Results for “${search.trim()}”` : (openCategory ?? 'All items')}
+                  </h2>
+                </div>
+                {shown.length === 0 ? (
+                  <p className="py-10 text-center text-sm text-ds-muted">No item matches.</p>
+                ) : (
+                  <ul className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+                    {shown.map((item) => {
+                      const inCart = quantityInCart(item.id);
+                      const reason = unavailableReason(item, inCart);
+                      const left = item.stock === null ? null : Math.max(0, item.stock - inCart);
+
+                      return (
+                        <li
+                          className={cn(
+                            'relative flex flex-col justify-between gap-3 rounded-tile border bg-ds-surface p-3 shadow-xs',
+                            inCart > 0
+                              ? 'border-ds-primary ring-1 ring-ds-primary ring-inset'
+                              : 'border-ds-border',
+                            reason && inCart === 0 && 'opacity-60',
+                          )}
+                          key={item.id}
+                        >
+                          {/* What is left to add, on the card's top left (the user, 2026-12-09). */}
+                          {left === null ? null : (
+                            <span
                               className={cn(
-                                'grid h-full w-12 place-items-center rounded-r-control hover:bg-ds-primary-hover disabled:opacity-40',
-                                isStockReason(reason) && 'opacity-40',
+                                'absolute -top-2 -left-2 grid h-6 min-w-6 place-items-center rounded-full px-1.5 font-mono text-[11.5px] font-bold text-white tabular-nums ring-2 ring-ds-page',
+                                left > 0 ? 'bg-ds-primary' : 'bg-ds-status-bad-fg',
+                              )}
+                            >
+                              {left}
+                              <span className="sr-only"> left</span>
+                            </span>
+                          )}
+                          <div className="space-y-1">
+                            <div className="flex items-start gap-2">
+                              <span className="mt-0.5">
+                                <FoodTypeMarker type={item.foodType} />
+                              </span>
+                              <span className="line-clamp-2 min-w-0 flex-1 text-[14px] leading-snug font-semibold text-ds-text">
+                                {item.itemName}
+                              </span>
+                              <span className="shrink-0 font-mono text-[14px] font-semibold text-ds-text">
+                                {item.price === null ? '—' : formatMoney(item.price)}
+                              </span>
+                            </div>
+                            {reason ? (
+                              <p className="truncate pl-6 text-[11.5px] text-ds-status-bad-fg">
+                                {reason}
+                              </p>
+                            ) : null}
+                          </div>
+                          {inCart > 0 ? (
+                            <div className="expand-in flex h-10 items-center justify-between rounded-control bg-ds-primary text-white">
+                              <button
+                                aria-label={`One less ${item.itemName}`}
+                                className="grid h-full w-12 place-items-center rounded-l-control hover:bg-ds-primary-hover"
+                                onClick={() => changeQuantity(lastLineOf(item.id), -1)}
+                                type="button"
+                              >
+                                <Minus className="h-4 w-4" />
+                              </button>
+                              <button
+                                aria-label={`Type how many ${item.itemName} (now ${inCart})`}
+                                className="grid h-full flex-1 place-items-center hover:bg-ds-primary-hover"
+                                onClick={() => setQuantityFor(item)}
+                                type="button"
+                              >
+                                {/* Keyed by the count, so each add pops it again. */}
+                                <span
+                                  className="pop font-mono text-sm font-bold tabular-nums"
+                                  key={inCart}
+                                >
+                                  {inCart}
+                                </span>
+                              </button>
+                              <button
+                                aria-label={`Add ${item.itemName}`}
+                                className={cn(
+                                  'grid h-full w-12 place-items-center rounded-r-control hover:bg-ds-primary-hover disabled:opacity-40',
+                                  isStockReason(reason) && 'opacity-40',
+                                )}
+                                disabled={Boolean(reason) && !isStockReason(reason)}
+                                onClick={() => addItem(item)}
+                                type="button"
+                              >
+                                <Plus className="h-4 w-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            // An MRP item goes on the bill by scanning its pack: its button says so.
+                            <button
+                              aria-label={`${item.itemType === 'MRP' ? 'Scan' : 'Add'} ${item.itemName}`}
+                              className={cn(
+                                'h-10 w-full rounded-control border border-ds-border bg-ds-surface text-sm font-bold tracking-wide text-ds-status-ok-fg transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary disabled:cursor-not-allowed disabled:text-ds-muted',
+                                isStockReason(reason) && 'text-ds-muted',
                               )}
                               disabled={Boolean(reason) && !isStockReason(reason)}
                               onClick={() => addItem(item)}
                               type="button"
                             >
-                              <Plus className="h-4 w-4" />
+                              {item.itemType === 'MRP' ? 'SCAN' : 'ADD'}
                             </button>
-                          </div>
-                        ) : (
-                          // An MRP item goes on the bill by scanning its pack: its button says so.
-                          <button
-                            aria-label={`${item.itemType === 'MRP' ? 'Scan' : 'Add'} ${item.itemName}`}
-                            className={cn(
-                              'h-10 w-full rounded-control border border-ds-border bg-ds-surface text-sm font-bold tracking-wide text-ds-status-ok-fg transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary disabled:cursor-not-allowed disabled:text-ds-muted',
-                              isStockReason(reason) && 'text-ds-muted',
-                            )}
-                            disabled={Boolean(reason) && !isStockReason(reason)}
-                            onClick={() => addItem(item)}
-                            type="button"
-                          >
-                            {item.itemType === 'MRP' ? 'SCAN' : 'ADD'}
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          )}
-        </Panel>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+          </Panel>
 
-        {/* Below lg the bill stacks under the menu: a floating bar keeps the total in view and
+          {/* Below lg the bill stacks under the menu: a floating bar keeps the total in view and
             takes the cashier to the bill (payment and Complete order) in one tap. */}
-        {cart.length > 0 ? (
-          <div className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 flex items-center gap-3 rounded-2xl bg-ds-text px-4 py-2.5 text-white shadow-2xl shadow-ds-text/30 nav:bottom-4 lg:hidden">
-            <span className="min-w-0 flex-1 text-sm">
-              {itemCount} item{itemCount === 1 ? '' : 's'} ·{' '}
-              <span className="font-mono font-semibold">{formatMoney(totals.grandTotal)}</span>
-            </span>
-            <Button
-              className="h-10"
-              onClick={() =>
-                document
-                  .getElementById('pos-complete')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-              }
-              type="button"
-            >
-              Bill &amp; pay
-            </Button>
-          </div>
-        ) : null}
-        {/* One column, top to bottom as a bill is taken; it scrolls under its pinned foot (the
+          {cart.length > 0 ? (
+            <div className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 flex items-center gap-3 rounded-2xl bg-ds-text px-4 py-2.5 text-white shadow-2xl shadow-ds-text/30 nav:bottom-4 lg:hidden">
+              <span className="min-w-0 flex-1 text-sm">
+                {itemCount} item{itemCount === 1 ? '' : 's'} ·{' '}
+                <span className="font-mono font-semibold">{formatMoney(totals.grandTotal)}</span>
+              </span>
+              <Button
+                className="h-10"
+                onClick={() =>
+                  document
+                    .getElementById('pos-complete')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                }
+                type="button"
+              >
+                Bill &amp; pay
+              </Button>
+            </div>
+          ) : null}
+          {/* One column, top to bottom as a bill is taken; it scrolls under its pinned foot (the
             total, Cancel and Complete order), which sticks below the shell header. */}
-        <Panel
-          className="flex scroll-mt-[calc(var(--app-header-h)+1rem)] flex-col gap-3.5 p-4 pb-24 lg:sticky lg:top-[calc(var(--app-header-h)+1.5rem)] lg:max-h-[calc(100dvh-var(--app-header-h)-11rem)] lg:self-start lg:overflow-y-auto lg:pb-4"
-          id="pos-bill"
-        >
-          <div>
-            <Label htmlFor="pos-instructions">
-              Any instruction <span className="font-normal text-ds-muted">(optional, max 200)</span>
-            </Label>
-            <textarea
-              className="mt-1 min-h-14 w-full rounded-control border border-ds-input bg-ds-surface px-3 py-2 text-sm text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary"
-              id="pos-instructions"
-              maxLength={200}
-              onChange={(event) => setInstructions(event.target.value)}
-              placeholder="For the whole order"
-              value={instructions}
-            />
-          </div>
-
-          {canAddComplimentary ? (
-            <Toggle
-              checked={isComplimentary}
-              label="Complimentary meal"
-              onChange={setIsComplimentary}
-            />
-          ) : null}
-          {isComplimentary ? (
+          <Panel
+            className="flex scroll-mt-[calc(var(--app-header-h)+1rem)] flex-col gap-3.5 p-4 pb-24 lg:sticky lg:top-[calc(var(--app-header-h)+1.5rem)] lg:max-h-[calc(100dvh-var(--app-header-h)-11rem)] lg:self-start lg:overflow-y-auto lg:pb-4"
+            id="pos-bill"
+          >
             <div>
-              <Label htmlFor="pos-comp-reason">
-                Reason <span className="text-ds-status-bad-fg">*</span>
+              <Label htmlFor="pos-instructions">
+                Any instruction{' '}
+                <span className="font-normal text-ds-muted">(optional, max 200)</span>
               </Label>
-              <Input
-                id="pos-comp-reason"
+              <textarea
+                className="mt-1 min-h-14 w-full rounded-control border border-ds-input bg-ds-surface px-3 py-2 text-sm text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary"
+                id="pos-instructions"
                 maxLength={200}
-                onChange={(event) => setComplimentaryReason(event.target.value)}
-                placeholder="e.g. Duty doctor, patient attendant"
-                value={complimentaryReason}
+                onChange={(event) => setInstructions(event.target.value)}
+                placeholder="For the whole order"
+                value={instructions}
               />
             </div>
-          ) : null}
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <Label htmlFor="pos-customer-name">Customer name</Label>
-              <Input
-                autoComplete="off"
-                id="pos-customer-name"
-                maxLength={100}
-                onChange={(event) => setCustomerName(event.target.value)}
-                placeholder="Optional"
-                value={customerName}
+            {canAddComplimentary ? (
+              <Toggle
+                checked={isComplimentary}
+                label="Complimentary meal"
+                onChange={setIsComplimentary}
               />
+            ) : null}
+            {isComplimentary ? (
+              <div>
+                <Label htmlFor="pos-comp-reason">
+                  Reason <span className="text-ds-status-bad-fg">*</span>
+                </Label>
+                <Input
+                  id="pos-comp-reason"
+                  maxLength={200}
+                  onChange={(event) => setComplimentaryReason(event.target.value)}
+                  placeholder="e.g. Duty doctor, patient attendant"
+                  value={complimentaryReason}
+                />
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label htmlFor="pos-customer-name">Customer name</Label>
+                <Input
+                  autoComplete="off"
+                  id="pos-customer-name"
+                  maxLength={100}
+                  onChange={(event) => setCustomerName(event.target.value)}
+                  placeholder="Optional"
+                  value={customerName}
+                />
+              </div>
+              <div>
+                <Label htmlFor="pos-mobile">Customer mobile</Label>
+                <Input
+                  id="pos-mobile"
+                  inputMode="numeric"
+                  maxLength={10}
+                  onChange={(event) => setCustomerMobile(event.target.value.replace(/\D/g, ''))}
+                  placeholder="Optional"
+                  value={customerMobile}
+                />
+              </div>
+              <div>
+                <Label htmlFor="pos-employee">Employee ID</Label>
+                <Input
+                  id="pos-employee"
+                  maxLength={50}
+                  onChange={(event) => setEmployeeCode(event.target.value)}
+                  placeholder="Optional"
+                  value={employeeCode}
+                />
+              </div>
             </div>
-            <div>
-              <Label htmlFor="pos-mobile">Customer mobile</Label>
-              <Input
-                id="pos-mobile"
-                inputMode="numeric"
-                maxLength={10}
-                onChange={(event) => setCustomerMobile(event.target.value.replace(/\D/g, ''))}
-                placeholder="Optional"
-                value={customerMobile}
-              />
-            </div>
-            <div>
-              <Label htmlFor="pos-employee">Employee ID</Label>
-              <Input
-                id="pos-employee"
-                maxLength={50}
-                onChange={(event) => setEmployeeCode(event.target.value)}
-                placeholder="Optional"
-                value={employeeCode}
-              />
-            </div>
-          </div>
-          {employee?.data ? (
-            <p className="-mt-1.5 text-xs text-ds-text-3" role="status">
-              <span className="font-semibold text-ds-text">{employee.data.employeeName}</span>
-              {employee.data.employmentType
-                ? ` · ${employmentTypeLabels[employee.data.employmentType]}`
-                : ''}
-              {' · '}
-              {employee.data.discountPercent && !isComplimentary ? (
-                <span className="font-semibold text-ds-status-ok-fg">
-                  {employee.data.discountPercent}% {employee.data.discountName ?? 'staff discount'}
-                </span>
-              ) : (
-                'no staff discount here'
-              )}
-            </p>
-          ) : employee?.isError ? (
-            <p className="-mt-1.5 text-xs text-ds-status-bad-fg" role="alert">
-              {getApiErrorMessage(employee.error)}
-            </p>
-          ) : null}
-          {offeredDiscount > 0 && proof?.token ? (
-            <p className="-mt-1.5 text-xs font-semibold text-ds-status-ok-fg" role="status">
-              Staff discount confirmed.
-            </p>
-          ) : offeredDiscount > 0 ? (
-            <div className="-mt-1.5 space-y-1.5 text-xs text-ds-text-3">
-              {proof ? (
-                <>
-                  <p role="status">Code sent to {proof.sentTo}.</p>
-                  <div className="flex flex-wrap items-end gap-2">
-                    <div>
-                      <Label htmlFor="pos-staff-code">Code from the employee</Label>
-                      <Input
-                        autoComplete="one-time-code"
-                        id="pos-staff-code"
-                        inputMode="numeric"
-                        maxLength={6}
-                        onChange={(event) => setStaffCode(event.target.value.replace(/\D/g, ''))}
-                        onKeyDown={(event) => {
-                          if (event.key !== 'Enter') return;
-                          event.preventDefault();
-                          if (staffCode.length === 6) {
-                            confirmStaffCode.mutate({ code: staffCode, otpId: proof.otpId });
-                          }
-                        }}
-                        value={staffCode}
-                      />
+            {employee?.data ? (
+              <p className="-mt-1.5 text-xs text-ds-text-3" role="status">
+                <span className="font-semibold text-ds-text">{employee.data.employeeName}</span>
+                {employee.data.employmentType
+                  ? ` · ${employmentTypeLabels[employee.data.employmentType]}`
+                  : ''}
+                {' · '}
+                {employee.data.discountPercent && !isComplimentary ? (
+                  <span className="font-semibold text-ds-status-ok-fg">
+                    {employee.data.discountPercent}%{' '}
+                    {employee.data.discountName ?? 'staff discount'}
+                  </span>
+                ) : (
+                  'no staff discount here'
+                )}
+              </p>
+            ) : employee?.isError ? (
+              <p className="-mt-1.5 text-xs text-ds-status-bad-fg" role="alert">
+                {getApiErrorMessage(employee.error)}
+              </p>
+            ) : null}
+            {offeredDiscount > 0 && proof?.token ? (
+              <p className="-mt-1.5 text-xs font-semibold text-ds-status-ok-fg" role="status">
+                Staff discount confirmed.
+              </p>
+            ) : offeredDiscount > 0 ? (
+              <div className="-mt-1.5 space-y-1.5 text-xs text-ds-text-3">
+                {proof ? (
+                  <>
+                    <p role="status">Code sent to {proof.sentTo}.</p>
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div>
+                        <Label htmlFor="pos-staff-code">Code from the employee</Label>
+                        <Input
+                          autoComplete="one-time-code"
+                          id="pos-staff-code"
+                          inputMode="numeric"
+                          maxLength={6}
+                          onChange={(event) => setStaffCode(event.target.value.replace(/\D/g, ''))}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'Enter') return;
+                            event.preventDefault();
+                            if (staffCode.length === 6) {
+                              confirmStaffCode.mutate({ code: staffCode, otpId: proof.otpId });
+                            }
+                          }}
+                          value={staffCode}
+                        />
+                      </div>
+                      <Button
+                        disabled={staffCode.length !== 6 || confirmStaffCode.isPending}
+                        onClick={() =>
+                          confirmStaffCode.mutate({ code: staffCode, otpId: proof.otpId })
+                        }
+                        size="sm"
+                        type="button"
+                      >
+                        Confirm
+                      </Button>
+                      <Button
+                        disabled={sendStaffCode.isPending}
+                        onClick={() => sendStaffCode.mutate(employeeCode.trim())}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        Send again
+                      </Button>
                     </div>
-                    <Button
-                      disabled={staffCode.length !== 6 || confirmStaffCode.isPending}
-                      onClick={() =>
-                        confirmStaffCode.mutate({ code: staffCode, otpId: proof.otpId })
-                      }
-                      size="sm"
-                      type="button"
-                    >
-                      Confirm
-                    </Button>
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                      The discount comes off once the employee confirms a code sent to their mobile.
+                    </span>
                     <Button
                       disabled={sendStaffCode.isPending}
                       onClick={() => sendStaffCode.mutate(employeeCode.trim())}
@@ -1487,349 +1515,343 @@ export function BillingPageClient() {
                       type="button"
                       variant="outline"
                     >
-                      Send again
+                      Send code
                     </Button>
                   </div>
-                </>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span>
-                    The discount comes off once the employee confirms a code sent to their mobile.
-                  </span>
+                )}
+                {sendStaffCode.isError || confirmStaffCode.isError ? (
+                  <p className="text-ds-status-bad-fg" role="alert">
+                    {getApiErrorMessage(sendStaffCode.error ?? confirmStaffCode.error)}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {isComplimentary ? null : (
+              <div className="space-y-2">
+                <p className="text-sm font-medium text-ds-text">Mode of payment</p>
+                <div
+                  aria-label="Payment mode"
+                  className="grid grid-cols-4 gap-1 rounded-control-lg bg-ds-subtle p-1"
+                  role="group"
+                >
+                  {(channel === 'ROOM' ? roomPaymentModes : paymentModes).map((mode) => {
+                    const Icon = paymentIcons[mode];
+
+                    return (
+                      <button
+                        aria-pressed={paymentMode === mode}
+                        className={cn(
+                          'flex h-10 min-w-0 items-center justify-center gap-1.5 rounded-xl text-[13px] font-semibold transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary pointer-coarse:h-11',
+                          // A row of its own under the four ways to pay now.
+                          mode === 'PAY_LATER' && 'col-span-4',
+                          paymentMode === mode
+                            ? 'bg-ds-primary text-white shadow-md shadow-ds-primary/25'
+                            : 'text-ds-text-2 hover:bg-ds-surface hover:text-ds-text',
+                        )}
+                        key={mode}
+                        onClick={() => setPaymentMode(mode)}
+                        type="button"
+                      >
+                        <Icon aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+                        {paymentModeLabels[mode]}
+                      </button>
+                    );
+                  })}
+                </div>
+                {paymentMode === 'UPI' && upiOptions.length > 1 ? (
+                  <CollectVia
+                    label="Collect UPI via"
+                    onPick={setUpiVia}
+                    options={upiOptions.map((option) => ({
+                      label:
+                        option === 'OWN'
+                          ? 'Own QR'
+                          : option === 'PINELABS'
+                            ? 'Pine Labs machine'
+                            : providerLabels[option],
+                      value: option,
+                    }))}
+                    value={collectVia}
+                  />
+                ) : null}
+                {paymentMode === 'CARD' && !isComplimentary && cardMachine ? (
+                  // A counter with a card machine takes cards on it only: never typed in.
+                  <p className="text-xs text-ds-text-3">Card machine · {cardMachine.name}</p>
+                ) : null}
+                {paymentMode === 'CASH' || paymentMode === 'PAY_LATER' || collectsOnline ? null : (
+                  <Input
+                    aria-label="Payment reference"
+                    className="h-9"
+                    maxLength={100}
+                    onChange={(event) => setPaymentReference(event.target.value)}
+                    placeholder={
+                      paymentMode === 'OTHER'
+                        ? 'How was it paid? (e.g. Sodexo)'
+                        : `${paymentModeLabels[paymentMode]} reference (optional)`
+                    }
+                    value={paymentReference}
+                  />
+                )}
+              </div>
+            )}
+
+            {!isComplimentary &&
+            paymentMode === 'UPI' &&
+            collectVia === 'OWN' &&
+            upiId &&
+            totals.grandTotal > 0 ? (
+              <div
+                className="flex items-center gap-3 rounded-card border border-ds-primary-border bg-ds-primary-soft/50 p-3"
+                ref={upiQrRef}
+              >
+                <UpiQr
+                  link={upiPayLink({
+                    amount: totals.grandTotal,
+                    payee: counter.restaurant.legalName ?? counter.restaurant.restaurantName,
+                    upiId,
+                  })}
+                  size={112}
+                />
+                <p className="text-sm text-ds-text-2">
+                  Customer scans to pay{' '}
+                  <span className="font-semibold text-ds-text">
+                    {formatMoney(totals.grandTotal)}
+                  </span>{' '}
+                  to <span className="font-mono text-xs">{upiId}</span>. Enter the UPI reference
+                  above once paid.
+                </p>
+              </div>
+            ) : null}
+
+            {/* What the guest handed over, note by note, and the change due: for the cashier only. */}
+            {takesCash ? (
+              <div className="space-y-2.5">
+                <div aria-label="Cash received" className="grid grid-cols-5 gap-1.5" role="group">
+                  {cashNotes.map((note) => (
+                    <button
+                      aria-label={`₹${note}`}
+                      className="h-11 rounded-control border border-ds-status-ok-fg/20 bg-ds-status-ok-bg text-sm font-semibold text-ds-text tabular-nums transition-colors duration-150 hover:border-ds-status-ok-fg/50 active:scale-[0.97]"
+                      key={note}
+                      onClick={() => setCashReceived((sum) => sum + note)}
+                      type="button"
+                    >
+                      {note}
+                    </button>
+                  ))}
+                  <button
+                    className="h-11 rounded-control border border-ds-primary-border bg-ds-primary-soft text-xs font-bold text-ds-link disabled:opacity-50"
+                    disabled={totals.grandTotal === 0}
+                    onClick={() => setCashReceived(totals.grandTotal)}
+                    type="button"
+                  >
+                    Exact
+                  </button>
+                </div>
+                <div className="flex items-end justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-semibold tracking-wide text-ds-muted uppercase">
+                      Received
+                    </p>
+                    <p className="font-mono text-lg font-bold text-ds-text">
+                      {formatMoney(cashReceived)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-semibold tracking-wide text-ds-muted uppercase">
+                      {cashChange > 0 ? 'Change' : 'Pending'}
+                    </p>
+                    <p
+                      className={cn(
+                        'font-mono text-lg font-bold',
+                        cashChange > 0 ? 'text-ds-status-ok-fg' : 'text-ds-status-pending-fg',
+                      )}
+                    >
+                      {formatMoney(cashChange > 0 ? cashChange : cashPending)}
+                    </p>
+                  </div>
                   <Button
-                    disabled={sendStaffCode.isPending}
-                    onClick={() => sendStaffCode.mutate(employeeCode.trim())}
+                    disabled={cashReceived === 0}
+                    onClick={() => setCashReceived(0)}
                     size="sm"
                     type="button"
                     variant="outline"
                   >
-                    Send code
+                    Clear
                   </Button>
                 </div>
-              )}
-              {sendStaffCode.isError || confirmStaffCode.isError ? (
-                <p className="text-ds-status-bad-fg" role="alert">
-                  {getApiErrorMessage(sendStaffCode.error ?? confirmStaffCode.error)}
-                </p>
-              ) : null}
-            </div>
-          ) : null}
-
-          {isComplimentary ? null : (
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-ds-text">Mode of payment</p>
-              <div
-                aria-label="Payment mode"
-                className="grid grid-cols-4 gap-1 rounded-control-lg bg-ds-subtle p-1"
-                role="group"
-              >
-                {(channel === 'ROOM' ? roomPaymentModes : paymentModes).map((mode) => {
-                  const Icon = paymentIcons[mode];
-
-                  return (
-                    <button
-                      aria-pressed={paymentMode === mode}
-                      className={cn(
-                        'flex h-10 min-w-0 items-center justify-center gap-1.5 rounded-xl text-[13px] font-semibold transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary pointer-coarse:h-11',
-                        // A row of its own under the four ways to pay now.
-                        mode === 'PAY_LATER' && 'col-span-4',
-                        paymentMode === mode
-                          ? 'bg-ds-primary text-white shadow-md shadow-ds-primary/25'
-                          : 'text-ds-text-2 hover:bg-ds-surface hover:text-ds-text',
-                      )}
-                      key={mode}
-                      onClick={() => setPaymentMode(mode)}
-                      type="button"
-                    >
-                      <Icon aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.9} />
-                      {paymentModeLabels[mode]}
-                    </button>
-                  );
-                })}
               </div>
-              {paymentMode === 'UPI' && upiOptions.length > 1 ? (
-                <CollectVia
-                  label="Collect UPI via"
-                  onPick={setUpiVia}
-                  options={upiOptions.map((option) => ({
-                    label:
-                      option === 'OWN'
-                        ? 'Own QR'
-                        : option === 'PINELABS'
-                          ? 'Pine Labs machine'
-                          : providerLabels[option],
-                    value: option,
-                  }))}
-                  value={collectVia}
-                />
-              ) : null}
-              {paymentMode === 'CARD' && !isComplimentary && cardMachine ? (
-                // A counter with a card machine takes cards on it only: never typed in.
-                <p className="text-xs text-ds-text-3">Card machine · {cardMachine.name}</p>
-              ) : null}
-              {paymentMode === 'CASH' || paymentMode === 'PAY_LATER' || collectsOnline ? null : (
-                <Input
-                  aria-label="Payment reference"
-                  className="h-9"
-                  maxLength={100}
-                  onChange={(event) => setPaymentReference(event.target.value)}
-                  placeholder={
-                    paymentMode === 'OTHER'
-                      ? 'How was it paid? (e.g. Sodexo)'
-                      : `${paymentModeLabels[paymentMode]} reference (optional)`
-                  }
-                  value={paymentReference}
-                />
-              )}
-            </div>
-          )}
+            ) : null}
 
-          {!isComplimentary &&
-          paymentMode === 'UPI' &&
-          collectVia === 'OWN' &&
-          upiId &&
-          totals.grandTotal > 0 ? (
-            <div
-              className="flex items-center gap-3 rounded-card border border-ds-primary-border bg-ds-primary-soft/50 p-3"
-              ref={upiQrRef}
-            >
-              <UpiQr
-                link={upiPayLink({
-                  amount: totals.grandTotal,
-                  payee: counter.restaurant.legalName ?? counter.restaurant.restaurantName,
-                  upiId,
-                })}
-                size={112}
-              />
-              <p className="text-sm text-ds-text-2">
-                Customer scans to pay{' '}
-                <span className="font-semibold text-ds-text">{formatMoney(totals.grandTotal)}</span>{' '}
-                to <span className="font-mono text-xs">{upiId}</span>. Enter the UPI reference above
-                once paid.
+            {cart.length === 0 ? (
+              <p className="rounded-control bg-ds-subtle px-3 py-3 text-sm text-ds-muted">
+                No items yet. Tap ADD on the menu.
               </p>
-            </div>
-          ) : null}
-
-          {/* What the guest handed over, note by note, and the change due: for the cashier only. */}
-          {takesCash ? (
-            <div className="space-y-2.5">
-              <div aria-label="Cash received" className="grid grid-cols-5 gap-1.5" role="group">
-                {cashNotes.map((note) => (
-                  <button
-                    aria-label={`₹${note}`}
-                    className="h-11 rounded-control border border-ds-status-ok-fg/20 bg-ds-status-ok-bg text-sm font-semibold text-ds-text tabular-nums transition-colors duration-150 hover:border-ds-status-ok-fg/50 active:scale-[0.97]"
-                    key={note}
-                    onClick={() => setCashReceived((sum) => sum + note)}
-                    type="button"
-                  >
-                    {note}
-                  </button>
-                ))}
-                <button
-                  className="h-11 rounded-control border border-ds-primary-border bg-ds-primary-soft text-xs font-bold text-ds-link disabled:opacity-50"
-                  disabled={totals.grandTotal === 0}
-                  onClick={() => setCashReceived(totals.grandTotal)}
-                  type="button"
-                >
-                  Exact
-                </button>
-              </div>
-              <div className="flex items-end justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-semibold tracking-wide text-ds-muted uppercase">
-                    Received
-                  </p>
-                  <p className="font-mono text-lg font-bold text-ds-text">
-                    {formatMoney(cashReceived)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] font-semibold tracking-wide text-ds-muted uppercase">
-                    {cashChange > 0 ? 'Change' : 'Pending'}
-                  </p>
-                  <p
-                    className={cn(
-                      'font-mono text-lg font-bold',
-                      cashChange > 0 ? 'text-ds-status-ok-fg' : 'text-ds-status-pending-fg',
+            ) : (
+              <div className="space-y-2 border-t border-ds-divider pt-3">
+                {/* Tap an item for its kitchen note; × takes it off the bill. */}
+                <ul aria-label="Items on the bill" className="flex flex-wrap gap-1.5">
+                  {cart.map((line, index) => (
+                    <li
+                      className={cn(
+                        'flex max-w-full items-center rounded-full border text-[13px] text-ds-text',
+                        noteOpenFor === index
+                          ? 'border-ds-primary bg-ds-primary-soft'
+                          : 'border-ds-primary-border bg-ds-primary-soft/50',
+                      )}
+                      key={`${line.item.id}-${index}`}
+                    >
+                      <button
+                        className="min-w-0 truncate py-1.5 pr-1 pl-3 text-left font-semibold"
+                        onClick={() => setNoteOpenFor(noteOpenFor === index ? null : index)}
+                        title="Note for the kitchen"
+                        type="button"
+                      >
+                        {line.quantity} × {line.item.itemName}
+                        {line.batch ? (
+                          <span className="font-normal text-ds-muted">
+                            {' '}
+                            · Batch {line.batch.batchNumber}
+                          </span>
+                        ) : null}
+                        {line.note ? (
+                          <span className="font-normal text-ds-muted"> · {line.note}</span>
+                        ) : null}
+                      </button>
+                      <button
+                        aria-label={`Remove ${line.item.itemName}`}
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ds-status-bad-fg hover:bg-ds-status-bad-bg pointer-coarse:h-10 pointer-coarse:w-10"
+                        onClick={() => changeQuantity(index, -line.quantity)}
+                        type="button"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {noteLine ? (
+                  <Input
+                    aria-label={`Note for ${noteLine.item.itemName}`}
+                    autoFocus
+                    className="h-9 text-xs"
+                    maxLength={200}
+                    onChange={(event) =>
+                      setCart((lines) =>
+                        lines.map((entry, at) =>
+                          at === noteOpenFor ? { ...entry, note: event.target.value } : entry,
+                        ),
+                      )
+                    }
+                    placeholder={`Note for ${noteLine.item.itemName} (less spicy, no onion…)`}
+                    value={noteLine.note}
+                  />
+                ) : null}
+                <div className="rounded-card bg-ds-subtle px-3.5 py-3">
+                  <BillTotals
+                    {...totals}
+                    discountPercent={staffDiscount}
+                    gstRates={[...new Set(cart.map((line) => line.item.gstPercent))].filter(
+                      Boolean,
                     )}
-                  >
-                    {formatMoney(cashChange > 0 ? cashChange : cashPending)}
-                  </p>
+                  />
                 </div>
+              </div>
+            )}
+
+            <div className="space-y-2.5 lg:sticky lg:-bottom-4 lg:-mx-4 lg:-mb-4 lg:border-t lg:border-ds-divider lg:bg-ds-surface lg:px-4 lg:py-3">
+              {submitted && problems.length > 0 ? (
+                <ul className="space-y-0.5 text-sm text-ds-status-bad-fg" role="alert">
+                  {problems.map((problem) => (
+                    <li key={problem}>{problem}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {paidOnline ? (
+                <div className="flex items-start justify-between gap-3 rounded-control bg-ds-status-ok-bg px-3 py-2">
+                  <p className="text-sm text-ds-text" role="status">
+                    {formatMoney(paidOnline.amount)} already received {paidThrough(paidOnline)}.
+                    Complete order bills it; the guest does not pay again.
+                  </p>
+                  <Button
+                    onClick={() => void abandonPayment(paidOnline)}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    Abandon payment
+                  </Button>
+                </div>
+              ) : null}
+              {heldForOthers.map(({ cashierName, payment }) => (
+                <p
+                  className="rounded-control bg-ds-status-pending-bg px-3 py-2 text-sm text-ds-status-pending-fg"
+                  key={payment.id}
+                >
+                  {formatMoney(payment.amount)} received {paidThrough(payment)} waits for{' '}
+                  {cashierName ?? 'another cashier'} to sign in on this till and bill it.
+                </p>
+              ))}
+              {toRefund.map(({ payment }) => (
+                <div
+                  className="flex items-start justify-between gap-3 rounded-control bg-ds-status-bad-bg px-3 py-2"
+                  key={payment.id}
+                >
+                  <p className="text-sm text-ds-status-bad-fg">
+                    {formatMoney(payment.amount)} paid {paidThrough(payment)} was not billed: refund
+                    the guest.
+                  </p>
+                  <Button
+                    onClick={() => release(payment.id)}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    Refunded
+                  </Button>
+                </div>
+              ))}
+              <p className="flex items-baseline gap-2 text-ds-text">
+                <span
+                  className="pop inline-block font-mono text-xl font-bold"
+                  key={totals.grandTotal}
+                >
+                  {formatMoney(totals.grandTotal)}
+                </span>
+                <span className="text-xs font-semibold tracking-wide text-ds-muted uppercase">
+                  Total ({itemCount} item{itemCount === 1 ? '' : 's'})
+                </span>
+              </p>
+              <div className="grid grid-cols-[auto_1fr] gap-2">
                 <Button
-                  disabled={cashReceived === 0}
-                  onClick={() => setCashReceived(0)}
-                  size="sm"
+                  className="h-12 px-5 text-ds-status-bad-fg hover:border-ds-status-bad-fg/40 hover:bg-ds-status-bad-bg hover:text-ds-status-bad-fg"
+                  // A paid bill is not cleared away: it is completed, or its payment abandoned.
+                  disabled={bill.isPending || cart.length === 0 || paidOnline !== null}
+                  onClick={resetBill}
                   type="button"
                   variant="outline"
                 >
-                  Clear
+                  Cancel
                 </Button>
-              </div>
-            </div>
-          ) : null}
-
-          {cart.length === 0 ? (
-            <p className="rounded-control bg-ds-subtle px-3 py-3 text-sm text-ds-muted">
-              No items yet. Tap ADD on the menu.
-            </p>
-          ) : (
-            <div className="space-y-2 border-t border-ds-divider pt-3">
-              {/* Tap an item for its kitchen note; × takes it off the bill. */}
-              <ul aria-label="Items on the bill" className="flex flex-wrap gap-1.5">
-                {cart.map((line, index) => (
-                  <li
-                    className={cn(
-                      'flex max-w-full items-center rounded-full border text-[13px] text-ds-text',
-                      noteOpenFor === index
-                        ? 'border-ds-primary bg-ds-primary-soft'
-                        : 'border-ds-primary-border bg-ds-primary-soft/50',
-                    )}
-                    key={`${line.item.id}-${index}`}
-                  >
-                    <button
-                      className="min-w-0 truncate py-1.5 pr-1 pl-3 text-left font-semibold"
-                      onClick={() => setNoteOpenFor(noteOpenFor === index ? null : index)}
-                      title="Note for the kitchen"
-                      type="button"
-                    >
-                      {line.quantity} × {line.item.itemName}
-                      {line.batch ? (
-                        <span className="font-normal text-ds-muted">
-                          {' '}
-                          · Batch {line.batch.batchNumber}
-                        </span>
-                      ) : null}
-                      {line.note ? (
-                        <span className="font-normal text-ds-muted"> · {line.note}</span>
-                      ) : null}
-                    </button>
-                    <button
-                      aria-label={`Remove ${line.item.itemName}`}
-                      className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ds-status-bad-fg hover:bg-ds-status-bad-bg pointer-coarse:h-10 pointer-coarse:w-10"
-                      onClick={() => changeQuantity(index, -line.quantity)}
-                      type="button"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {noteLine ? (
-                <Input
-                  aria-label={`Note for ${noteLine.item.itemName}`}
-                  autoFocus
-                  className="h-9 text-xs"
-                  maxLength={200}
-                  onChange={(event) =>
-                    setCart((lines) =>
-                      lines.map((entry, at) =>
-                        at === noteOpenFor ? { ...entry, note: event.target.value } : entry,
-                      ),
-                    )
-                  }
-                  placeholder={`Note for ${noteLine.item.itemName} (less spicy, no onion…)`}
-                  value={noteLine.note}
-                />
-              ) : null}
-              <div className="rounded-card bg-ds-subtle px-3.5 py-3">
-                <BillTotals
-                  {...totals}
-                  discountPercent={staffDiscount}
-                  gstRates={[...new Set(cart.map((line) => line.item.gstPercent))].filter(Boolean)}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="space-y-2.5 lg:sticky lg:-bottom-4 lg:-mx-4 lg:-mb-4 lg:border-t lg:border-ds-divider lg:bg-ds-surface lg:px-4 lg:py-3">
-            {submitted && problems.length > 0 ? (
-              <ul className="space-y-0.5 text-sm text-ds-status-bad-fg" role="alert">
-                {problems.map((problem) => (
-                  <li key={problem}>{problem}</li>
-                ))}
-              </ul>
-            ) : null}
-            {paidOnline ? (
-              <div className="flex items-start justify-between gap-3 rounded-control bg-ds-status-ok-bg px-3 py-2">
-                <p className="text-sm text-ds-text" role="status">
-                  {formatMoney(paidOnline.amount)} already received {paidThrough(paidOnline)}.
-                  Complete order bills it; the guest does not pay again.
-                </p>
                 <Button
-                  onClick={() => void abandonPayment(paidOnline)}
-                  size="sm"
+                  className="h-12 text-[15px]"
+                  disabled={bill.isPending || sendForApproval.isPending}
+                  id="pos-complete"
+                  onClick={complete}
                   type="button"
-                  variant="ghost"
                 >
-                  Abandon payment
+                  {bill.isPending || sendForApproval.isPending ? (
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-5 w-5" />
+                  )}
+                  {isComplimentary && !canApproveComplimentary
+                    ? 'Send for approval'
+                    : 'Complete order'}
                 </Button>
               </div>
-            ) : null}
-            {heldForOthers.map(({ cashierName, payment }) => (
-              <p
-                className="rounded-control bg-ds-status-pending-bg px-3 py-2 text-sm text-ds-status-pending-fg"
-                key={payment.id}
-              >
-                {formatMoney(payment.amount)} received {paidThrough(payment)} waits for{' '}
-                {cashierName ?? 'another cashier'} to sign in on this till and bill it.
-              </p>
-            ))}
-            {toRefund.map(({ payment }) => (
-              <div
-                className="flex items-start justify-between gap-3 rounded-control bg-ds-status-bad-bg px-3 py-2"
-                key={payment.id}
-              >
-                <p className="text-sm text-ds-status-bad-fg">
-                  {formatMoney(payment.amount)} paid {paidThrough(payment)} was not billed: refund
-                  the guest.
-                </p>
-                <Button onClick={() => release(payment.id)} size="sm" type="button" variant="ghost">
-                  Refunded
-                </Button>
-              </div>
-            ))}
-            <p className="flex items-baseline gap-2 text-ds-text">
-              <span
-                className="pop inline-block font-mono text-xl font-bold"
-                key={totals.grandTotal}
-              >
-                {formatMoney(totals.grandTotal)}
-              </span>
-              <span className="text-xs font-semibold tracking-wide text-ds-muted uppercase">
-                Total ({itemCount} item{itemCount === 1 ? '' : 's'})
-              </span>
-            </p>
-            <div className="grid grid-cols-[auto_1fr] gap-2">
-              <Button
-                className="h-12 px-5 text-ds-status-bad-fg hover:border-ds-status-bad-fg/40 hover:bg-ds-status-bad-bg hover:text-ds-status-bad-fg"
-                // A paid bill is not cleared away: it is completed, or its payment abandoned.
-                disabled={bill.isPending || cart.length === 0 || paidOnline !== null}
-                onClick={resetBill}
-                type="button"
-                variant="outline"
-              >
-                Cancel
-              </Button>
-              <Button
-                className="h-12 text-[15px]"
-                disabled={bill.isPending || sendForApproval.isPending}
-                id="pos-complete"
-                onClick={complete}
-                type="button"
-              >
-                {bill.isPending || sendForApproval.isPending ? (
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-5 w-5" />
-                )}
-                {isComplimentary && !canApproveComplimentary
-                  ? 'Send for approval'
-                  : 'Complete order'}
-              </Button>
             </div>
-          </div>
-        </Panel>
+          </Panel>
+        </div>
       </div>
 
       <Modal
@@ -1874,7 +1896,11 @@ export function BillingPageClient() {
                 : completed.paymentMode === 'PAY_LATER'
                   ? 'Pay later: collect it in Bill history'
                   : `Paid by ${completed.paymentMode ? paymentModeLabels[completed.paymentMode] : '—'}`}
-              {completed.roomNumber ? ` · Bed ${completed.roomNumber}` : ''}
+              {completed.roomNumber
+                ? completed.bedNumber
+                  ? ` · Room ${completed.roomNumber} · Bed ${completed.bedNumber}`
+                  : ` · Bed ${completed.roomNumber}`
+                : ''}
             </p>
             <p className="text-sm text-ds-muted">
               Order number{' '}

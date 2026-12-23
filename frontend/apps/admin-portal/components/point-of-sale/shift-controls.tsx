@@ -19,6 +19,7 @@ import { useToast } from '@/components/toast-provider';
 import { Input, Label, Panel } from '@/components/ui';
 import { Modal } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
+import { keepsSessionWhileIdle } from '@/lib/idle-sign-out';
 import { canOpenPath } from '@/lib/navigation';
 import { queryKeys } from '@/lib/query-keys';
 import { cn } from '@/lib/utils';
@@ -208,7 +209,7 @@ export function ShiftStartPanel({ counter }: Readonly<{ counter: PosCounter }>) 
 
 /** The open shift on the till's header; ending it counts the cash and closes or hands over. */
 export function ShiftChip({ counter }: Readonly<{ counter: PosCounter }>) {
-  const { currentUser, hasPermission } = useAuth();
+  const { currentUser, hasPermission, logout, roles } = useAuth();
   const { showToast } = useToast();
   const refresh = useRefreshShift();
   const shift = counter.shift.open;
@@ -251,6 +252,8 @@ export function ShiftChip({ counter }: Readonly<{ counter: PosCounter }>) {
 
   if (!shift) return null;
 
+  // An operator's sign-in lasts until they end their own shift (the user, 2026-12-23).
+  const signsOut = shift.openedBy === currentUser?.id && keepsSessionWhileIdle(roles);
   const mayEnd =
     (shift.openedBy === currentUser?.id && hasPermission('POS_SHIFT_MANAGE')) ||
     hasPermission('POS_DAY_CLOSE');
@@ -296,7 +299,13 @@ export function ShiftChip({ counter }: Readonly<{ counter: PosCounter }>) {
                   </Link>
                 </Button>
               ) : null}
-              <Button onClick={close} type="button">
+              <Button
+                onClick={() => {
+                  close();
+                  if (signsOut) void logout();
+                }}
+                type="button"
+              >
                 Done
               </Button>
             </div>
@@ -364,6 +373,7 @@ export function ShiftChip({ counter }: Readonly<{ counter: PosCounter }>) {
               {ended.status === 'HANDED_OVER'
                 ? 'The next cashier takes on this cash and the counter’s stock when they open their shift.'
                 : 'The till is closed until the next shift opens.'}
+              {signsOut ? ' Done signs you out.' : ''}
             </p>
           </div>
         ) : (

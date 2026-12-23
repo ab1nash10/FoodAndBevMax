@@ -477,7 +477,8 @@ describe('the kiosk order, in three steps', () => {
     expect(api.getQrGuestDiscount).toHaveBeenCalledWith('r1', 't', 'guest-token');
     expect(sheet).toHaveTextContent('· 10% staff discount applied');
     expect(within(sheet).getByText('Staff discount').parentElement).toHaveTextContent('−₹19.05');
-    expect(within(sheet).getByText('To pay').parentElement).toHaveTextContent('₹180');
+    // 171.43 + 8.58 GST = 180.01: any paise round up, to 181.
+    expect(within(sheet).getByText('To pay').parentElement).toHaveTextContent('₹181');
   });
 
   it('shows a wrong OTP and lets the guest change the number', async () => {

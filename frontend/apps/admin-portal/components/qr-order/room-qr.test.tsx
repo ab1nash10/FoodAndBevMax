@@ -1,4 +1,11 @@
-import { ApiClientError, type QrOrderView, type QrRoom } from '@aahar/api-client';
+import {
+  ApiClientError,
+  type MultiQrOrderView,
+  type QrMenu,
+  type QrMenuItem,
+  type QrOrderView,
+  type QrRoom,
+} from '@aahar/api-client';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderScreen, reply } from '@/test/harness';
@@ -9,6 +16,10 @@ type Client = typeof ApiModule.publicOrganizationApi;
 
 // The API calls the screen makes, each a typed stand-in.
 const api = vi.hoisted(() => ({
+  createRoomQrOrder: vi.fn<Client['createRoomQrOrder']>(),
+  getMultiQrOrder: vi.fn<Client['getMultiQrOrder']>(),
+  getQrGuestDiscount: vi.fn<Client['getQrGuestDiscount']>(),
+  getQrMenu: vi.fn<Client['getQrMenu']>(),
   getQrOrder: vi.fn<Client['getQrOrder']>(),
   getQrRoom: vi.fn<Client['getQrRoom']>(),
 }));
@@ -17,6 +28,36 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
   publicOrganizationApi: api,
 }));
+
+vi.mock('@/lib/razorpay-checkout', () => ({
+  loadRazorpay: vi.fn(() => Promise.resolve()),
+  openRazorpayCheckout: vi.fn(() => Promise.resolve()),
+}));
+
+const dish = (id: string, itemName: string, price: number): QrMenuItem => ({
+  available: true,
+  category: { categoryName: 'Menu', id: 'c1', sortOrder: 1 },
+  foodType: 'VEG',
+  gstPercent: 0,
+  id,
+  isDiscountable: true,
+  isGstInclusive: false,
+  itemName,
+  preparationTimeMinutes: 10,
+  price,
+  stock: null,
+});
+
+const menuOf = (restaurantName: string, items: QrMenuItem[]): QrMenu => ({
+  address: null,
+  items,
+  locationName: 'Patparganj',
+  open: true,
+  pickupCounter: null,
+  restaurantName,
+  roomDelivery: true,
+  staffDiscount: false,
+});
 
 const room = (patch: Partial<QrRoom> = {}): QrRoom => ({
   locationAddress: 'Max Hospital, Patparganj, New Delhi',
@@ -64,6 +105,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.getQrRoom.mockImplementation(() => reply(room()));
   api.getQrOrder.mockImplementation(() => reply(order()));
+  api.getQrGuestDiscount.mockImplementation(() => reply({ discountPercent: 0 }));
+  window.localStorage.clear();
 });
 
 describe("a bed's QR page", () => {
@@ -79,19 +122,68 @@ describe("a bed's QR page", () => {
     ).toBeInTheDocument();
   });
 
-  it('opens an open restaurant’s menu with the bed filled in', async () => {
-    renderScreen(<RoomQr roomId="bed-1" />);
+  it('orders from several restaurants at once, paid once, to this bed', async () => {
+    api.getQrRoom.mockImplementation(() =>
+      reply(
+        room({
+          restaurants: room().restaurants.map((restaurant) => ({ ...restaurant, open: true })),
+        }),
+      ),
+    );
+    api.getQrMenu.mockImplementation((restaurantId) =>
+      reply(
+        restaurantId === 'r1'
+          ? menuOf('Room Service', [dish('m1', 'Idli', 90)])
+          : menuOf('Juice Bar', [dish('m2', 'Lime Soda', 60)]),
+      ),
+    );
+    const placed = {
+      checkout: null,
+      grandTotal: 150,
+      id: 'group-1',
+      key: 'gk',
+      parts: [],
+      paymentUrl: '',
+      provider: 'RAZORPAY',
+      settled: false,
+      status: 'AWAITING_PAYMENT',
+    } as MultiQrOrderView;
+    api.createRoomQrOrder.mockImplementation(() => reply(placed));
+    api.getMultiQrOrder.mockImplementation(() => reply(placed));
+    window.localStorage.setItem(
+      'aahar:qr-guest',
+      JSON.stringify({
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        guestToken: 'guest-token',
+        mobile: '9876543210',
+        name: 'Asha Rao',
+      }),
+    );
+    const { user } = renderScreen(<RoomQr roomId="bed-1" />);
 
-    const link = await screen.findByRole('link', { name: /Room Service/ });
-    expect(link).toHaveTextContent('Open now');
-    expect(link).toHaveTextContent('Ready in 25–40 min');
-    const href = new URL(link.getAttribute('href')!, 'http://phone');
-    expect(href.pathname).toBe('/fandb/order/r1');
-    expect(Object.fromEntries(href.searchParams)).toEqual({
-      room: 'PG-ECO-06 (EWS)',
-      roomId: 'bed-1',
-      token: 'secret-1',
-    });
+    await user.click(await screen.findByRole('button', { name: /Room Service.*Ready in 25/ }));
+    await user.click(await screen.findByRole('button', { name: 'Add Idli' }));
+    expect(api.getQrMenu).toHaveBeenCalledWith('r1', 'secret-1', 'ROOM');
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(await screen.findByRole('button', { name: /Juice Bar/ }));
+    await user.click(await screen.findByRole('button', { name: 'Add Lime Soda' }));
+    await user.click(screen.getByRole('button', { name: /View order/ }));
+    await user.click(screen.getByText('Add cooking instructions'));
+    await user.type(screen.getByLabelText('Cooking instructions'), 'Less spicy');
+    await user.click(screen.getByRole('button', { name: /Pay ₹150 by UPI/ }));
+    // A last check of the bed before paying.
+    expect(api.createRoomQrOrder).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Yes, pay ₹150' }));
+
+    await waitFor(() => expect(api.createRoomQrOrder).toHaveBeenCalled());
+    const [roomId, body] = api.createRoomQrOrder.mock.calls[0]!;
+    expect(roomId).toBe('bed-1');
+    expect(body.instructions).toBe('Less spicy');
+    expect(body.parts).toEqual([
+      { lines: [{ menuId: 'm1', quantity: 1 }], restaurantId: 'r1' },
+      { lines: [{ menuId: 'm2', quantity: 1 }], restaurantId: 'r2' },
+    ]);
+    expect(await screen.findByText('Waiting for your payment')).toBeInTheDocument();
   });
 
   it('lists a closed restaurant with when it opens, and nothing to tap', async () => {
@@ -100,7 +192,7 @@ describe("a bed's QR page", () => {
     const closed = (await screen.findByText('Juice Bar')).closest('li')!;
     expect(closed).toHaveTextContent('Closed');
     expect(closed).toHaveTextContent('Opens at 7:30 pm');
-    expect(within(closed).queryByRole('link')).not.toBeInTheDocument();
+    expect(within(closed).queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('falls back to the location’s name when it has no address', async () => {
@@ -143,7 +235,7 @@ describe("a bed's QR page", () => {
     // The arrow on top and the button at the bottom both go back to the bed's page.
     expect(screen.getAllByRole('button', { name: 'Back' })).toHaveLength(2);
     await user.click(screen.getAllByRole('button', { name: 'Back' })[1]!);
-    expect(await screen.findByRole('link', { name: /Room Service/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Room Service/ })).toBeInTheDocument();
   });
 
   it('leaves out an order that is already delivered', async () => {
@@ -153,7 +245,7 @@ describe("a bed's QR page", () => {
     );
     const { queryClient } = renderScreen(<RoomQr roomId="bed-1" />);
 
-    await screen.findByRole('link', { name: /Room Service/ });
+    await screen.findByRole('button', { name: /Room Service/ });
     await waitFor(() =>
       expect(queryClient.getQueryState(['qr-order', 'order-1'])?.status).toBe('success'),
     );

@@ -17,6 +17,8 @@ export interface CsvColumn<T> {
   /** For the import template's Instructions sheet. */
   example?: string;
   header: string;
+  /** Older or outside names for the same column (a hospital's "Room name"); read as `header`. */
+  aliases?: string[];
   /** What to fill in and the rules a row must keep, shown in the import panel and template. */
   hint?: string;
   /** Needed on every row. */
@@ -217,6 +219,12 @@ export function CsvImportExport<T>({
 
     const [header = [], ...rows] = table;
     const positions = new Map(header.map((name, index) => [name.trim().toLowerCase(), index]));
+    for (const column of columns) {
+      const alias = column.aliases?.find((name) => positions.has(name.toLowerCase()));
+      if (alias && !positions.has(column.header.toLowerCase())) {
+        positions.set(column.header.toLowerCase(), positions.get(alias.toLowerCase())!);
+      }
+    }
     const missing = columns
       .filter((column) => !column.readOnly && !column.optional)
       .map((column) => column.header)

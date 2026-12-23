@@ -219,13 +219,13 @@ describe('the signed-in session', () => {
   });
 });
 
-describe('signing out after 8 hours without activity (the user, 2026-11-23)', () => {
+describe('signing out after an hour without activity (the user, 2026-12-23; was 8 hours)', () => {
   const lastInput = (hoursAgo: number) =>
     localStorage.setItem('aahar.last-activity', String(Date.now() - hoursAgo * 3_600_000));
 
-  it('signs out a screen opened again after 8 idle hours, and ends the session on the server', async () => {
+  it('signs out a screen opened again after an idle hour, and ends the session on the server', async () => {
     storeSession(asha());
-    lastInput(9);
+    lastInput(1.1);
     renderProvider();
 
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/auth/login?reason=idle'));
@@ -235,9 +235,9 @@ describe('signing out after 8 hours without activity (the user, 2026-11-23)', ()
     expect(refreshStoredSession).not.toHaveBeenCalled();
   });
 
-  it('keeps a screen used within the 8 hours signed in', async () => {
+  it('keeps a screen used within the hour signed in', async () => {
     storeSession(asha());
-    lastInput(7);
+    lastInput(0.9);
     renderProvider();
 
     expect(await screen.findByText('signed in as Asha Rao')).toBeInTheDocument();
@@ -246,14 +246,31 @@ describe('signing out after 8 hours without activity (the user, 2026-11-23)', ()
   });
 
   it.each(['/pos/billing', '/pos/approvals'])(
-    'signs out the POS (%s) after 8 idle hours like any screen (the user, 2026-12-16)',
+    'signs out the POS (%s) after an idle hour for a role that is not an operator',
     async (path) => {
       at(path);
       storeSession(asha());
-      lastInput(9);
+      lastInput(1.1);
       renderProvider();
 
       await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/auth/login?reason=idle'));
+    },
+  );
+
+  // Operators stay signed in until they log out or end their shift (the user, 2026-12-23).
+  it.each(['POS Operator', 'Delivery Operator', 'Kitchen Operator'])(
+    'never signs out a %s for being idle',
+    async (role) => {
+      storeSession(
+        token({ exp: inAnHour(), name: 'Ravi', permissions: [], roles: [role], sub: 'u-2' }),
+      );
+      lastInput(30);
+      renderProvider();
+
+      expect(await screen.findByText('signed in as Ravi')).toBeInTheDocument();
+      await act(() => Promise.resolve());
+      expect(router.replace).not.toHaveBeenCalled();
+      expect(authApi.logout).not.toHaveBeenCalled();
     },
   );
 });

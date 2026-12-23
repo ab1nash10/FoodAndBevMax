@@ -10,9 +10,21 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { viewportFit: 'cover' };
 
-/** /order/room/<roomId>: a room's QR. Opens its restaurant's ordering with the room filled in. */
-export default async function RoomOrderPage({ params }: { params: Promise<{ roomId: string }> }) {
-  const { roomId } = await params;
+const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 
-  return <RoomQr roomId={roomId} />;
+/**
+ * /order/room/<roomId>: a room's QR, ordering from its restaurants to that bed. The payment page
+ * sends the guest back with &order=<id>&key=<key>.
+ */
+export default async function RoomOrderPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ roomId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { roomId } = await params;
+  const query = await searchParams;
+
+  return <RoomQr orderId={first(query.order)} orderKey={first(query.key)} roomId={roomId} />;
 }

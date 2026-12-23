@@ -79,19 +79,19 @@ const rupees = new Intl.NumberFormat('en-IN', {
   minimumFractionDigits: 2,
   style: 'currency',
 });
-const rupeesShort = new Intl.NumberFormat('en-IN', {
+export const rupeesShort = new Intl.NumberFormat('en-IN', {
   currency: 'INR',
   maximumFractionDigits: 0,
   style: 'currency',
 });
-const money = (value: number) => rupees.format(value);
+export const money = (value: number) => rupees.format(value);
 
 /** A room's QR page: the restaurants that deliver to it. */
 export const roomHref = (roomId: string) => withBasePath(`/order/room/${roomId}`);
 
-const focusRing =
+export const focusRing =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-primary';
-const inputClass =
+export const inputClass =
   'w-full rounded-xl border-[1.5px] border-ds-border bg-ds-surface px-3 py-2.5 text-base text-ds-text outline-hidden focus:border-ds-primary';
 
 /** The phone-width page every QR screen sits in. */
@@ -296,7 +296,7 @@ export function Notice({
   );
 }
 
-function Stepper({
+export function Stepper({
   label,
   onChange,
   quantity,
@@ -491,7 +491,7 @@ function Sheet({
   );
 }
 
-function MenuStep({
+export function MenuStep({
   back,
   bed,
   cart,
@@ -503,7 +503,7 @@ function MenuStep({
   onOrders,
   table,
 }: Readonly<{
-  back?: string;
+  back?: string | (() => void);
   /** The bed's name, from its QR; none for pickup. */
   bed?: string;
   cart: KioskCartLine[];
@@ -582,6 +582,14 @@ function MenuStep({
         }
         title={menu.restaurantName}
       />
+      {menu.coverImageUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- an uploaded photo, served as is
+        <img
+          alt={menu.restaurantName}
+          className="aspect-[2/1] w-full bg-ds-subtle object-cover"
+          src={withBasePath(menu.coverImageUrl)}
+        />
+      ) : null}
       <div className="bg-ds-surface px-4 pt-3">
         <label className="flex h-12 items-center gap-2.5 rounded-[14px] bg-ds-page px-3.5 text-ds-muted focus-within:ring-2 focus-within:ring-ds-primary">
           <Search aria-hidden="true" className="h-5 w-5 shrink-0" />
@@ -732,15 +740,15 @@ function DishRow({
 }>) {
   return (
     <li className="flex items-start gap-3 border-b border-ds-divider py-4 last:border-b-0">
-      <div className={cn('min-w-0 flex-1', !item.available && 'opacity-55')}>
+      <div className={cn('min-w-0 flex-1', !item.available && 'opacity-55 grayscale')}>
         <FoodTypeMarker type={item.foodType} />
         <p className="mt-2 text-base font-semibold leading-snug">{item.itemName}</p>
         <p className="mt-1 text-base font-bold tabular-nums">{rupeesShort.format(item.price)}</p>
         <PrepTime minutes={item.available ? item.preparationTimeMinutes : null} />
       </div>
       {!open ? null : !item.available ? (
-        <span className="shrink-0 self-center text-sm font-semibold text-ds-text-2">
-          Not available now
+        <span className="inline-flex h-11 shrink-0 items-center rounded-xl bg-ds-subtle px-3.5 text-sm font-semibold text-ds-text-2">
+          {item.stock === 0 ? 'Out of stock' : 'Not available'}
         </span>
       ) : quantity ? (
         <Stepper label={item.itemName} onChange={onChange} quantity={quantity} />
@@ -831,7 +839,7 @@ function Destination({
 }
 
 /** A row that opens to show more: optional parts of the order stay out of the way. */
-function Fold({
+export function Fold({
   children,
   icon: Icon,
   label,
@@ -851,7 +859,7 @@ function Fold({
   );
 }
 
-function Row({
+export function Row({
   className,
   label,
   value,
@@ -1147,45 +1155,70 @@ function CheckoutStep({
         </button>
       </footer>
       {bed ? (
-        <Sheet labelledBy="qr-confirm-title" sheet={confirm}>
-          <div className="grid justify-items-center gap-3.5 rounded-t-3xl bg-ds-surface px-5 pb-[max(24px,env(safe-area-inset-bottom))] pt-3 text-center">
-            <span aria-hidden="true" className="h-1.5 w-10 rounded-full bg-ds-border" />
-            <span className="mt-1.5 grid h-16 w-16 place-items-center rounded-full bg-orange-50 text-orange-700">
-              <BedDouble aria-hidden="true" className="h-8 w-8" />
-            </span>
-            <h2 className="text-[23px] font-extrabold tracking-tight" id="qr-confirm-title">
-              Deliver to {bed.name}?
-            </h2>
-            <p className="text-base leading-relaxed text-ds-muted">
-              {menu.locationName}. A steward brings your order to you there.
-            </p>
-            <button
-              className={cn(
-                'mt-1.5 min-h-14 w-full rounded-2xl bg-ds-primary text-[17px] font-bold text-white',
-                focusRing,
-              )}
-              onClick={() => {
-                confirm.current?.close();
-                place.mutate();
-              }}
-              type="button"
-            >
-              Yes, pay {toPay}
-            </button>
-            <button
-              className={cn(
-                'min-h-[52px] w-full rounded-2xl border-[1.5px] border-ds-border text-[17px] font-semibold',
-                focusRing,
-              )}
-              onClick={() => confirm.current?.close()}
-              type="button"
-            >
-              No, go back
-            </button>
-          </div>
-        </Sheet>
+        <BedConfirm
+          bed={bed.name}
+          location={menu.locationName}
+          onPay={() => place.mutate()}
+          sheet={confirm}
+          toPay={toPay}
+        />
       ) : null}
     </>
+  );
+}
+
+/** A last check of the bed before paying. */
+export function BedConfirm({
+  bed,
+  location,
+  onPay,
+  sheet,
+  toPay,
+}: Readonly<{
+  bed: string;
+  location: string;
+  onPay: () => void;
+  sheet: RefObject<HTMLDialogElement | null>;
+  toPay: string;
+}>) {
+  return (
+    <Sheet labelledBy="qr-confirm-title" sheet={sheet}>
+      <div className="grid justify-items-center gap-3.5 rounded-t-3xl bg-ds-surface px-5 pb-[max(24px,env(safe-area-inset-bottom))] pt-3 text-center">
+        <span aria-hidden="true" className="h-1.5 w-10 rounded-full bg-ds-border" />
+        <span className="mt-1.5 grid h-16 w-16 place-items-center rounded-full bg-orange-50 text-orange-700">
+          <BedDouble aria-hidden="true" className="h-8 w-8" />
+        </span>
+        <h2 className="text-[23px] font-extrabold tracking-tight" id="qr-confirm-title">
+          Deliver to {bed}?
+        </h2>
+        <p className="text-base leading-relaxed text-ds-muted">
+          {location}. A steward brings your order to you there.
+        </p>
+        <button
+          className={cn(
+            'mt-1.5 min-h-14 w-full rounded-2xl bg-ds-primary text-[17px] font-bold text-white',
+            focusRing,
+          )}
+          onClick={() => {
+            sheet.current?.close();
+            onPay();
+          }}
+          type="button"
+        >
+          Yes, pay {toPay}
+        </button>
+        <button
+          className={cn(
+            'min-h-[52px] w-full rounded-2xl border-[1.5px] border-ds-border text-[17px] font-semibold',
+            focusRing,
+          )}
+          onClick={() => sheet.current?.close()}
+          type="button"
+        >
+          No, go back
+        </button>
+      </div>
+    </Sheet>
   );
 }
 
@@ -1275,7 +1308,7 @@ const RESEND_SECONDS = 60;
 const signedOut = (failure: unknown) => failure instanceof ApiClientError && failure.status === 403;
 
 /** Name and mobile, then the OTP sent to that mobile: once per phone, then straight to paying. */
-function GuestSignIn({
+export function GuestSignIn({
   onSignedIn,
   restaurantId,
   token,

@@ -6,8 +6,8 @@ test.beforeAll(() => signIn());
 
 /**
  * POS → Reconciliation and Approvals (the user, 2026-11-26) in a real browser: both open from the
- * POS menu on a computer that is no till, the restaurant admin sends a shift with its reasons,
- * and a Supervisor approves one. The shift API is answered here, so no real shift in the local
+ * POS menu on a computer that is no till, the Kitchen Supervisor sends a shift with its reasons,
+ * and a Super Admin approves one. The shift API is answered here, so no real shift in the local
  * database is approved (approval locks its bills); the server side is covered by
  * shift-reconciliation.int.spec.ts.
  */
@@ -90,7 +90,7 @@ async function answerShifts(page: Page, items: unknown[]) {
   return writes;
 }
 
-test('the restaurant admin sends a shift for approval with a reason for each difference', async ({
+test('the Kitchen Supervisor sends a shift for approval with a reason for each difference', async ({
   page,
 }) => {
   const writes = await answerShifts(page, [matched, short]);
@@ -132,7 +132,7 @@ test('the restaurant admin sends a shift for approval with a reason for each dif
   ]);
 });
 
-test('a Supervisor approves a shift from the queue', async ({ page }) => {
+test('a Super Admin approves a shift from the queue', async ({ page }) => {
   const reasoned = {
     ...short,
     reasons: { CASH: { reason: 'Wrong change given' }, UPI: { reason: 'Guest did not pay' } },
