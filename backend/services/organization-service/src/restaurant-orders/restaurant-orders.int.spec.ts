@@ -220,7 +220,7 @@ describe.skipIf(!databaseUrl)(
         `Int Orders Elsewhere ${run}`,
       );
       fx.elsewhereId = elsewhere!.id;
-      as.cashier = await userWith('Restaurant/POS Operator', fx.hospitalId, 'C');
+      as.cashier = await userWith('POS Operator', fx.hospitalId, 'C');
       // The cashier works this run's till: listed on it, they typed its computer's name there.
       const [cashier] = await h.rawQuery<{ id: string }>(
         'SELECT id FROM users WHERE employee_code = $1',
@@ -228,8 +228,8 @@ describe.skipIf(!databaseUrl)(
       );
       await listOnTill(h, h.tillKey, cashier!.id);
       await h.ok('POST', '/pos/till', { computerName: `ORD-TILL-${run}` }, as.cashier);
-      as.elsewhere = await userWith('Restaurant/POS Operator', fx.elsewhereId, 'E');
-      as.stock = await userWith('Inventory Manager', fx.hospitalId, 'S');
+      as.elsewhere = await userWith('POS Operator', fx.elsewhereId, 'E');
+      as.stock = await userWith('Store Supervisor', fx.hospitalId, 'S');
 
       fx.orderKey = (await h.ok('POST', `/restaurants/${fx.restaurantId}/order-key`))
         .apiKey as string;
@@ -413,11 +413,13 @@ describe.skipIf(!databaseUrl)(
           "billNumber": null,
           "channel": null,
           "collectedAt": null,
+          "grandTotal": null,
           "id": "string",
           "instructions": null,
           "items": [],
           "orderNumber": "string",
           "paymentMode": null,
+          "pickedUpAt": null,
           "placedAt": "string",
           "readyAt": null,
           "readyBy": null,
@@ -748,7 +750,7 @@ describe.skipIf(!databaseUrl)(
         const started = await h.api('POST', '/pos/online-payments', draft(), as.cashier);
         expect(started.status).toBe(201);
         expect(started.data).toMatchObject({
-          amount: 58,
+          amount: 59,
           paidReference: null,
           paymentUrl: `https://rzp.io/i/plink_${run}_a`,
           provider: 'RAZORPAY',
@@ -775,7 +777,7 @@ describe.skipIf(!databaseUrl)(
           {
             authorization: `Basic ${Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString('base64')}`,
             body: {
-              amount: 5800,
+              amount: 5900,
               currency: 'INR',
               description: `Int Orders ${Run}`,
               reference_id: started.data.id,
@@ -790,7 +792,7 @@ describe.skipIf(!databaseUrl)(
           started.data.id,
         );
         expect(row).toEqual({
-          amount: 58,
+          amount: 59,
           hospitalId: fx.hospitalId,
           providerRef: `plink_${run}_a`,
         });
@@ -993,7 +995,7 @@ describe.skipIf(!databaseUrl)(
         const paid = await billWith('upi-paid', { onlinePaymentId: id, paymentMode: 'UPI' });
         expect(paid.status).toBe(201);
         expect(paid.data).toMatchObject({
-          grandTotal: 58,
+          grandTotal: 59,
           paymentMode: 'UPI',
           paymentReference: `pay_${run}_b`,
         });
@@ -1617,7 +1619,7 @@ describe.skipIf(!databaseUrl)(
           ((await h.ok('GET', '/order-reports/refunds')).items as Body[]).find(
             (entry) => entry.id === unbilled,
           ),
-        ).toMatchObject({ amount: 58, reason: 'Paid at the till, but no bill took it.' });
+        ).toMatchObject({ amount: 59, reason: 'Paid at the till, but no bill took it.' });
 
         // Paid online, billed, then cancelled at the till: owed back, and the report says so.
         const billed = await paidPayment('billed');
@@ -1662,7 +1664,7 @@ describe.skipIf(!databaseUrl)(
         gatewayReply = () => ({ body: { id: `rfnd_${run}`, status: 'processed' }, status: 200 });
         expect((await h.api('POST', `/order-reports/refunds/${billed}/refund`)).status).toBe(201);
         expect(gatewayCalls.at(-1)).toMatchObject({
-          body: { amount: 5800, receipt: billed },
+          body: { amount: 5900, receipt: billed },
           method: 'POST',
           url: `https://api.razorpay.com/v1/payments/pay_${run}_billed/refund`,
         });
@@ -1763,14 +1765,14 @@ describe.skipIf(!databaseUrl)(
         expect(placed.status).toBe(201);
         expect(placed.data).toMatchObject({
           checkout: {
-            amount: 5800,
+            amount: 5900,
             orderId: `order_${run}_kiosk`,
             prefill: {
               contact: expect.stringMatching(/^\+91\d{10}$/) as unknown,
               name: expect.any(String) as unknown,
             },
           },
-          grandTotal: 58,
+          grandTotal: 59,
           paymentUrl: null,
           status: 'AWAITING_PAYMENT',
         });
@@ -1797,7 +1799,7 @@ describe.skipIf(!databaseUrl)(
         ).items as Body[];
         expect(bill).toMatchObject({
           channel: 'COUNTER',
-          grandTotal: 58,
+          grandTotal: 59,
           paymentMode: 'UPI',
           paymentReference: `pay_${run}_kiosk`,
         });

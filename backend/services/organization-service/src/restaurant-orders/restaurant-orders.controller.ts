@@ -26,6 +26,7 @@ import {
   SetStewardDto,
   StartMachinePaymentDto,
   UpdateOrderStatusDto,
+  DelayOrderDto,
 } from './dto/order-requests.dto';
 import { PushOrderDto } from './dto/push-order.dto';
 import { OnlinePaymentsService } from '../pos/online-payments.service';
@@ -112,6 +113,15 @@ export class RestaurantOrdersController {
       message: 'Success',
       success: true,
     };
+  }
+
+  @Get('restaurant-orders/kitchen-board/:kitchenId')
+  @ApiBearerAuth('access-token')
+  @Permissions('ORDER_VIEW')
+  @ApiOperation({ summary: "Kitchen board: a kitchen's dishes on orders not yet handed over" })
+  @ApiOkResponse({ description: 'Kitchen board returned.' })
+  async kitchenBoard(@Param('kitchenId', ParseUUIDPipe) kitchenId: string) {
+    return { data: await this.orders.kitchenBoard(kitchenId), message: 'Success', success: true };
   }
 
   @Get('restaurant-orders/room-deliveries')
@@ -312,6 +322,47 @@ export class RestaurantOrdersController {
   ) {
     return {
       data: await this.orders.notDelivered(id, body.reason, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('restaurant-orders/:id/picked-up')
+  @ApiBearerAuth('access-token')
+  @Permissions('ORDER_UPDATE')
+  @ApiOperation({ summary: 'A ready room order has left the kitchen with its steward' })
+  @ApiOkResponse({ description: 'Order updated.' })
+  async pickedUp(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.orders.pickedUp(id, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('restaurant-orders/:id/delay')
+  @ApiBearerAuth('access-token')
+  @Permissions('ORDER_UPDATE')
+  @ApiOperation({ summary: 'Push an order’s expected-ready time back 5, 10 or 15 minutes' })
+  @ApiOkResponse({ description: 'Order delayed.' })
+  async delay(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: DelayOrderDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.orders.delay(id, body.minutes, {
         actorId: getActorId(user),
         ipAddress: getIpAddress(request),
       }),

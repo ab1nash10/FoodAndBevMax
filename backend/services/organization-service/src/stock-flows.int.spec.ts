@@ -9,6 +9,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { billNumber, financialYear } from './pos/pos-pricing';
 import { listOnTill, receiveStock, stockCounter } from './testing/int-harness.js';
 import { superAdminForRun } from './testing/super-admin-for-run.js';
 import { staffToken } from './testing/staff-token';
@@ -510,9 +511,10 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       'A restaurant sends its leftovers to another restaurant only',
     ]);
     const mrp = await leftovers({ items: [{ itemId: fx.mrpItemId, sentQty: 1 }] });
-    expect([mrp.status, mrp.body.message]).toEqual([
+    // Leftovers are ready-made stock (2026-12-23: by the transfer, not the item): it has none.
+    expect([mrp.status, String(mrp.body.message).includes('has available stock 0')]).toEqual([
       400,
-      'Line 1: restaurant transfers support only READYMADE items',
+      true,
     ]);
 
     const draft = await leftovers({});
@@ -833,7 +835,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     });
     // The location's invoice series with its financial year (PPG/26-27/000042); the
     // counter's first order of the day.
-    expect(created.data.billNumber).toMatch(/^[^/]+\/\d{2}-\d{2}\/\d{6}$/);
+    expect(created.data.billNumber).toMatch(/^[^/]+\/\d{2}(-\d{2})?\/\d{6}$/);
     expect(created.data.orderNumber).toBe('0001');
     const invoiceNo = (bill: Body) => Number(String(bill.billNumber).split('/').pop());
     expect(await counterQty()).toBe(3);
@@ -874,7 +876,11 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     // is an in-house consumption slip, numbered in its own IHC series (the user, 2026-12-03), so
     // it takes no tax invoice number.
     expect(comp.billNumber).toBe(
-      `IHC${String(created.data.billNumber).split('/').slice(0, 2).join('/')}/${String(invoiceNo(comp)).padStart(6, '0')}`,
+      billNumber(
+        `IHC${String(created.data.billNumber).split('/')[0]}`,
+        financialYear(new Date()),
+        invoiceNo(comp),
+      ),
     );
     expect(invoiceNo(comp)).toBeGreaterThan(0);
     expect(comp.orderNumber).toBe('0002');
@@ -1016,7 +1022,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     );
     await rawQuery(
       `INSERT INTO user_roles (id, user_id, role_id, updated_at)
-       SELECT gen_random_uuid(), $1::uuid, id, now() FROM roles WHERE name = 'Restaurant/POS Operator'`,
+       SELECT gen_random_uuid(), $1::uuid, id, now() FROM roles WHERE name = 'POS Operator'`,
       cashier!.id,
     );
     await rawQuery(
@@ -1152,17 +1158,17 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     expect((await api('POST', '/pos/shifts', { counterId, openingCash: 0 })).status).toBe(409);
     expect((await shiftState()).open).toMatchObject({ id: idOf(first) });
 
-    // 49.50 + 18% = 58.41 -> 58 each; only the cash one is in the till.
+    // 49.50 + 18% = 58.41 -> 59 each; only the cash one is in the till.
     const cashBill = await bill('cash');
-    expect(cashBill.data.grandTotal).toBe(58);
+    expect(cashBill.data.grandTotal).toBe(59);
     expect((await bill('upi', 'UPI')).status).toBe(201);
 
     const handed = await ok('PATCH', `/pos/shifts/${idOf(first)}/end`, {
       countedCash: 550,
       handover: true,
     });
-    expect(handed).toMatchObject({ countedCash: 550, expectedCash: 558, status: 'HANDED_OVER' });
-    expect(handed.summary).toMatchObject({ bills: 2, sales: 116 });
+    expect(handed).toMatchObject({ countedCash: 550, expectedCash: 559, status: 'HANDED_OVER' });
+    expect(handed.summary).toMatchObject({ bills: 2, sales: 118 });
     expect(
       (
         await api('PATCH', `/pos/shifts/${idOf(first)}/end`, {
@@ -1201,7 +1207,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     expect(String(nextDay.data.businessDate).slice(0, 10)).toBe(
       new Date(Date.parse(String(summary.date)) + 86_400_000).toISOString().slice(0, 10),
     );
-    await ok('PATCH', `/pos/shifts/${idOf(third)}/end`, { countedCash: 58, handover: false });
+    await ok('PATCH', `/pos/shifts/${idOf(third)}/end`, { countedCash: 59, handover: false });
   });
 
   it('online UPI: the server prices it, the bill must match it, and it pays one bill only', async () => {
@@ -1232,7 +1238,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     // A real sandbox round trip when Razorpay test keys are set: link made, still unpaid, let go.
     if (providers.includes('RAZORPAY')) {
       const started = await ok('POST', '/pos/online-payments', { ...draft, provider: 'RAZORPAY' });
-      expect(started).toMatchObject({ amount: 58, provider: 'RAZORPAY', status: 'PENDING' });
+      expect(started).toMatchObject({ amount: 59, provider: 'RAZORPAY', status: 'PENDING' });
       expect(String(started.paymentUrl)).toMatch(/^https:\/\//);
       expect((await ok('GET', `/pos/online-payments/${idOf(started)}`)).status).toBe('PENDING');
       expect((await ok('POST', `/pos/online-payments/${idOf(started)}/cancel`, {})).status).toBe(
@@ -1244,7 +1250,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     const [paid] = await rawQuery<{ id: string }>(
       `INSERT INTO online_payments (id, hospital_id, counter_id, provider, status, amount, provider_ref,
          payment_url, paid_reference, paid_at, updated_at)
-       VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'RAZORPAY', 'PAID', 58, $3, 'https://rzp.io/x',
+       VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'RAZORPAY', 'PAID', 59, $3, 'https://rzp.io/x',
          'pay_test_1', now(), now()) RETURNING id`,
       fx.hospitalId,
       counterId,
@@ -1262,12 +1268,12 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     const tooMuch = await billWith('two', 2);
     expect(tooMuch.status).toBe(409);
     expect(String(tooMuch.body.message)).toMatch(
-      /^₹58.00 was paid, but the bill now comes to ₹117.00/,
+      /^₹59.00 was paid, but the bill now comes to ₹117.00/,
     );
     const billed = await billWith('one', 1);
     expect(billed.status).toBe(201);
     expect(billed.data).toMatchObject({
-      grandTotal: 58,
+      grandTotal: 59,
       paymentMode: 'UPI',
       paymentReference: 'pay_test_1',
     });

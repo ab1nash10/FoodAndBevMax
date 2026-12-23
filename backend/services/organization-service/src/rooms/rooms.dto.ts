@@ -33,6 +33,16 @@ export class CreateRoomDto {
   @trimmed()
   roomName!: string;
 
+  /** The bed in that room ("A"); blank: the whole room. Not for a table. */
+  @ApiPropertyOptional({ example: 'A' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() || null : value,
+  )
+  bedId?: string | null;
+
   @ApiPropertyOptional({ default: true })
   @IsBoolean()
   @IsOptional()
@@ -40,7 +50,9 @@ export class CreateRoomDto {
 }
 
 /** A room stays at its location, and a table at its restaurant: only name and status change. */
-export class UpdateRoomDto extends PartialType(PickType(CreateRoomDto, ['isActive', 'roomName'])) {}
+export class UpdateRoomDto extends PartialType(
+  PickType(CreateRoomDto, ['bedId', 'isActive', 'roomName']),
+) {}
 
 export const roomKinds = ['ROOM', 'TABLE'] as const;
 

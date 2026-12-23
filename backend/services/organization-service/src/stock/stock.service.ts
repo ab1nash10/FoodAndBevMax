@@ -305,7 +305,8 @@ export class StockService {
         itemCode: balance.item.itemCode,
         itemId: balance.itemId,
         itemName: balance.item.itemName,
-        itemType: balance.item.itemType,
+        // The stock's own type: one item may be a store's MRP and a kitchen's Readymade.
+        itemType: balance.itemType,
         lastUpdatedOn: balance.lastUpdatedOn,
         nearestExpiryDate: null,
         storeCode: location.code,

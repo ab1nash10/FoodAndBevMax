@@ -139,15 +139,10 @@ test('mapping an item to a store makes it MRP; an exact repeat is a conflict', a
   );
 });
 
-test('a kitchen item, an inactive store or an inactive category cannot be mapped', async () => {
+test('a kitchen item may be a store item too; an inactive store or category cannot be mapped', async () => {
   const { service } = setup([item('chips'), item('thali', ItemType.READYMADE)]);
 
-  await assert.rejects(
-    service.create(map('thali'), actor),
-    refusedWith(
-      /^thali is a Readymade item \(mapped to kitchens\), so it cannot be mapped to a store\.$/,
-    ),
-  );
+  await assert.doesNotReject(service.create(map('thali'), actor));
   await assert.rejects(
     service.create(map('chips', 'snacks', 's2'), actor),
     refusedWith(/^Store not found or inactive$/),

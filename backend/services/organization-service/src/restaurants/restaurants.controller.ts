@@ -21,6 +21,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { getActorId, getIpAddress, type RequestContextLike } from '../common/request-context';
+import { reportPermissions } from '../reports/reports.service';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
 import { ListRestaurantsQueryDto } from './dto/list-restaurants-query.dto';
 import { UpdateRestaurantDto } from './dto/update-restaurant.dto';
@@ -33,7 +34,8 @@ export class RestaurantsController {
   constructor(private readonly restaurants: RestaurantsService) {}
 
   @Get()
-  @Permissions('RESTAURANT_VIEW')
+  // Whoever runs reports picks a restaurant for them.
+  @Permissions('RESTAURANT_VIEW', ...reportPermissions)
   @ApiOperation({ summary: 'Get restaurants' })
   @ApiOkResponse({ description: 'Restaurants returned successfully.' })
   async list(@Query() query: ListRestaurantsQueryDto) {

@@ -112,6 +112,50 @@ describe.skipIf(!databaseUrl)('rooms and tables (integration)', { timeout: 30_00
     expect(audit?.action).toBe('ROOM_CREATE');
   });
 
+  it('create: a room no. with its bed IDs, each room and bed once per location', async () => {
+    // At the second location, so the lists below stay as they are.
+    const bedA = await h.ok('POST', '/rooms', {
+      bedId: 'A',
+      hospitalId: fx.otherHospitalId,
+      roomName: `701 ${run}`,
+    });
+    expect(bedA).toMatchObject({ bedId: 'A', roomName: `701 ${run}` });
+    // Another bed of the same room is its own QR.
+    expect(
+      (
+        await h.api('POST', '/rooms', {
+          bedId: 'B',
+          hospitalId: fx.otherHospitalId,
+          roomName: `701 ${run}`,
+        })
+      ).status,
+    ).toBe(201);
+    // A blank bed ID is no bed: the room alone.
+    expect(
+      await h.ok('POST', '/rooms', {
+        bedId: ' ',
+        hospitalId: fx.otherHospitalId,
+        roomName: `701 ${run}`,
+      }),
+    ).toMatchObject({ bedId: null });
+
+    const twice = await h.api('POST', '/rooms', {
+      bedId: 'a',
+      hospitalId: fx.otherHospitalId,
+      roomName: `701 ${run}`,
+    });
+    expect([twice.status, twice.body.message]).toEqual([
+      409,
+      `701 ${run} · Bed a already exists at this location (${bedA.roomCode as string}).`,
+    ]);
+    // Moving bed A to bed B's ID is refused too.
+    const onto = await h.api('PUT', `/rooms/${bedA.id as string}`, { bedId: 'B' });
+    expect(onto.status).toBe(409);
+    expect(await h.ok('PUT', `/rooms/${bedA.id as string}`, { bedId: 'C' })).toMatchObject({
+      bedId: 'C',
+    });
+  });
+
   it('create: refuses a bad body, an unknown location and an inactive one', async () => {
     const refused = async (body: Body) => {
       const response = await h.api('POST', '/rooms', body);
@@ -270,6 +314,7 @@ describe.skipIf(!databaseUrl)('rooms and tables (integration)', { timeout: 30_00
     expect(opened.data).toEqual({
       locationAddress: 'Int Road, New Delhi, Delhi',
       locationName: `Int Rooms PPG ${run}`,
+      bedId: null,
       restaurants: [],
       roomName: `QR Bed ${run}`,
     });

@@ -125,7 +125,7 @@ test('each row says what is wrong with it', async () => {
       ['Restaurant code RES0001 is used at more than one location; fill in Location code'],
       ['Coke is mapped more than one way here; fill in Category and Kitchen code or Store code'],
       [
-        "Vada isn't mapped to a store or kitchen at Cafe SKT's location. Map it in Item Mapping first.",
+        "Vada isn't on sale at Cafe SKT's location yet. Fill in Category and Kitchen code or Store code.",
       ],
       ['In-room price is required for an item served in rooms'],
       [

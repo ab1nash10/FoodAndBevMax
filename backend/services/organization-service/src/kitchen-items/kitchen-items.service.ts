@@ -92,7 +92,7 @@ export class KitchenItemsService {
       const created = await this.kitchenItems.transaction(async (tx) => {
         // Mapping to a kitchen makes the item Readymade or Live; the category is this mapping's.
         const itemType = await kitchenItemType(tx, dto.itemId, dto.itemType);
-        await this.assertValidKitchen(dto.kitchenId, itemType, tx);
+        await this.assertValidKitchen(dto.kitchenId, tx);
         await classifyItem(tx, dto.itemId, itemType, context.actorId);
         await assertUsableCategory(tx, dto.categoryId);
         await this.assertUniqueMapping(
@@ -148,7 +148,7 @@ export class KitchenItemsService {
 
         if (dto.kitchenId !== undefined || retyped) {
           const itemType = await kitchenItemType(tx, nextItemId, dto.itemType);
-          await this.assertValidKitchen(nextKitchenId, itemType, tx);
+          await this.assertValidKitchen(nextKitchenId, tx);
           if (retyped) await classifyItem(tx, nextItemId, itemType, context.actorId);
         }
 
@@ -273,26 +273,11 @@ export class KitchenItemsService {
     }
   }
 
-  private async assertValidKitchen(
-    kitchenId: string,
-    itemType: ItemType,
-    client: KitchenItemClient,
-  ): Promise<void> {
+  private async assertValidKitchen(kitchenId: string, client: KitchenItemClient): Promise<void> {
     const kitchen = await this.kitchenItems.findActiveKitchen(kitchenId, client);
 
     if (!kitchen || !kitchen.isActive) {
       throw new BadRequestException('Kitchen not found or inactive');
-    }
-
-    // ponytail: kitchens have no type, so the Main Kitchen (every location gets one) is known by
-    // its name; add a kitchen type column if locations start renaming it.
-    if (
-      itemType === ItemType.READYMADE &&
-      kitchen.kitchenName.trim().toLowerCase() !== 'main kitchen'
-    ) {
-      throw new BadRequestException(
-        'A Readymade item is made in the Main Kitchen. Pick the Main Kitchen, or make the item Live.',
-      );
     }
   }
 

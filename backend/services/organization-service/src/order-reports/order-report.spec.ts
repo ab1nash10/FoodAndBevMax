@@ -172,7 +172,7 @@ describe('amendRefusal', () => {
     );
   });
 
-  it('refuses a bill whose shift a Supervisor approved: its money is final', () => {
+  it('refuses a bill whose shift a Super Admin approved: its money is final', () => {
     expect(
       amendRefusal(
         { ...bill, shiftApproved: true },

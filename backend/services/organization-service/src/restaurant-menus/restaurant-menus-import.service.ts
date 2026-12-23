@@ -20,6 +20,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { handlePrismaError } from '../common/prisma-errors';
 import type { ActorContext } from '../common/request-context';
 import { toNumber } from '../common/values';
+import { ensureMapping } from './ensure-mapping';
 import { CreateRestaurantMenuDto } from './dto/create-restaurant-menu.dto';
 import type { MenuSource } from './restaurant-menus.repository';
 import { assertPricesFor } from './restaurant-menus.service';
@@ -263,10 +264,16 @@ export async function planMenuImport(
     const sourceChanged = !match || !sameSource(source as MenuSource, match);
 
     if (ready && sourceChanged) {
+      // Not sold like this here yet: saving maps it, given where it comes from and its category.
+      const mappable =
+        sourceGiven && source.categoryId && Boolean(source.kitchenId) !== Boolean(source.storeId);
+
       if (fits.length === 0) {
-        errors.push(
-          `${item.itemName} isn't mapped to a store or kitchen at ${at}${category || sourceGiven ? ' like this' : ''}. Map it in Item Mapping first.`,
-        );
+        if (!mappable) {
+          errors.push(
+            `${item.itemName} isn't on sale at ${at}${category || sourceGiven ? ' like this' : ''} yet. Fill in Category and Kitchen code or Store code.`,
+          );
+        }
       } else if (!fits.some((fit) => sameSource(fit, source as MenuSource))) {
         errors.push(
           `${item.itemName} is mapped more than one way here; fill in Category and Kitchen code or Store code`,
@@ -483,6 +490,32 @@ export class RestaurantMenusImportService {
   }
 
   private async write(plan: MenuImportPlan, tx: Prisma.TransactionClient, context: ActorContext) {
+    // A row selling an item from somewhere it is not mapped yet maps it, as the menu form does.
+    const sources = [
+      ...plan.creates,
+      ...plan.updates
+        .filter(({ data }) => data.itemId ?? data.kitchenId ?? data.storeId ?? data.categoryId)
+        .map(({ data, existing }) => ({ ...existing, ...data })),
+    ];
+
+    for (const source of sources) {
+      const made = await ensureMapping(tx, source as MenuSource, undefined, context.actorId);
+
+      if (made) {
+        await tx.auditLog.create({
+          data: {
+            action:
+              made.entityName === 'kitchen_items' ? 'KITCHEN_ITEM_CREATE' : 'STORE_ITEM_CREATE',
+            actorId: context.actorId,
+            entityId: made.id,
+            entityName: made.entityName,
+            hospitalId: source.hospitalId,
+            ipAddress: context.ipAddress,
+          },
+        });
+      }
+    }
+
     const codes = await nextSequenceValues(
       tx,
       'restaurant_menu_code_sequence',

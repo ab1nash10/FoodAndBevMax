@@ -177,7 +177,7 @@ test('mapping an item to a kitchen makes it READYMADE; an exact repeat is a conf
   await assert.rejects(service.create(map('thali'), actor), isDuplicate);
 });
 
-test('a kitchen item is Readymade or Live; it can be switched, never to or from a store item', async () => {
+test('a kitchen item is Readymade or Live, switched freely; a store item may be one too', async () => {
   const { items, service } = setup([item('dosa'), item('thali'), item('coke', ItemType.MRP)]);
 
   await service.create({ ...map('dosa'), itemType: ItemType.LIVE }, actor);
@@ -195,12 +195,8 @@ test('a kitchen item is Readymade or Live; it can be switched, never to or from 
     [ItemType.READYMADE, ItemType.LIVE, ItemType.MRP],
   );
 
-  await assert.rejects(
-    service.create({ ...map('coke'), itemType: ItemType.LIVE }, actor),
-    refusedWith(
-      /^coke is an MRP item \(mapped to stores\), so it cannot be mapped to a kitchen\.$/,
-    ),
-  );
+  // A store item may be made in a kitchen too (2026-12-23).
+  await service.create({ ...map('coke'), itemType: ItemType.LIVE }, actor);
   // Past the request check (which allows only these two), the service refuses it as well.
   const store = ItemType.MRP as typeof ItemType.LIVE;
   await assert.rejects(
@@ -213,42 +209,29 @@ test('a kitchen item is Readymade or Live; it can be switched, never to or from 
   assert.equal(items[1]?.itemType, null);
 });
 
-test('a Readymade item is made only in the Main Kitchen; a Live one in any kitchen', async () => {
+// The user, 2026-12-23: Readymade and Live items may each be made in any kitchen.
+test('a Readymade or a Live item is made in any kitchen, the counter kitchen too', async () => {
   const { items, mappings, service } = setup([item('samosa'), item('dosa')]);
-  const notMain = refusedWith(/^A Readymade item is made in the Main Kitchen\./);
 
-  await assert.rejects(service.create(map('samosa', 'k4'), actor), notMain);
-  await assert.rejects(
-    service.create({ ...map('samosa', 'k4'), itemType: ItemType.READYMADE }, actor),
-    notMain,
-  );
-  assert.equal(mappings.length, 0);
+  await service.create({ ...map('samosa', 'k4'), itemType: ItemType.READYMADE }, actor);
+  await service.create({ ...map('dosa', 'k1'), itemType: ItemType.LIVE }, actor);
 
-  await service.create({ ...map('dosa', 'k4'), itemType: ItemType.LIVE }, actor);
-  await service.create(map('samosa', 'k1'), actor);
-
-  // Neither a Live item in the counter kitchen made Readymade, nor a Readymade one moved there.
-  await assert.rejects(service.update('map-1', { itemType: ItemType.READYMADE }, actor), notMain);
-  await assert.rejects(service.update('map-2', { kitchenId: 'k4' }, actor), notMain);
+  // Either may move to another kitchen, or change type where it is.
+  await service.update('map-2', { kitchenId: 'k4' }, actor);
+  await service.update('map-1', { itemType: ItemType.LIVE }, actor);
   assert.deepEqual(
-    [items[0]?.itemType, items[1]?.itemType, mappings[1]?.kitchenId],
-    [ItemType.READYMADE, ItemType.LIVE, 'k1'],
+    [items[0]?.itemType, items[1]?.itemType, mappings.map((row) => row.kitchenId)],
+    [ItemType.LIVE, ItemType.LIVE, ['k4', 'k4']],
   );
 });
 
-test('a store item, an inactive item or an inactive kitchen cannot be mapped', async () => {
+test('an inactive item or an inactive kitchen cannot be mapped', async () => {
   const { service } = setup([
     item('thali'),
     item('coke', ItemType.MRP),
     { ...item('old'), isActive: false },
   ]);
 
-  await assert.rejects(
-    service.create(map('coke'), actor),
-    refusedWith(
-      /^coke is an MRP item \(mapped to stores\), so it cannot be mapped to a kitchen\.$/,
-    ),
-  );
   await assert.rejects(
     service.create(map('old'), actor),
     refusedWith(/^This item is inactive and cannot be used\.$/),
@@ -512,14 +495,14 @@ test('swapping the item classifies the new one and releases the old one if unuse
   );
 });
 
-test('a mapping cannot be swapped to a store item, and stays as it was', async () => {
+test('a mapping may be swapped to a store item, which then is made in the kitchen too', async () => {
   const { items, mappings, service } = setup([item('thali'), item('coke', ItemType.MRP)]);
   await service.create(map('thali'), actor);
 
-  await assert.rejects(service.update('map-1', { itemId: 'coke' }, actor), refusedWith(/MRP/));
+  await service.update('map-1', { itemId: 'coke' }, actor);
 
-  assert.equal(mappings[0]?.itemId, 'thali');
-  assert.equal(items[0]?.itemType, ItemType.READYMADE);
+  assert.equal(mappings[0]?.itemId, 'coke');
+  assert.equal(items[1]?.itemType, ItemType.READYMADE);
 });
 
 test('switching a mapping on or off is a status change; anything else is an update', async () => {

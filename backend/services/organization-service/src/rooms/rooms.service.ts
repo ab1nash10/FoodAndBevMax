@@ -17,6 +17,7 @@ const roomSelect = {
     select: { displayName: true, hospitalCode: true, hospitalName: true, id: true, isActive: true },
   },
   hospitalId: true,
+  bedId: true,
   id: true,
   isActive: true,
   // A table's restaurant; whether it takes table orders tells the portal if the QR works yet.
@@ -59,6 +60,7 @@ export class RoomsService {
             OR: [
               { roomCode: { contains: query.search, mode: 'insensitive' } },
               { roomName: { contains: query.search, mode: 'insensitive' } },
+              { bedId: { contains: query.search, mode: 'insensitive' } },
               { hospital: { hospitalName: { contains: query.search, mode: 'insensitive' } } },
               {
                 restaurant: { restaurantName: { contains: query.search, mode: 'insensitive' } },
@@ -109,7 +111,16 @@ export class RoomsService {
           throw new BadRequestException('Restaurant not found at this location or inactive');
         }
       }
-      await this.assertUniqueName(tx, dto.hospitalId, dto.restaurantId ?? null, dto.roomName);
+      // A table has no beds.
+      const bedId = dto.restaurantId ? null : (dto.bedId ?? null);
+
+      await this.assertUniqueName(
+        tx,
+        dto.hospitalId,
+        dto.restaurantId ?? null,
+        dto.roomName,
+        bedId,
+      );
 
       const [sequence] = dto.restaurantId
         ? await tx.$queryRaw<Array<{ next: bigint }>>`
@@ -123,6 +134,7 @@ export class RoomsService {
           isActive: dto.isActive ?? true,
           restaurantId: dto.restaurantId ?? null,
           roomCode: `${dto.restaurantId ? 'T' : 'R'}-${String(sequence!.next).padStart(6, '0')}`,
+          bedId,
           roomName: dto.roomName,
           updatedBy: context.actorId,
         },
@@ -150,12 +162,19 @@ export class RoomsService {
     return this.prisma.$transaction(async (tx) => {
       const existing = await this.find(id, tx);
 
-      if (dto.roomName !== undefined)
+      const bedId = existing.restaurantId
+        ? null
+        : dto.bedId === undefined
+          ? existing.bedId
+          : dto.bedId;
+
+      if (dto.roomName !== undefined || dto.bedId !== undefined)
         await this.assertUniqueName(
           tx,
           existing.hospitalId,
           existing.restaurantId,
-          dto.roomName,
+          dto.roomName ?? existing.roomName,
+          bedId,
           id,
         );
       if (dto.isActive && !existing.isActive && !existing.hospital.isActive) {
@@ -163,7 +182,7 @@ export class RoomsService {
       }
 
       const room = await tx.room.update({
-        data: { isActive: dto.isActive, roomName: dto.roomName, updatedBy: context.actorId },
+        data: { bedId, isActive: dto.isActive, roomName: dto.roomName, updatedBy: context.actorId },
         select: roomSelect,
         where: { id },
       });
@@ -201,14 +220,16 @@ export class RoomsService {
   }
 
   /**
-   * Two rooms at one location may not share a name, nor two tables at one restaurant: the QR,
-   * the steward and the waiter go by it. A table and a bed may (they are never confused).
+   * Two rooms at one location may not share a room no. and bed ID, nor two tables at one
+   * restaurant a name: the QR, the steward and the waiter go by it. A table and a bed may (they are
+   * never confused). Beds A and B of one room are two.
    */
   private async assertUniqueName(
     tx: Client,
     hospitalId: string,
     restaurantId: string | null,
     roomName: string,
+    bedId: string | null,
     excludeId?: string,
   ) {
     const clash = await tx.room.findFirst({
@@ -218,13 +239,14 @@ export class RoomsService {
         hospitalId,
         restaurantId,
         roomName: { equals: roomName, mode: 'insensitive' },
+        bedId: bedId ? { equals: bedId, mode: 'insensitive' } : null,
         ...(excludeId ? { id: { not: excludeId } } : {}),
       },
     });
 
     if (clash) {
       throw new ConflictException(
-        `${roomName} already exists at this ${restaurantId ? 'restaurant' : 'location'} (${clash.roomCode}).`,
+        `${roomName}${bedId ? ` · Bed ${bedId}` : ''} already exists at this ${restaurantId ? 'restaurant' : 'location'} (${clash.roomCode}).`,
       );
     }
   }

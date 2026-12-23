@@ -128,7 +128,7 @@ export function indiaTime(value: string): Date {
 }
 
 /** The role whose holders hear about a return the Main Store could not cover. */
-const F_AND_B_ADMIN = 'F&B Admin';
+const STORE_SUPERVISOR = 'Store Supervisor';
 
 /** How often every waiting reverse runs again, in case its batch's arrival signal was lost. */
 const CATCH_UP_EVERY_MS = 5 * 60_000;
@@ -137,7 +137,7 @@ const CATCH_UP_EVERY_MS = 5 * 60_000;
  * GRNs from the ERP. The store person checks the goods in the ERP, so a GRN moves AAHAR's stock
  * the moment it arrives: goods in (flag 0) go into the location's Main Store; a reverse (flag 1)
  * takes what the store holds of the batch, and the rest is owed: the GRN waits, PENDING, the ERP
- * is told the shortfall and the location's F&B Admins are emailed. A waiting reverse runs again
+ * is told the shortfall and the location's Store Supervisors are emailed. A waiting reverse runs again
  * whenever its batch reaches the store, when the store runs it, or when its automatic rerun is
  * resumed; a store admin can close it with a reason. A GRN AAHAR cannot take is refused and kept
  * for the store team (ERP GRN errors).
@@ -416,7 +416,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
   }
 
   /**
-   * Emails the location's F&B Admins (the role by that name, at this location or over all of
+   * Emails the location's Store Supervisors (the role by that name, at this location or over all of
    * them) when a return could not be covered in full: each batch, how much is still owed to the
    * vendor, and which restaurant or counter holds it. Best effort: the GRN is saved either way.
    */
@@ -424,7 +424,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
     const { grnNumber, hospital, hospitalId, transactionNumber } = rows[0]!;
 
     try {
-      const admin = { equals: F_AND_B_ADMIN, mode: 'insensitive' as const };
+      const role = { equals: STORE_SUPERVISOR, mode: 'insensitive' as const };
       const [holders, people] = await Promise.all([
         this.holdersOf(hospitalId, rows),
         this.prisma.user.findMany({
@@ -438,7 +438,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
                     roles: {
                       some: {
                         deletedAt: null,
-                        role: { locationScope: LocationScope.ALL, name: admin },
+                        role: { locationScope: LocationScope.ALL, name: role },
                       },
                     },
                   },
@@ -450,7 +450,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
             roles: {
               some: {
                 deletedAt: null,
-                role: { deletedAt: null, name: admin, status: RecordStatus.ACTIVE },
+                role: { deletedAt: null, name: role, status: RecordStatus.ACTIVE },
               },
             },
             status: UserStatus.ACTIVE,
@@ -1531,11 +1531,8 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
     for (const [erpCode, item] of inStore ? found : []) {
       const active = inStore!.get(item.id);
 
-      if (item.itemType && item.itemType !== ItemType.MRP) {
-        problems.push(
-          `Item code ${erpCode} is AAHAR's ${item.itemCode}, a kitchen item: it cannot come in to a store`,
-        );
-      } else if (active === false || (active === undefined && !make)) {
+      // A kitchen item may be stocked in a store too (2026-12-23).
+      if (active === false || (active === undefined && !make)) {
         problems.push(
           `Item code ${erpCode} is not set up as a stock item of store ${store!.storeCode}`,
         );
@@ -1701,7 +1698,7 @@ const HTML_ESCAPES: Record<string, string> = {
 };
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]!);
 
-/** The email the location's F&B Admins get when a return could not be covered in full. */
+/** The email the location's Store Supervisors get when a return could not be covered in full. */
 export function owedReturnEmail(input: {
   batches: OwedBatch[];
   grnNumber: string;

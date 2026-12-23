@@ -15,7 +15,7 @@ import {
 } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { itemsLabel, qty, total } from '../common/audit/audit-summary';
-import { stockItemType } from '../common/item-classification';
+import { transferItemType } from '../transfers/transfers.helpers';
 import { getOrderBy, getPageMeta, getPagination } from '../common/pagination';
 import type { ActorContext } from '../common/request-context';
 import { lockRow } from '../common/row-lock';
@@ -470,13 +470,13 @@ export class TransferAcknowledgementsService {
         actorId: context.actorId,
         batchNumber: line.transferLine.batchNumber,
         businessDate: itemStockBusinessDate(
-          stockItemType(line.transferLine.item),
+          transferItemType(transfer.sourceType, transfer.destinationType),
           transfer.businessDate,
         ),
         expiryDate: line.transferLine.expiryDate,
         hospitalId: transfer.hospitalId,
         itemId: line.transferLine.itemId,
-        itemType: stockItemType(line.transferLine.item),
+        itemType: transferItemType(transfer.sourceType, transfer.destinationType),
         locationId: transfer.destinationId,
         locationType: transfer.destinationType,
         quantity: line.acceptedQty,
@@ -493,7 +493,7 @@ export class TransferAcknowledgementsService {
         expiryDate: line.transferLine.expiryDate,
         hospitalId: transfer.hospitalId,
         itemId: line.transferLine.itemId,
-        itemType: stockItemType(line.transferLine.item),
+        itemType: transferItemType(transfer.sourceType, transfer.destinationType),
         locationId: transfer.destinationId,
         locationType: transfer.destinationType,
         qtyIn: line.acceptedQty,
@@ -530,13 +530,13 @@ export class TransferAcknowledgementsService {
         actorId: context.actorId,
         batchNumber: line.transferLine.batchNumber,
         businessDate: itemStockBusinessDate(
-          stockItemType(line.transferLine.item),
+          transferItemType(transfer.sourceType, transfer.destinationType),
           transfer.businessDate,
         ),
         expiryDate: line.transferLine.expiryDate,
         hospitalId: transfer.hospitalId,
         itemId: line.transferLine.itemId,
-        itemType: stockItemType(line.transferLine.item),
+        itemType: transferItemType(transfer.sourceType, transfer.destinationType),
         locationId: transfer.sourceId,
         locationType: transfer.sourceType,
         quantity: line.rejectedQty,
@@ -553,7 +553,7 @@ export class TransferAcknowledgementsService {
         expiryDate: line.transferLine.expiryDate,
         hospitalId: transfer.hospitalId,
         itemId: line.transferLine.itemId,
-        itemType: stockItemType(line.transferLine.item),
+        itemType: transferItemType(transfer.sourceType, transfer.destinationType),
         locationId: transfer.sourceId,
         locationType: transfer.sourceType,
         qtyIn: line.rejectedQty,

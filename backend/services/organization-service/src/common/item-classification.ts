@@ -4,20 +4,10 @@ import { ItemType, type Prisma } from '@prisma/client';
 /**
  * An item's type comes from where it is mapped: to a store it becomes MRP, to a kitchen
  * READYMADE (made ahead) or LIVE (made to order), as its kitchen mapping says; until its first
- * mapping it has none. Categories are not the item's: each store
+ * mapping it has none. Since 2026-12-23 an item may be both (a store's MRP and a kitchen's
+ * Readymade): it then keeps its kitchen type, and each restaurant menu entry has its own type. Categories are not the item's: each store
  * mapping, kitchen mapping and restaurant menu item has its own (assertUsableCategory).
  */
-
-const typeLabels: Record<ItemType, string> = {
-  LIVE: 'a Live item (mapped to kitchens)',
-  MRP: 'an MRP item (mapped to stores)',
-  READYMADE: 'a Readymade item (mapped to kitchens)',
-};
-const mappedTo: Record<ItemType, string> = {
-  LIVE: 'a kitchen',
-  MRP: 'a store',
-  READYMADE: 'a kitchen',
-};
 
 /** The types a kitchen item can have: made ahead, or made to order. */
 const kitchenTypes: readonly ItemType[] = [ItemType.READYMADE, ItemType.LIVE];
@@ -80,16 +70,12 @@ export async function classifyItem(
     throw new BadRequestException('This item is inactive and cannot be used.');
   }
 
-  // A kitchen item may switch between Readymade and Live; never to or from a store item.
-  const switching = kitchenTypes.includes(as) && kitchenTypes.includes(item.itemType!);
+  // One item may be a store's MRP and a kitchen's Readymade or Live at once (the user,
+  // 2026-12-23): each menu entry and stock row keeps its own type. The item keeps its kitchen
+  // type (what production and kitchens go by); a store mapping only types an untyped item.
+  const keep = as === ItemType.MRP && item.itemType !== null;
 
-  if (item.itemType && item.itemType !== as && !switching) {
-    throw new BadRequestException(
-      `${item.itemName} is ${typeLabels[item.itemType]}, so it cannot be mapped to ${mappedTo[as]}.`,
-    );
-  }
-
-  if (item.itemType !== as) {
+  if (!keep && item.itemType !== as) {
     await tx.item.update({ data: { itemType: as, updatedBy: actorId }, where: { id: item.id } });
   }
 }
@@ -145,4 +131,16 @@ export async function releaseItemTypeIfUnused(
       },
     });
   }
+}
+
+/**
+ * A restaurant menu entry's type (the user, 2026-12-23: one item may be MRP at one restaurant
+ * and Readymade at another): from a store it is MRP; from a kitchen, the item's kitchen type.
+ */
+export function menuItemType(menu: {
+  item: { itemType: ItemType | null };
+  storeId: string | null;
+}): ItemType {
+  if (menu.storeId) return ItemType.MRP;
+  return menu.item.itemType === ItemType.LIVE ? ItemType.LIVE : ItemType.READYMADE;
 }

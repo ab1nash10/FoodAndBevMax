@@ -260,7 +260,7 @@ describe.skipIf(!databaseUrl)(
       );
       await h.rawQuery(
         `INSERT INTO user_roles (id, user_id, role_id, updated_at)
-       SELECT gen_random_uuid(), $1::uuid, id, now() FROM roles WHERE name = 'Restaurant/POS Operator'`,
+       SELECT gen_random_uuid(), $1::uuid, id, now() FROM roles WHERE name = 'POS Operator'`,
         posOperator,
       );
       const receivers = (await h.ok(

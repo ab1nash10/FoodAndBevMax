@@ -24,7 +24,7 @@ function setup({
   configured?: boolean;
   rows?: object[];
   sentBefore?: boolean;
-  /** The day's shifts with bills, and how many a Supervisor approved. */
+  /** The day's shifts with bills, and how many a Super Admin approved. */
   shifts?: { approved: number; total: number };
 } = {}) {
   const saved: Array<Record<string, unknown>> = [];
@@ -90,7 +90,7 @@ test('not set up: nothing is sent and the admin is told why', async () => {
   await assert.rejects(service.send(day, user), ServiceUnavailableException);
 });
 
-test('a day goes to the ERP only once a Supervisor approved every one of its shifts', async () => {
+test('a day goes to the ERP only once a Super Admin approved every one of its shifts', async () => {
   const fetch = vi.fn(() => Promise.resolve(new Response('{"success":true,"returnValue":1}')));
   vi.stubGlobal('fetch', fetch);
   const waiting = setup({ shifts: { approved: 1, total: 3 } });

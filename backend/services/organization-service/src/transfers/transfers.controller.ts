@@ -54,11 +54,13 @@ export class TransfersController {
   async receivers(
     @Query('hospitalId', ParseUUIDPipe) hospitalId: string,
     @Query('destinationType') destinationType?: string,
+    @CurrentUser() user?: JwtRequestUser,
   ) {
     return {
       data: await this.transfers.receivers(
         hospitalId,
         destinationType === 'COUNTER' ? InventoryLocationType.COUNTER : undefined,
+        getActorId(user),
       ),
       message: 'Success',
       success: true,

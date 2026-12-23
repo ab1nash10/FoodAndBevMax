@@ -2,7 +2,12 @@ import { strict as assert } from 'node:assert';
 import { BadRequestException } from '@nestjs/common';
 import { ItemType } from '@prisma/client';
 import { test } from 'vitest';
-import { assertUsableCategory, classifyItem, releaseItemTypeIfUnused } from './item-classification';
+import {
+  assertUsableCategory,
+  classifyItem,
+  menuItemType,
+  releaseItemTypeIfUnused,
+} from './item-classification';
 
 interface FakeItem {
   categoryId: string | null;
@@ -74,14 +79,14 @@ test('a mapping gives an unmapped item its type; more mappings of that kind are 
   await assert.doesNotReject(classifyItem(fakeTx(items), 'samosa', ItemType.MRP, 'u'));
 });
 
-test('an item of the other type is refused', async () => {
-  await assert.rejects(
-    classifyItem(fakeTx([item({ itemType: ItemType.MRP })]), 'samosa', ItemType.READYMADE, 'u'),
-    (error: unknown) =>
-      error instanceof BadRequestException &&
-      error.message ===
-        'Samosa is an MRP item (mapped to stores), so it cannot be mapped to a kitchen.',
-  );
+// The user, 2026-12-23: one item may be a store's MRP and a kitchen's Readymade (or Live) at once.
+// The item keeps its kitchen type; a store mapping never takes it away.
+test('an item may be mapped to stores and kitchens alike; it keeps its kitchen type', async () => {
+  const items = [item({ itemType: ItemType.MRP })];
+  await classifyItem(fakeTx(items), 'samosa', ItemType.READYMADE, 'u');
+  assert.equal(items[0]?.itemType, ItemType.READYMADE);
+  await classifyItem(fakeTx(items), 'samosa', ItemType.MRP, 'u');
+  assert.equal(items[0]?.itemType, ItemType.READYMADE);
 });
 
 test('a mapping may only use an existing, active category', async () => {
@@ -101,4 +106,15 @@ test('removing the last mapping of an unused item clears its type, but not once 
   assert.equal(items[0]?.itemType, ItemType.MRP, 'it came in on an ERP GRN');
   await releaseItemTypeIfUnused(fakeTx(items), 'samosa', ItemType.MRP);
   assert.equal(items[0]?.itemType, null);
+});
+
+test("a menu entry's type: a store's is MRP, a kitchen's the item's kitchen type", () => {
+  const entry = (storeId: string | null, itemType: ItemType | null) => ({
+    item: { itemType },
+    storeId,
+  });
+
+  assert.equal(menuItemType(entry('s1', ItemType.READYMADE)), ItemType.MRP);
+  assert.equal(menuItemType(entry(null, ItemType.READYMADE)), ItemType.READYMADE);
+  assert.equal(menuItemType(entry(null, ItemType.LIVE)), ItemType.LIVE);
 });

@@ -1,6 +1,6 @@
 // The ERP GRN API end to end: the ERP sends a signed GRN as flat rows (its own field names);
 // goods in go into the Main Store at once, a reverse takes what the store holds of the batch (the
-// rest owed until the batch comes back, the F&B Admins emailed), the same grn_No again adds to that
+// rest owed until the batch comes back, the Store Supervisors emailed), the same grn_No again adds to that
 // GRN, a GRN AAHAR cannot take is listed for the store team, and the ERP reads back what moved.
 // Runs only with DATABASE_URL_TEST.
 import { titleCase } from '@aahar/config';
@@ -247,10 +247,10 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     fx.item2Code = item2.itemCode as string;
     await h.ok('POST', '/store-items', { categoryId, itemId: fx.item2Id, storeId: fx.storeId });
 
-    // An F&B Admin of this location: hears about a return the Main Store could not cover.
+    // A Store Supervisor of this location: hears about a return the Main Store could not cover.
     await h.rawQuery(
       `INSERT INTO roles (id, name, location_scope, status, updated_at)
-       VALUES (gen_random_uuid(), 'F&B Admin', 'SINGLE', 'ACTIVE', now()) ON CONFLICT (name) DO NOTHING`,
+       VALUES (gen_random_uuid(), 'Store Supervisor', 'MULTI', 'ACTIVE', now()) ON CONFLICT (name) DO NOTHING`,
     );
     const admin = randomUUID();
     fx.adminId = admin;
@@ -259,7 +259,7 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
        VALUES ($1::uuid, $2, $3, $4, $5, 'ACTIVE', $6::uuid, now())`,
       admin,
       `FA-${run}`,
-      `F&B Admin ${run}`,
+      `Store Supervisor ${run}`,
       fx.adminEmail,
       // Other suites make users the same millisecond: another first digit and a random part.
       `8${String(Date.now() + Math.floor(Math.random() * 1e6)).slice(-9)}`,
@@ -267,7 +267,7 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     );
     await h.rawQuery(
       `INSERT INTO user_roles (id, user_id, role_id, updated_at)
-       SELECT gen_random_uuid(), $1::uuid, id, now() FROM roles WHERE name = 'F&B Admin'`,
+       SELECT gen_random_uuid(), $1::uuid, id, now() FROM roles WHERE name = 'Store Supervisor'`,
       admin,
     );
   }, 60_000);
@@ -1052,7 +1052,7 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     expect([out?.transaction_type, Number(out?.qty_out)]).toEqual(['GRN_RETURN_OUT', 4]);
     // Nothing was refused.
     expect((await h.ok('GET', `/grn-entries/refusals?search=${reverse}`)).items).toEqual([]);
-    // The location's F&B Admins hear of it: what is owed, and where the batch is held.
+    // The location's Store Supervisors hear of it: what is owed, and where the batch is held.
     const told = mails.filter((mail) => mail.subject.includes(reverse));
     expect(told.map(({ subject, to }) => ({ subject, to }))).toEqual([
       {

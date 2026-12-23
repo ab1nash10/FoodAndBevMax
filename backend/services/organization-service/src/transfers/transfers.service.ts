@@ -8,7 +8,6 @@ import {
   TransferStatus,
 } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
-import { stockItemType } from '../common/item-classification';
 import {
   getDocumentOrderBy,
   getPageMeta,
@@ -208,11 +207,11 @@ export class TransfersService {
    * Who can be named to receive stock at a location: its active users (or those with every
    * location) who may acknowledge transfers, through a role or a grant, and are not denied it.
    */
-  async receivers(hospitalId: string, destinationType?: InventoryLocationType) {
+  async receivers(hospitalId: string, destinationType?: InventoryLocationType, selfId?: string) {
     return this.prisma.user.findMany({
       orderBy: { name: 'asc' },
       select: { employeeCode: true, id: true, name: true },
-      where: receiversAt(hospitalId, destinationType),
+      where: receiversAt(hospitalId, destinationType, selfId),
     });
   }
 
@@ -225,7 +224,12 @@ export class TransfersService {
         dto.receiverId &&
         !(await tx.user.findFirst({
           select: { id: true },
-          where: { ...receiversAt(dto.hospitalId, dto.destinationType), id: dto.receiverId },
+          where: {
+            AND: [
+              receiversAt(dto.hospitalId, dto.destinationType, context.actorId),
+              { id: dto.receiverId },
+            ],
+          },
         }))
       ) {
         throw new BadRequestException('Choose an operator of this location who can receive stock');
@@ -366,7 +370,7 @@ export class TransfersService {
             expiryDate: line.expiryDate,
             hospitalId: existing.hospitalId,
             itemId: line.itemId,
-            itemType: stockItemType(line.item),
+            itemType: transferItemType(existing.sourceType, existing.destinationType),
             locationId: existing.sourceId,
             locationType: existing.sourceType,
             qtyIn: 0,
@@ -453,7 +457,7 @@ export class TransfersService {
               expiryDate: line.expiryDate,
               hospitalId: existing.hospitalId,
               itemId: line.itemId,
-              itemType: stockItemType(line.item),
+              itemType,
               locationId: existing.sourceId,
               locationType: existing.sourceType,
               qtyIn: sentQty,
@@ -680,12 +684,6 @@ export class TransfersService {
         throw new BadRequestException(`${lineLabel}: This item is inactive and cannot be used.`);
       }
 
-      if (item.itemType !== expectedItemType) {
-        throw new BadRequestException(
-          `${lineLabel}: ${sourceDisplayName(sourceType)} transfers support only ${expectedItemType} items`,
-        );
-      }
-
       if (byBatch && !batchNumber) {
         throw new BadRequestException(`${lineLabel}: batch number is required`);
       }
@@ -705,7 +703,8 @@ export class TransfersService {
         expiryDate,
         itemId: line.itemId,
         itemName: item.itemName,
-        itemType: item.itemType,
+        // The transfer's type (2026-12-23: one item may be a store's MRP and a kitchen's Readymade).
+        itemType: expectedItemType,
         remarks: optionalText(line.remarks),
         sentQty: line.sentQty,
       };
@@ -813,44 +812,48 @@ async function assertSendable(
 }
 
 /** The operators stock is distributed to at a counter (Inventory -> Distribute stock). */
-export const POS_OPERATOR_ROLE = 'Restaurant/POS Operator';
+export const POS_OPERATOR_ROLE = 'POS Operator';
+
+/** Those who work at a location, or at every one. */
+const reaches = (hospitalId: string): Prisma.UserWhereInput => ({
+  OR: [
+    ...(worksAt(hospitalId).OR ?? []),
+    { roles: { some: { deletedAt: null, role: { deletedAt: null, locationScope: 'ALL' } } } },
+  ],
+});
 
 /**
  * Users who can be named to receive stock at a location (see TransfersService.receivers). At a
- * counter: its location's active POS operators, who receive it on the till.
+ * counter: its location's active POS operators, who receive it on the till, and the person
+ * distributing it (`selfId`) if they may receive counter stock there, so they can name
+ * themselves (the user, 2026-12-23).
  */
 export const receiversAt = (
   hospitalId: string,
   destinationType?: InventoryLocationType,
-): Prisma.UserWhereInput =>
-  destinationType === InventoryLocationType.COUNTER
-    ? {
-        AND: [
-          operatesAt(hospitalId),
-          {
-            roles: {
-              some: {
-                deletedAt: null,
-                role: { deletedAt: null, name: POS_OPERATOR_ROLE, status: 'ACTIVE' },
-              },
-            },
+  selfId?: string,
+): Prisma.UserWhereInput => {
+  if (destinationType !== InventoryLocationType.COUNTER) {
+    return { AND: [reaches(hospitalId), holdsPermission('TRANSFER_ACKNOWLEDGE')] };
+  }
+
+  const operator: Prisma.UserWhereInput = {
+    AND: [
+      operatesAt(hospitalId),
+      {
+        roles: {
+          some: {
+            deletedAt: null,
+            role: { deletedAt: null, name: POS_OPERATOR_ROLE, status: 'ACTIVE' },
           },
-        ],
-        deletedAt: null,
-        status: 'ACTIVE',
-      }
-    : {
-        AND: [
-          {
-            OR: [
-              ...(worksAt(hospitalId).OR ?? []),
-              {
-                roles: {
-                  some: { deletedAt: null, role: { deletedAt: null, locationScope: 'ALL' } },
-                },
-              },
-            ],
-          },
-          holdsPermission('TRANSFER_ACKNOWLEDGE'),
-        ],
-      };
+        },
+      },
+    ],
+  };
+  const self: Prisma.UserWhereInput = {
+    AND: [reaches(hospitalId), holdsPermission('COUNTER_STOCK_RECEIVE')],
+    id: selfId,
+  };
+
+  return { deletedAt: null, OR: selfId ? [operator, self] : [operator], status: 'ACTIVE' };
+};

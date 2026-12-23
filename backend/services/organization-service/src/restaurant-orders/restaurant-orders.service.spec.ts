@@ -724,3 +724,39 @@ test('the kitchen cancels a ready order too (the user, 2026-12-21); the channel 
     ConflictException,
   );
 });
+
+test('picked up: a ready room order with its steward, once', async () => {
+  const ready = setUp({ status: 'READY', stewardId: 'steward-1' });
+  await ready.service.pickedUp('order-1', admin);
+  assert.ok(ready.updates.at(-1)?.pickedUpAt instanceof Date);
+
+  for (const row of [
+    { status: 'PREPARING', stewardId: 'steward-1' },
+    { status: 'READY', stewardId: null },
+    { channel: 'COUNTER', status: 'READY', stewardId: null },
+  ] as const) {
+    await assert.rejects(setUp(row).service.pickedUp('order-1', admin), ConflictException);
+  }
+  // Someone else moved it meanwhile.
+  await assert.rejects(
+    setUp({ status: 'READY', stewardId: 'steward-1' }, 0).service.pickedUp('order-1', admin),
+    ConflictException,
+  );
+});
+
+test('sent back to the kitchen, it has not been picked up', async () => {
+  const sentBack = setUp({ status: 'READY', stewardId: 'steward-1' });
+  await sentBack.service.setStatus('order-1', 'PREPARING', admin);
+  assert.equal(sentBack.updates.at(-1)?.pickedUpAt, null);
+});
+
+test('delayed: the expected-ready time is pushed back, only while still being made', async () => {
+  const cooking = setUp({ status: 'PREPARING' });
+  await cooking.service.delay('order-1', 10, admin);
+  assert.deepEqual(cooking.updates.at(-1)?.delayMinutes, { increment: 10 });
+
+  await assert.rejects(
+    setUp({ status: 'READY' }, 0).service.delay('order-1', 5, admin),
+    ConflictException,
+  );
+});

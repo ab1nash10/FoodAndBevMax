@@ -64,7 +64,7 @@ export class ErpPostingsService {
   ) {}
 
   /**
-   * How many shifts whose money the restaurant's day holds a Supervisor has not approved yet: the
+   * How many shifts whose money the restaurant's day holds a Super Admin has not approved yet: the
    * shifts its bills were made in, and those its Pay later bills' payments were collected in.
    */
   private async unapprovedShifts(day: { businessDate: Date; restaurantId: string }) {

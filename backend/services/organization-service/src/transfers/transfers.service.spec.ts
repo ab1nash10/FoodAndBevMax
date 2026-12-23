@@ -296,16 +296,18 @@ test('a store line names its batch and expiry; a kitchen line names neither', as
     service.create(fromKitchen([{ batchNumber: 'B1', itemId: 'thali', sentQty: 1 }]), sender),
     refusedWith(/^Line 1: READYMADE transfers must not include batch or expiry$/),
   );
+  // The type is the source's (a store sends MRP): a kitchen item from a store still needs a batch.
   await assert.rejects(
     service.create(fromStore([{ itemId: 'thali', sentQty: 1 }]), sender),
-    refusedWith(/^Line 1: store transfers support only MRP items$/),
+    refusedWith(/^Line 1: batch number is required$/),
   );
   await assert.rejects(
     service.create(
       fromKitchen([cokeLine(1, { batchNumber: undefined, expiryDate: undefined })]),
       sender,
     ),
-    refusedWith(/^Line 1: kitchen transfers support only READYMADE items$/),
+    // A kitchen sends what it made: coke was never made there.
+    refusedWith(/Coke/),
   );
   await assert.rejects(
     service.create(fromStore([cokeLine(1, { itemId: 'retired' })]), sender),

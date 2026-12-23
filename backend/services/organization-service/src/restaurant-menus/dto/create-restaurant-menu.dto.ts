@@ -49,6 +49,14 @@ export class CreateRestaurantMenuDto {
   @IsUUID()
   itemId!: string;
 
+  @ApiPropertyOptional({
+    description: 'For a kitchen item: made ahead (READYMADE) or made to order (LIVE).',
+    enum: ['READYMADE', 'LIVE'],
+  })
+  @IsOptional()
+  @IsIn(['READYMADE', 'LIVE'])
+  itemType?: 'LIVE' | 'READYMADE';
+
   @ApiProperty({
     description: "This menu item's category; the item's other menus and mappings keep their own.",
     example: 'd2d2f99b-0d2d-4c94-8c8a-21d4f90c4f80',

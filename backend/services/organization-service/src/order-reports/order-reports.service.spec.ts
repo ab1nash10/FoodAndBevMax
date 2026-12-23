@@ -12,6 +12,12 @@ import type { PrismaService } from '../common/prisma/prisma.service';
 import type { PosService } from '../pos/pos.service';
 import { OrderReportsService } from './order-reports.service';
 
+// The bill's lock is the till's own (pos/shifts): here it just hands the bill back.
+vi.mock('../pos/shifts', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  lockBill: (_tx: unknown, bill: unknown) => Promise.resolve(bill),
+}));
+
 // The location's gateways: Razorpay's refund only (no call leaves the test).
 const gatewayRefund = vi.hoisted(() => vi.fn());
 vi.mock('../pos/online-payment-providers', async (importOriginal) => ({
@@ -275,4 +281,60 @@ test('a rejected refund stays owed, with why, and can be asked for again', async
     approvals().service.rejectRefund('pay-1', 'x', approver),
     (error: unknown) => error instanceof ConflictException,
   );
+});
+
+/** A paid QR order at Placed, then what rejecting it cancels and sends back. */
+function rejecting({ moved = false } = {}) {
+  const cancelLocked = vi.fn(() => Promise.resolve());
+  const found = { id: 'order-1', onlinePayment: { id: 'pay-1' } };
+  const tx = {
+    restaurantOrder: {
+      findFirst: () => Promise.resolve(found),
+      findUniqueOrThrow: () => Promise.resolve({ status: moved ? 'PREPARING' : 'PLACED' }),
+    },
+  };
+  const service = new OrderReportsService(
+    { record: vi.fn() } as unknown as AuditLogService,
+    { cancelLocked } as unknown as PosService,
+    { $transaction: (run: (client: typeof tx) => unknown) => run(tx) } as unknown as PrismaService,
+    {} as ConfigService,
+  );
+  const refund = vi.spyOn(service, 'markRefunded').mockResolvedValue(undefined);
+
+  return { cancelLocked, refund, service };
+}
+
+const cashier = { actorId: 'cashier' };
+
+test('rejecting a QR order cancels its bill and refunds the guest at once', async () => {
+  const { cancelLocked, refund, service } = rejecting();
+
+  assert.deepEqual(await service.rejectQrOrder('order-1', cashier), { refunded: true });
+  assert.equal(cancelLocked.mock.calls.length, 1);
+  assert.deepEqual(refund.mock.calls[0], ['pay-1', cashier, { send: true }]);
+});
+
+test('a refund the gateway refuses is left on Refunds owed, and said', async () => {
+  const { refund, service } = rejecting();
+  refund.mockRejectedValue(new BadGatewayException('Razorpay is not answering.'));
+
+  assert.deepEqual(await service.rejectQrOrder('order-1', cashier), {
+    reason: 'Razorpay is not answering.',
+    refunded: false,
+  });
+});
+
+test('an order the kitchen already has is not rejected, nor refunded', async () => {
+  const { cancelLocked, refund, service } = rejecting({ moved: true });
+
+  await assert.rejects(service.rejectQrOrder('order-1', cashier), ConflictException);
+  assert.equal(cancelLocked.mock.calls.length + refund.mock.calls.length, 0);
+});
+
+test('cancel order & refund takes back one the kitchen already has', async () => {
+  const { cancelLocked, refund, service } = rejecting({ moved: true });
+
+  assert.deepEqual(await service.cancelAndRefund('order-1', cashier), { refunded: true });
+  assert.equal(cancelLocked.mock.calls.length, 1);
+  assert.equal(refund.mock.calls.length, 1);
 });

@@ -954,43 +954,17 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
       ]);
     });
 
-    it('keeps an item to one kind: MRP in stores or ready-made in kitchens', async () => {
-      const mrp = await item('Chips');
-      await storeMap(idOf(mrp));
-      expect(
-        await refused('POST', '/kitchen-items', {
-          categoryId: fx.categoryId,
-          itemId: idOf(mrp),
-          kitchenId: fx.kitchenId,
-        }),
-      ).toEqual([
-        400,
-        `${String(mrp.itemName)} is an MRP item (mapped to stores), so it cannot be mapped to a kitchen.`,
-      ]);
+    // The user, 2026-12-23: one item may be a store's MRP and a kitchen's Readymade at once.
+    it('lets an item be both: MRP in a store and ready-made in a kitchen', async () => {
+      const chips = await item('Chips');
+      expect(await storeMap(idOf(chips))).toMatchObject({ item: { itemType: 'MRP' } });
+      // Made in a kitchen as well: the item takes its kitchen type.
+      expect(await kitchenMap(idOf(chips))).toMatchObject({ item: { itemType: 'READYMADE' } });
 
-      const ready = await item('Dal');
-      const kitchenItem = await kitchenMap(idOf(ready));
-      expect(kitchenItem).toMatchObject({
-        item: { itemType: 'READYMADE' },
-        kitchenId: fx.kitchenId,
-      });
-      expect(
-        await refused('POST', '/store-items', {
-          categoryId: fx.categoryId,
-          itemId: idOf(ready),
-          storeId: fx.storeId,
-        }),
-      ).toEqual([
-        400,
-        `${String(ready.itemName)} is a Readymade item (mapped to kitchens), so it cannot be mapped to a store.`,
-      ]);
-
-      // Removing a mistaken mapping (never stocked) frees the item to be mapped the other way.
-      expect(await h.ok('DELETE', `/kitchen-items/${idOf(kitchenItem)}`)).toEqual({
-        id: idOf(kitchenItem),
-      });
-      expect(await h.ok('GET', `/items/${idOf(ready)}`)).toMatchObject({ itemType: null });
-      expect(await storeMap(idOf(ready))).toMatchObject({ item: { itemType: 'MRP' } });
+      const dal = await item('Dal');
+      await kitchenMap(idOf(dal));
+      // Stocked in a store too: it stays the kitchen's Readymade.
+      expect(await storeMap(idOf(dal))).toMatchObject({ item: { itemType: 'READYMADE' } });
     });
 
     it('creates, reads, lists, updates and deletes a kitchen mapping', async () => {
@@ -1127,6 +1101,7 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
             "type": "string",
           },
           "itemId": "string",
+          "itemType": "string",
           "kitchen": {
             "id": "string",
             "isActive": "boolean",
@@ -1225,11 +1200,10 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
       await h.ok('POST', '/restaurant-menus', menuBody(idOf(it)));
     });
 
-    it('sells only what Item Mapping gives the restaurant’s location, from a kitchen or a store', async () => {
+    it('sells from a kitchen or a store, mapping the item there as it is saved', async () => {
       const cooked = await item('Biryani');
       await kitchenMap(idOf(cooked));
       const packaged = await item('Juice');
-      await storeMap(idOf(packaged));
       const choose =
         'Choose where it comes from: the kitchen that makes it or the store that stocks it.';
 
@@ -1239,41 +1213,31 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
       expect(
         await refused('POST', '/restaurant-menus', menuBody(idOf(cooked), { storeId: fx.storeId })),
       ).toEqual([400, choose]);
-      expect(await refused('POST', '/restaurant-menus', menuBody(idOf(packaged)))).toEqual([
-        400,
-        "This item isn't mapped to that kitchen under this category at this restaurant's location. Pick it from Item Mapping.",
-      ]);
-      expect(
-        await refused(
-          'POST',
-          '/restaurant-menus',
-          menuBody(idOf(cooked), { categoryId: await category('Unmapped') }),
-        ),
-      ).toEqual([
-        400,
-        "This item isn't mapped to that kitchen under this category at this restaurant's location. Pick it from Item Mapping.",
-      ]);
+      // Never mapped: saving the menu item maps it to the store.
       const fromStore = await h.ok(
         'POST',
         '/restaurant-menus',
         menuBody(idOf(packaged), { kitchenId: undefined, storeId: fx.storeId }),
       );
       expect(fromStore).toMatchObject({ kitchenId: null, storeId: fx.storeId });
+      const mapped = await h.ok('GET', `/store-items?itemId=${idOf(packaged)}`);
+      expect((mapped.items as Body[]).map((row) => row.storeId)).toEqual([fx.storeId]);
+      expect(fromStore).toMatchObject({ itemType: 'MRP' });
+      // The same item made in a kitchen too (2026-12-23): each menu entry keeps its own type.
+      const fromKitchen = await h.ok(
+        'POST',
+        '/restaurant-menus',
+        menuBody(idOf(packaged), { categoryId: await category('Elsewhere') }),
+      );
+      expect(fromKitchen).toMatchObject({ itemType: 'READYMADE', kitchenId: fx.kitchenId });
+      expect(await h.ok('GET', `/restaurant-menus/${idOf(fromStore)}`)).toMatchObject({
+        itemType: 'MRP',
+      });
 
-      const fromKitchen = await h.ok('POST', '/restaurant-menus', menuBody(idOf(cooked)));
+      await h.ok('POST', '/restaurant-menus', menuBody(idOf(cooked)));
       expect(await refused('POST', '/restaurant-menus', menuBody(idOf(cooked)))).toEqual([
         409,
         'This item is already on the menu under this category',
-      ]);
-      // Switching an entry to a source the item isn't mapped to is refused too.
-      expect(
-        await refused('PUT', `/restaurant-menus/${idOf(fromKitchen)}`, {
-          kitchenId: null,
-          storeId: fx.storeId,
-        }),
-      ).toEqual([
-        400,
-        "This item isn't mapped to that store under this category at this restaurant's location. Pick it from Item Mapping.",
       ]);
       expect(
         await refused(
@@ -1641,7 +1605,7 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
           {
             action: 'create',
             errors: [
-              `${String(unmapped.itemName)} isn't mapped to a store or kitchen at ${fx.restaurantName}'s location. Map it in Item Mapping first.`,
+              `${String(unmapped.itemName)} isn't on sale at ${fx.restaurantName}'s location yet. Fill in Category and Kitchen code or Store code.`,
             ],
           },
           { action: 'create', errors: ['Restaurant code is required', 'Item code is required'] },

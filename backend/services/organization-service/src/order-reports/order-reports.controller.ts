@@ -37,6 +37,40 @@ export class OrderReportsController {
     return ok(await this.reports.operators(query));
   }
 
+  @Post('orders/:id/reject')
+  @Permissions('ORDER_UPDATE')
+  @ApiOperation({ summary: "Reject a guest's new QR order: cancelled and refunded at once" })
+  @ApiOkResponse({ description: 'Rejected.' })
+  async rejectQrOrder(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return ok(
+      await this.reports.rejectQrOrder(id, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+    );
+  }
+
+  @Post('orders/:id/cancel-refund')
+  @Permissions('ORDER_UPDATE')
+  @ApiOperation({ summary: "Cancel a guest's QR or kiosk order and refund it at once" })
+  @ApiOkResponse({ description: 'Cancelled.' })
+  async cancelAndRefund(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return ok(
+      await this.reports.cancelAndRefund(id, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+    );
+  }
+
   @Get('refunds')
   @Permissions('ORDER_REPORT_VIEW')
   @ApiOperation({

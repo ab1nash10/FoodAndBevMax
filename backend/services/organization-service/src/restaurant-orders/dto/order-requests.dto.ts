@@ -14,6 +14,12 @@ export class UpdateOrderStatusDto {
   status!: OrderStatus;
 }
 
+export class DelayOrderDto {
+  @ApiProperty({ enum: [5, 10, 15] })
+  @IsIn([5, 10, 15])
+  minutes!: number;
+}
+
 export class BoardLinkDto {
   @ApiPropertyOptional({ description: 'Replace the link; the old one stops working.' })
   @IsOptional()

@@ -79,10 +79,14 @@ const kitchenSelect = {
   // A Pay later bill still due goes to its steward with a Pine Labs machine to collect it on.
   collectedAt: true,
   paymentMode: true,
+  pickedUpAt: true,
   stewardId: true,
   stewardMachineId: true,
   undeliveredReason: true,
 } satisfies Prisma.RestaurantOrderSelect;
+
+/** The minutes an order was delayed by; none unless the kitchen asked for longer. */
+const pushedBack = (minutes: number | null | undefined) => minutes ?? 0;
 
 /** A Pay later bill whose payment is still to be taken. */
 const isDue = (bill: { collectedAt: Date | null; paymentMode: PaymentMode | null }) =>
@@ -340,6 +344,8 @@ export class RestaurantOrdersService {
       orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
       select: {
         ...kitchenSelect,
+        delayMinutes: true,
+        grandTotal: true,
         lines: { select: { restaurantMenu: { select: { preparationTimeMinutes: true } } } },
       },
       take: 300,
@@ -348,7 +354,7 @@ export class RestaurantOrdersService {
 
     // When it should be ready (the slowest dish after it was placed), for the card's Delayed.
     return this.withStewardNames(
-      orders.map(({ lines, ...order }) => {
+      orders.map(({ delayMinutes, grandTotal, lines, ...order }) => {
         const minutes = Math.max(
           0,
           ...lines.map((line) => line.restaurantMenu?.preparationTimeMinutes ?? 0),
@@ -356,12 +362,86 @@ export class RestaurantOrdersService {
 
         return {
           ...order,
+          grandTotal: grandTotal == null ? null : toNumber(grandTotal),
           readyBy: minutes
-            ? new Date(order.placedAt.valueOf() + minutes * 60_000).toISOString()
+            ? new Date(
+                order.placedAt.valueOf() + (minutes + pushedBack(delayMinutes)) * 60_000,
+              ).toISOString()
             : null,
         };
       }),
     );
+  }
+
+  /**
+   * A kitchen's board: its dishes on every order not yet handed over, whichever restaurant took
+   * it, each with when it should be ready (its slowest dish here after it was placed).
+   */
+  async kitchenBoard(kitchenId: string) {
+    const kitchen = await this.prisma.kitchen.findFirst({
+      select: { kitchenName: true },
+      where: { deletedAt: null, id: kitchenId },
+    });
+
+    if (!kitchen) throw new NotFoundException('Kitchen not found');
+
+    const ofKitchen = { restaurantMenu: { kitchenId } };
+    // ponytail: only billed orders carry lines, so one pushed by another app (names only) is not
+    // on any kitchen's board; give those a kitchen if such a sender goes live.
+    const orders = await this.prisma.restaurantOrder.findMany({
+      orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
+      select: {
+        delayMinutes: true,
+        id: true,
+        // What was typed when ordering (the user, 2026-12-23): the order's and each dish's.
+        instructions: true,
+        lines: {
+          select: {
+            itemName: true,
+            note: true,
+            quantity: true,
+            restaurantMenu: { select: { preparationTimeMinutes: true } },
+          },
+          where: ofKitchen,
+        },
+        orderNumber: true,
+        placedAt: true,
+        restaurant: { select: { restaurantName: true } },
+        status: true,
+      },
+      take: 300,
+      where: {
+        lines: { some: ofKitchen },
+        // A guest's QR order waits for the POS operator to accept it.
+        NOT: { source: OrderSource.QR, status: OrderStatus.PLACED },
+        placedAt: { gte: activeSince() },
+        status: { in: ACTIVE_STATUSES },
+      },
+    });
+
+    return {
+      kitchenName: kitchen.kitchenName,
+      orders: orders.map(({ delayMinutes, lines, restaurant, ...order }) => {
+        const minutes =
+          Math.max(0, ...lines.map((line) => line.restaurantMenu.preparationTimeMinutes ?? 0)) ||
+          DEFAULT_PREP_MINUTES;
+
+        return {
+          ...order,
+          items: lines.map((line) => ({
+            name: line.itemName,
+            ...(line.note ? { note: line.note } : {}),
+            quantity: line.quantity,
+          })),
+          readyBy: new Date(
+            order.placedAt.valueOf() + (minutes + pushedBack(delayMinutes)) * 60_000,
+          ).toISOString(),
+          restaurantName: restaurant.restaurantName,
+        };
+      }),
+      // The screen times its columns by this, so a wrong clock on the kitchen's PC cannot.
+      serverTime: new Date().toISOString(),
+    };
   }
 
   /** Each order with its steward's name (null when it has none). */
@@ -494,6 +574,8 @@ export class RestaurantOrdersService {
     // between is not undone. The kitchen moving it along meanwhile is fine.
     const { count } = await this.prisma.restaurantOrder.updateMany({
       data: {
+        // Whoever takes it now has not picked it up yet.
+        pickedUpAt: null,
         stewardAssignedAt: stewardId ? new Date() : null,
         stewardId,
         stewardMachineId,
@@ -691,6 +773,7 @@ export class RestaurantOrdersService {
     const { count } = await this.prisma.restaurantOrder.updateMany({
       data: {
         stewardAssignedAt: null,
+        pickedUpAt: null,
         stewardId: null,
         undeliveredAt: new Date(),
         undeliveredBy: context.actorId,
@@ -807,7 +890,14 @@ export class RestaurantOrdersService {
         CANCEL: `Cancelled: ${said('reason')}`,
         ORDER_NOT_DELIVERED: `Couldn’t deliver: ${said('undeliveredReason')}`,
         PAYMENT_COLLECT: `Payment collected · ${modeLabels[after('collectedMode') as PaymentMode]}`,
-        STATUS_CHANGE: typeof status === 'string' ? statusText[status] : undefined,
+        STATUS_CHANGE:
+          typeof status === 'string'
+            ? statusText[status]
+            : after('pickedUpAt')
+              ? 'Picked up for delivery'
+              : typeof field(log.newValue, 'delayMinutes') === 'number'
+                ? `Delayed by ${field(log.newValue, 'delayMinutes') as number} min`
+                : undefined,
         // The log keeps only what changed: given to whoever already had it leaves neither.
         STEWARD_ASSIGN: after('stewardId')
           ? `Given to ${steward(after('stewardId'), 'a steward')}`
@@ -887,6 +977,7 @@ export class RestaurantOrdersService {
             : status === OrderStatus.PREPARING
               ? null
               : undefined,
+        pickedUpAt: status === OrderStatus.PREPARING ? null : undefined,
         status,
         // Cancelled, nothing is left to take to the guest: off its steward.
         ...(cancelled
@@ -916,6 +1007,78 @@ export class RestaurantOrdersService {
       ipAddress: context.ipAddress,
       newValue: { status },
       oldValue: { status: order.status },
+    });
+
+    return this.prisma.restaurantOrder.findFirstOrThrow({ select: orderSelect, where: { id } });
+  }
+
+  /** A ready room order leaves the kitchen with its steward: "To be delivered" from now. */
+  async pickedUp(id: string, context: ActorContext) {
+    const order = await this.prisma.restaurantOrder.findFirst({
+      select: { channel: true, status: true, stewardId: true },
+      where: { id },
+    });
+
+    if (!order) throw new NotFoundException('Order not found');
+
+    const refused = new ConflictException(
+      'Only a ready room order with a steward can be picked up. Refresh and try again.',
+    );
+
+    if (
+      order.channel !== OrderChannel.ROOM ||
+      order.status !== OrderStatus.READY ||
+      !order.stewardId
+    ) {
+      throw refused;
+    }
+
+    const pickedUpAt = new Date();
+    const { count } = await this.prisma.restaurantOrder.updateMany({
+      data: { pickedUpAt, updatedBy: context.actorId },
+      // Only as just read, and once: two screens tapping at once record one pickup.
+      where: { id, pickedUpAt: null, status: OrderStatus.READY, stewardId: order.stewardId },
+    });
+
+    if (count === 0) throw refused;
+
+    await this.auditLog.record({
+      action: 'STATUS_CHANGE',
+      actorId: context.actorId,
+      entityId: id,
+      entityName: 'restaurant_orders',
+      ipAddress: context.ipAddress,
+      newValue: { pickedUpAt },
+    });
+
+    return this.prisma.restaurantOrder.findFirstOrThrow({ select: orderSelect, where: { id } });
+  }
+
+  /** The kitchen needs longer: the expected-ready time moves back, on every screen. */
+  async delay(id: string, minutes: number, context: ActorContext) {
+    const found = await this.prisma.restaurantOrder.findFirst({
+      select: { id: true },
+      where: { id },
+    });
+
+    if (!found) throw new NotFoundException('Order not found');
+
+    const { count } = await this.prisma.restaurantOrder.updateMany({
+      data: { delayMinutes: { increment: minutes }, updatedBy: context.actorId },
+      where: { id, status: { in: [OrderStatus.PLACED, OrderStatus.PREPARING] } },
+    });
+
+    if (count === 0) {
+      throw new ConflictException('Only an order still being made can be delayed.');
+    }
+
+    await this.auditLog.record({
+      action: 'STATUS_CHANGE',
+      actorId: context.actorId,
+      entityId: id,
+      entityName: 'restaurant_orders',
+      ipAddress: context.ipAddress,
+      newValue: { delayMinutes: minutes },
     });
 
     return this.prisma.restaurantOrder.findFirstOrThrow({ select: orderSelect, where: { id } });
@@ -986,6 +1149,7 @@ export class RestaurantOrdersService {
           items: true,
           orderNumber: true,
           placedAt: true,
+          delayMinutes: true,
           prepMinutes: true,
           readyAt: true,
           serviceType: true,
@@ -1017,7 +1181,9 @@ export class RestaurantOrdersService {
           ? { readyAt: (order.readyAt ?? order.placedAt).toISOString(), status: 'READY' as const }
           : {
               estimatedReadyAt: new Date(
-                order.placedAt.getTime() + (order.prepMinutes ?? DEFAULT_PREP_MINUTES) * 60_000,
+                order.placedAt.getTime() +
+                  ((order.prepMinutes ?? DEFAULT_PREP_MINUTES) + pushedBack(order.delayMinutes)) *
+                    60_000,
               ).toISOString(),
               status: 'PREPARING' as const,
             }),

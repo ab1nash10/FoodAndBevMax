@@ -4,9 +4,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { MenuServeAt, Prisma } from '@prisma/client';
+import { ItemType, MenuServeAt, Prisma } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
-import { assertUsableCategory } from '../common/item-classification';
+import { assertUsableCategory, menuItemType } from '../common/item-classification';
 import { formatMasterCode, getNextSequenceNumber } from '../common/master-code-generator';
 import { getOrderBy, getPageMeta, getPagination } from '../common/pagination';
 import { handlePrismaError } from '../common/prisma-errors';
@@ -22,6 +22,7 @@ import {
   RestaurantMenuWithRelations,
   type MenuSource,
 } from './restaurant-menus.repository';
+import { ensureMapping } from './ensure-mapping';
 import { toNumber } from '../common/values';
 
 type RestaurantMenuClient = Prisma.TransactionClient;
@@ -119,7 +120,12 @@ export class RestaurantMenusService {
       ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
       ...(query.isAvailable !== undefined ? { isAvailable: query.isAvailable } : {}),
       ...(query.itemId ? { itemId: query.itemId } : {}),
-      ...(query.itemType ? { item: { itemType: query.itemType } } : {}),
+      // By the entry's own type: a store's are MRP, a kitchen's the item's kitchen type.
+      ...(query.itemType === ItemType.MRP
+        ? { storeId: { not: null } }
+        : query.itemType
+          ? { item: { itemType: query.itemType }, kitchenId: { not: null } }
+          : {}),
       ...(query.restaurantId ? { restaurantId: query.restaurantId } : {}),
       ...(query.search
         ? {
@@ -171,6 +177,8 @@ export class RestaurantMenusService {
             kitchenId: dto.kitchenId ?? null,
             storeId: dto.storeId ?? null,
           },
+          dto.itemType,
+          context,
           tx,
         );
         await this.assertUniqueMapping(
@@ -284,7 +292,8 @@ export class RestaurantMenusService {
           nextKitchenId !== existing.kitchenId ||
           nextStoreId !== existing.storeId ||
           nextCategoryId !== existing.categoryId ||
-          nextRestaurantId !== existing.restaurantId
+          nextRestaurantId !== existing.restaurantId ||
+          dto.itemType !== undefined
         ) {
           await this.assertFromMapping(
             {
@@ -297,6 +306,8 @@ export class RestaurantMenusService {
               kitchenId: nextKitchenId,
               storeId: nextStoreId,
             },
+            dto.itemType,
+            context,
             tx,
           );
         }
@@ -465,19 +476,44 @@ export class RestaurantMenusService {
   }
 
   /**
-   * A menu item sells one of the location's mappings: the item, under its category, from the
-   * kitchen that makes it or the store that stocks it (exactly one of the two).
+   * A menu item sells the item from the kitchen that makes it or the store that stocks it
+   * (exactly one of the two); the mapping behind it is made here if it is not there yet.
    */
-  private async assertFromMapping(menu: MenuSource, client: RestaurantMenuClient): Promise<void> {
+  private async assertFromMapping(
+    menu: MenuSource,
+    itemType: ItemType | undefined,
+    context: ActorContext,
+    client: RestaurantMenuClient,
+  ): Promise<void> {
     if (Boolean(menu.kitchenId) === Boolean(menu.storeId)) {
       throw new BadRequestException(
         'Choose where it comes from: the kitchen that makes it or the store that stocks it.',
       );
     }
 
-    if (!(await this.restaurantMenus.matchesMapping(menu, client))) {
-      throw new BadRequestException(
-        `This item isn't mapped to that ${menu.kitchenId ? 'kitchen' : 'store'} under this category at this restaurant's location. Pick it from Item Mapping.`,
+    if (itemType === undefined && (await this.restaurantMenus.matchesMapping(menu, client))) {
+      return;
+    }
+
+    const made = await ensureMapping(
+      client,
+      menu,
+      menu.kitchenId ? itemType : undefined,
+      context.actorId,
+    );
+
+    if (made) {
+      await this.auditLog.record(
+        {
+          action: made.entityName === 'kitchen_items' ? 'KITCHEN_ITEM_CREATE' : 'STORE_ITEM_CREATE',
+          actorId: context.actorId,
+          entityId: made.id,
+          entityName: made.entityName,
+          hospitalId: menu.hospitalId,
+          ipAddress: context.ipAddress,
+          newValue: made.value,
+        },
+        client,
       );
     }
   }
@@ -597,7 +633,9 @@ export class RestaurantMenusService {
       category: mapping.category,
       categoryId: mapping.categoryId,
       menuItemCode: mapping.menuItemCode,
-      item: mapping.item,
+      // This entry's type, not the item's alone (2026-12-23): MRP here, Readymade elsewhere.
+      item: { ...mapping.item, itemType: menuItemType(mapping) },
+      itemType: menuItemType(mapping),
       itemId: mapping.itemId,
       kitchen: mapping.kitchen,
       kitchenId: mapping.kitchenId,

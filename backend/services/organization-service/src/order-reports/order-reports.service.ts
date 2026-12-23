@@ -590,6 +590,74 @@ export class OrderReportsService {
     });
   }
 
+  /**
+   * The POS operator rejects a guest's QR order the kitchen does not have yet (the user,
+   * 2026-12-23): cancelled and refunded at once.
+   */
+  rejectQrOrder(id: string, context: ActorContext) {
+    return this.takeBack(id, context, {
+      reason: 'Rejected by the POS operator',
+      sources: [OrderSource.QR],
+      statuses: [OrderStatus.PLACED],
+    });
+  }
+
+  /** Cancel order & refund on the order board: a QR or kiosk order not yet handed over. */
+  cancelAndRefund(id: string, context: ActorContext) {
+    return this.takeBack(id, context, {
+      reason: 'Cancelled on the order board',
+      sources: [OrderSource.QR, OrderSource.KIOSK],
+      statuses: [OrderStatus.PLACED, OrderStatus.PREPARING, OrderStatus.READY],
+    });
+  }
+
+  /**
+   * Cancels a guest's own order as the till cancels a bill (stock back), and sends its payment
+   * back without an approver. A refund the gateway refuses stays on Refunds owed.
+   */
+  private async takeBack(
+    id: string,
+    context: ActorContext,
+    {
+      reason,
+      sources,
+      statuses,
+    }: { reason: string; sources: OrderSource[]; statuses: OrderStatus[] },
+  ) {
+    const paymentId = await this.prisma.$transaction(async (tx) => {
+      const found = await tx.restaurantOrder.findFirst({
+        select: { ...countedSelect, onlinePayment: { select: { id: true } } },
+        where: { id, source: { in: sources } },
+      });
+
+      if (!found) throw new NotFoundException('Order not found.');
+
+      const order = await lockBill(tx, found);
+      const { status } = await tx.restaurantOrder.findUniqueOrThrow({
+        select: { status: true },
+        where: { id },
+      });
+
+      // Moved on (or cancelled by the guest) meanwhile: no longer this button's to take back.
+      if (!statuses.includes(status)) {
+        throw new ConflictException('This order was already accepted, delivered or cancelled.');
+      }
+
+      await this.pos.cancelLocked(tx, order, reason, context);
+
+      return found.onlinePayment?.id;
+    });
+
+    if (!paymentId) return { refunded: false };
+
+    try {
+      await this.markRefunded(paymentId, context, { send: true });
+      return { refunded: true };
+    } catch (error) {
+      return { reason: (error as Error).message, refunded: false };
+    }
+  }
+
   /** One bill with its lines, for the invoice: the POS's own, without a till. */
   bill(id: string) {
     return this.pos.detail(id);
@@ -691,7 +759,7 @@ export class OrderReportsService {
       if (!order) throw new NotFoundException('Bill not found.');
 
       // Two admins amending at once: the second sees the first's change. Locked as a cancel is
-      // (pos/shifts lockBill): a Supervisor approving its shift, or its day being closed, at the
+      // (pos/shifts lockBill): a Super Admin approving its shift, or its day being closed, at the
       // same moment either lands first or sees this.
       const counted = await lockBill(tx, order);
       const current = await tx.restaurantOrder.findUniqueOrThrow({
