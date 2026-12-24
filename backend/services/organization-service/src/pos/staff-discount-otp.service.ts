@@ -9,9 +9,9 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../common/prisma/prisma.service';
-import type { SendStaffOtpDto, VerifyStaffOtpDto } from './dto/pos.dto';
+import type { SendApproverOtpDto, SendStaffOtpDto, VerifyStaffOtpDto } from './dto/pos.dto';
 import { PosService } from './pos.service';
-import { codeHash, sha256 } from './staff-discount-confirm';
+import { approverKey, codeHash, sha256 } from './staff-discount-confirm';
 
 const CODE_TTL_MS = 5 * 60_000;
 // Long enough for a guest to pay a UPI or card payment the bill then takes.
@@ -65,6 +65,50 @@ export class StaffDiscountOtpService {
       );
     }
 
+    return this.sendCode(employeeCode, mobile, counter.restaurantId, {
+      tooMany: 'Too many codes today for this employee. Bill without the staff discount.',
+      unavailable: 'Codes cannot be sent right now. Bill without the staff discount.',
+    });
+  }
+
+  /**
+   * A complimentary meal at the till (the old app, 2026-12-23): the approver picked gets a code on
+   * their mobile and reads it out; the till's bill then uses it up (useApproverCode).
+   */
+  async sendApprover(dto: SendApproverOtpDto) {
+    const counter = await this.pos.findCounter(dto.counterId);
+    const approver = (await this.pos.complimentaryApprovers(counter.id)).find(
+      (user) => user.id === dto.approverId,
+    );
+
+    if (!approver) {
+      throw new BadRequestException('Pick an approver from the list.');
+    }
+
+    const { mobile: saved } = await this.prisma.user.findUniqueOrThrow({
+      select: { mobile: true },
+      where: { id: approver.id },
+    });
+    const mobile = saved.replace(/\D/g, '').slice(-10);
+
+    if (mobile.length !== 10) {
+      throw new BadRequestException(
+        `${approver.name} has no mobile number on record: pick another approver.`,
+      );
+    }
+
+    return this.sendCode(approverKey(approver.id), mobile, counter.restaurantId, {
+      tooMany: 'Too many codes today for this approver. Pick another approver.',
+      unavailable: 'Codes cannot be sent right now. Try again in a minute.',
+    });
+  }
+
+  private async sendCode(
+    employeeCode: string,
+    mobile: string,
+    restaurantId: string,
+    messages: { tooMany: string; unavailable: string },
+  ) {
     const now = Date.now();
     const recent = await this.prisma.staffDiscountOtp.findMany({
       select: { createdAt: true },
@@ -78,10 +122,7 @@ export class StaffDiscountOtpService {
       );
     }
     if (recent.length >= MAX_SENDS_PER_DAY) {
-      throw new HttpException(
-        'Too many codes today for this employee. Bill without the staff discount.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+      throw new HttpException(messages.tooMany, HttpStatus.TOO_MANY_REQUESTS);
     }
 
     const canSend = this.sms.isConfigured();
@@ -90,9 +131,7 @@ export class StaffDiscountOtpService {
       this.config.get<string>('NODE_ENV') === 'development';
 
     if (!canSend && !devOtp) {
-      throw new ServiceUnavailableException(
-        'Codes cannot be sent right now. Bill without the staff discount.',
-      );
+      throw new ServiceUnavailableException(messages.unavailable);
     }
 
     const code = canSend ? String(randomInt(0, 1_000_000)).padStart(6, '0') : '000000';
@@ -104,7 +143,7 @@ export class StaffDiscountOtpService {
         employeeCode,
         expiresAt: new Date(now + CODE_TTL_MS),
         id,
-        restaurantId: counter.restaurantId,
+        restaurantId,
       },
     });
 

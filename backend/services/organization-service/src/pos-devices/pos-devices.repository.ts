@@ -296,11 +296,7 @@ export class PosDevicesRepository {
       select: { employeeCode: true, id: true, name: true },
       where: {
         deletedAt: null,
-        OR: [
-          { hospitalId },
-          { assignedHospitals: { some: { deletedAt: null, hospitalId } } },
-          { roles: { some: { deletedAt: null, role: { deletedAt: null, locationScope: 'ALL' } } } },
-        ],
+        OR: [{ hospitalId }, { assignedHospitals: { some: { deletedAt: null, hospitalId } } }],
         status: 'ACTIVE',
       },
     });

@@ -87,7 +87,6 @@ function serviceWith(
     kioskCounterId: 'counter-1',
     location: null,
     restaurantName: 'Cafe',
-    staffDiscountApplicable: true,
   };
   const prisma = {
     restaurant: {
@@ -145,7 +144,6 @@ test('the kiosk menu lists what the counter sells now, featured items marked', a
   assert.deepEqual(shown.payWith, ['UPI']);
   assert.equal(shown.locationName, 'Max Saket');
   assert.equal(shown.restaurantName, 'Cafe');
-  assert.equal(shown.staffDiscount, true);
   // Room-only, unpriced, switched off, another day's and evening items are left out.
   assert.deepEqual(
     shown.items.map((item) => item.id),

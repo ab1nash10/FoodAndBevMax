@@ -41,10 +41,13 @@ export class ListTransfersQueryDto extends StatusCountsQueryDto {
   @IsOptional()
   destinationType?: InventoryLocationType[];
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'One id, or several separated by commas.' })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.split(',') : value,
+  )
   @IsOptional()
-  @IsUUID()
-  destinationId?: string;
+  @IsUUID(undefined, { each: true })
+  destinationId?: string[];
 
   @ApiPropertyOptional({ description: 'Sent to this restaurant, or to one of its counters.' })
   @IsOptional()

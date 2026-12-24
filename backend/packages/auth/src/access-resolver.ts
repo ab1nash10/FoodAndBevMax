@@ -55,6 +55,8 @@ interface AccessRow {
   assignedHospitalIds: string[];
   hospitalId: string | null;
   inheritedCodes: string[];
+  /** An active location not ticked for them. */
+  missingLocation?: boolean;
   overrides: { code: string; granted: boolean }[];
   // A deleted role keeps its user_roles rows, so the query filters on the role too, or its
   // holders kept its location scope and name after the delete.
@@ -189,7 +191,15 @@ export class AccessResolver {
           SELECT json_agg(uh.hospital_id::text)
           FROM user_hospitals uh
           WHERE uh.user_id = u.id AND uh.deleted_at IS NULL
-        ), '[]'::json) AS "assignedHospitalIds"
+        ), '[]'::json) AS "assignedHospitalIds",
+        EXISTS (
+          SELECT 1 FROM hospitals h
+          WHERE h.deleted_at IS NULL AND h.is_active AND h.id IS DISTINCT FROM u.hospital_id
+            AND NOT EXISTS (
+              SELECT 1 FROM user_hospitals uh
+              WHERE uh.user_id = u.id AND uh.hospital_id = h.id AND uh.deleted_at IS NULL
+            )
+        ) AS "missingLocation"
       FROM users u
       WHERE u.id = ${userId}::uuid AND u.deleted_at IS NULL AND u.status = 'ACTIVE'
     `;
@@ -198,7 +208,10 @@ export class AccessResolver {
       return null;
     }
 
-    const locationScope = widestScope(user.roles.map((role) => role.locationScope));
+    // An all-locations role (Super Admin) reaches everywhere only while every location is ticked
+    // for them; with one unticked they are held to their ticked ones (the user, 2026-12-24).
+    const widest = widestScope(user.roles.map((role) => role.locationScope));
+    const locationScope = widest === 'ALL' && user.missingLocation ? 'MULTI' : widest;
     // A user's home hospital counts as an assignment so existing accounts keep working.
     const assigned = new Set(user.assignedHospitalIds);
     if (user.hospitalId) assigned.add(user.hospitalId);

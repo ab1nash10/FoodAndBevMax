@@ -34,7 +34,6 @@ export class KioskService {
             kioskCounterId: true,
             location: { select: { locationName: true } },
             restaurantName: true,
-            staffDiscountApplicable: true,
           },
           where: {
             boardToken: token,
@@ -91,7 +90,6 @@ export class KioskService {
       ...(await this.guestOrders.kioskPayment(restaurant)),
       locationName: restaurant.location?.locationName ?? restaurant.hospital.hospitalName,
       restaurantName: restaurant.restaurantName,
-      staffDiscount: restaurant.staffDiscountApplicable,
       items: menus
         .filter((menu) => isOnSale(menu, now) && left.get(menu.itemId) !== 0)
         .map((menu) => ({

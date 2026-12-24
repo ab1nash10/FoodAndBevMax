@@ -186,6 +186,16 @@ export class TransferAcknowledgementsService {
 
         const lines = this.prepareLines(dto.items, transfer);
         const status = getAcknowledgementStatus(lines);
+
+        // A delivery is taken whole or refused whole (the user, 2026-12-23). Only a return the
+        // store counts in may come up short.
+        if (
+          status === TransferAcknowledgementStatus.ACCEPTED_PARTIAL &&
+          transfer.destinationType !== InventoryLocationType.STORE
+        ) {
+          throw new BadRequestException('Accept the whole transfer or reject the whole transfer');
+        }
+
         const acknowledgement = await this.acknowledgements.create(
           {
             createdBy: context.actorId,

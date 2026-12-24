@@ -910,6 +910,10 @@ model RestaurantOrder {
   instructions        String?
   isComplimentary     Boolean       @default(false) @map("is_complimentary")
   complimentaryReason String?       @map("complimentary_reason")
+  /// STAFF or CUSTOMER: whom a complimentary meal was for (the old app, 2026-12-23).
+  complimentaryFor    String?       @map("complimentary_for")
+  /// Who approved it: the approver billing it, or the one whose code the till typed in.
+  complimentaryApprovedBy String?   @map("complimentary_approved_by") @db.Uuid
   /// Before any discount. Staff discount comes off it, then GST is charged on what is left.
   subtotal            Decimal?      @db.Decimal(12, 2)
   /// The employee type's staff discount when the bill was made, and what it took off.

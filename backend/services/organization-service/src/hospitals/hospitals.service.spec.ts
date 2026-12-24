@@ -42,6 +42,7 @@ function serviceWith(
   const audits: unknown[] = [];
   const listed: unknown[] = [];
   const softDeletedChildrenOf: string[] = [];
+  const assigned: Array<[string, string]> = [];
   const tx = {
     $queryRawUnsafe: (sql: string) => {
       const name = sql.includes('store_code') ? 'store' : 'kitchen';
@@ -76,6 +77,7 @@ function serviceWith(
       const hospital = hospitals.find((h) => h.id === id && !h.deletedAt);
       return hospital ? { ...hospital } : null;
     },
+    assignTo: (userId: string, hospitalId: string) => void assigned.push([userId, hospitalId]),
     findByBillPrefix: (billPrefix: string, excludeId?: string) =>
       hospitals.find((h) => h.billPrefix === billPrefix && live(h, excludeId)) ?? null,
     findByCode: (hospitalCode: string, excludeId?: string) =>
@@ -107,7 +109,7 @@ function serviceWith(
     repository as unknown as HospitalsRepository,
   );
 
-  return { actions, audits, kitchens, listed, service, softDeletedChildrenOf, stores };
+  return { actions, audits, kitchens, listed, service, softDeletedChildrenOf, stores, assigned };
 }
 
 const actor = { actorId: 'user-1', ipAddress: '127.0.0.1' };
@@ -314,4 +316,21 @@ test('a location keeps its own gateway keys; the secrets come back only masked, 
   assert.equal(cleared?.razorpayKeySecret, null);
 
   assert.doesNotMatch(JSON.stringify(audits), /lucknow-(razorpay|payu)-secret/);
+});
+
+test('a new location is ticked for whoever creates it, who reaches only ticked ones', async () => {
+  const { assigned, service } = serviceWith([]);
+  const created = await service.create(lucknow, actor);
+
+  assert.deepEqual(assigned, [[actor.actorId, created.id]]);
+});
+
+test('a Super Admin lists every location to tick, beyond their own', async () => {
+  const { listed, service } = serviceWith([]);
+
+  await hospitalScopeStorage.run({ allowedHospitalIds: ['hospital-a'] }, async () => {
+    await service.list({}, true);
+  });
+
+  assert.equal((listed[0] as { where: { id?: unknown } }).where.id, undefined);
 });

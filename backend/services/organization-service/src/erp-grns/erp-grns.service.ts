@@ -15,7 +15,6 @@ import {
   GrnEntryStatus,
   InventoryLocationType,
   ItemType,
-  LocationScope,
   Prisma,
   RecordStatus,
   StockReferenceType,
@@ -430,21 +429,7 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
         this.prisma.user.findMany({
           select: { email: true },
           where: {
-            AND: [
-              {
-                OR: [
-                  worksAt(hospitalId),
-                  {
-                    roles: {
-                      some: {
-                        deletedAt: null,
-                        role: { locationScope: LocationScope.ALL, name: role },
-                      },
-                    },
-                  },
-                ],
-              },
-            ],
+            AND: [worksAt(hospitalId)],
             deletedAt: null,
             email: { not: null },
             roles: {

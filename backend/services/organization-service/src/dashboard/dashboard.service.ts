@@ -193,7 +193,13 @@ export class DashboardService {
     const [transfers, grns, productions] = await Promise.all([
       totalIf(can('TRANSFER_VIEW', 'KITCHEN_TRANSFER_VIEW'), () =>
         this.transfers.list(
-          plainToInstance(ListTransfersQueryDto, { ...here, status: 'PENDING_ACKNOWLEDGEMENT' }),
+          // What Store -> Transfers lists: sent by the store (the user, 2026-12-23).
+          plainToInstance(ListTransfersQueryDto, {
+            ...here,
+            destinationType: ['RESTAURANT', 'COUNTER'],
+            sourceType: 'STORE',
+            status: 'PENDING_ACKNOWLEDGEMENT',
+          }),
         ),
       ),
       totalIf(can('GRN_VIEW'), () =>

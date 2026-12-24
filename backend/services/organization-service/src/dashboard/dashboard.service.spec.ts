@@ -321,7 +321,13 @@ test('navCounts: each badge is its list asked for a count only, with the same fi
 
   // Built as the list endpoints build their queries (sortOrder left to each list's default).
   const here = { hospitalId: 'h1', limit: 0, page: 1 };
-  assert.deepEqual(calls.transfers, { ...here, status: 'PENDING_ACKNOWLEDGEMENT' });
+  // The Transfers screen lists what the store sent, so its badge counts that alone.
+  assert.deepEqual(calls.transfers, {
+    ...here,
+    destinationType: ['RESTAURANT', 'COUNTER'],
+    sourceType: 'STORE',
+    status: 'PENDING_ACKNOWLEDGEMENT',
+  });
   // ERP GRNs with a return still waiting.
   assert.deepEqual(calls.grns, { ...here, status: 'PENDING' });
   assert.deepEqual(calls.productions, { ...here, status: 'DRAFT' });

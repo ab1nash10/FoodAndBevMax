@@ -104,6 +104,8 @@ describe.skipIf(!databaseUrl)(
     let secret = '';
     let saToken = '';
     let superAdminId = '';
+    /** Counted as having every location ticked, whatever locations other suites add. */
+    const everywhere = new Set<string>();
 
     // Fixtures, all named with `run`.
     let hA = '';
@@ -215,7 +217,8 @@ describe.skipIf(!databaseUrl)(
       process.env.JWT_REFRESH_SECRET ||= 'characterisation-refresh-secret-0123456789';
 
       // Imported here: ConfigModule reads the environment when app.module is first evaluated.
-      const { configureSecurityBaseline, getSharedRedis } = await import('@aahar/auth');
+      const { AccessResolver, configureSecurityBaseline, getSharedRedis } =
+        await import('@aahar/auth');
       // REDIS_URL cannot be a space (the env schema refuses it) and the .env value would replace
       // '': settle the shared client as "none" now, so the throttle counters stay in memory.
       expect(getSharedRedis()).toBeNull();
@@ -310,9 +313,22 @@ describe.skipIf(!databaseUrl)(
       const staff = await dbUser({ hospitalIds: [hA], label: 'staff', roleId: staffRoleId });
       staffId = staff.id;
       staffToken = signFor(staff);
-      platformToken = signFor(
-        await dbUser({ hospitalIds: [hA], label: 'platform', roleId: platformRoleId }),
-      );
+      const platform = await dbUser({
+        hospitalIds: [hA],
+        label: 'platform',
+        roleId: platformRoleId,
+      });
+      platformToken = signFor(platform);
+
+      everywhere.add(superAdminId).add(platform.id);
+      const resolver = nest.get(AccessResolver);
+      const resolve = resolver.resolve.bind(resolver);
+      resolver.resolve = async (id) => {
+        const access = await resolve(id);
+        return access && everywhere.has(id)
+          ? { ...access, allowedHospitalIds: null, locationScope: 'ALL' }
+          : access;
+      };
     }, 60_000);
 
     afterAll(async () => {
@@ -416,7 +432,7 @@ describe.skipIf(!databaseUrl)(
           ],
           [
             { hospitalIds: [], roleIds: [globalRoleId] },
-            `Choose a default location for the Int Global ${run} role`,
+            `The Int Global ${run} role requires at least one assigned location`,
           ],
         ];
         for (const [overrides, message] of rules) {
@@ -457,11 +473,15 @@ describe.skipIf(!databaseUrl)(
         const multi = await apiUser({ hospitalIds: [hB, hA], roleIds: [multiRoleId] });
         expect(multi.defaultLocationId).toBe(hB);
         expect((multi.hospitals as Body[]).map(({ id }) => id).sort()).toEqual([hA, hB].sort());
-        // An ALL role still starts somewhere.
+        // An ALL role reaches, and is listed at, only the locations ticked (2026-12-24).
         const global = await apiUser({ roleIds: [globalRoleId] });
-        // Working everywhere, they are listed at every location.
-        const listedAtB = await ok('GET', `/users?search=${run}&limit=100&hospitalId=${hB}`);
-        expect((listedAtB.items as Body[]).map(({ id }) => id)).toContain(global.id);
+        const listedAt = async (hospitalId: string) =>
+          (
+            (await ok('GET', `/users?search=${run}&limit=100&hospitalId=${hospitalId}`))
+              .items as Body[]
+          ).map(({ id }) => id);
+        expect(await listedAt(hA)).toContain(global.id);
+        expect(await listedAt(hB)).not.toContain(global.id);
         expect([global.locationScope, global.defaultLocationId]).toEqual(['ALL', hA]);
       });
 
@@ -1052,6 +1072,7 @@ describe.skipIf(!databaseUrl)(
           },
         });
         const power = await dbUser({ hospitalIds: [hA], label: 'power', roleId: powerRole.id });
+        everywhere.add(power.id);
         const powerToken = signFor(power);
 
         const paths: Array<[string, string, Body | undefined]> = [
@@ -1136,6 +1157,23 @@ describe.skipIf(!databaseUrl)(
           409,
           'The Super Admin role cannot be deleted',
         ]);
+      });
+
+      it('a Super Admin reaches only ticked locations, but may tick any (2026-12-24)', async () => {
+        const limited = await dbUser({ hospitalIds: [hA], label: 'limited', roleId: saRoleId });
+        const token = signFor(limited);
+        const access = await ok('GET', '/users/me/access', undefined, token);
+        expect(access).toMatchObject({ locationScope: 'MULTI', locations: [{ id: hA }] });
+
+        // Someone at a location that is not theirs, then themselves (which ends their session).
+        const tickBoth = (userId: string) =>
+          ok('POST', '/users/locations', { hospitalIds: [hA, hB], userIds: [userId] }, token);
+        const other = await apiUser({ hospitalIds: [hB], roleIds: [multiRoleId] });
+        for (const id of [String(other.id), limited.id]) {
+          await tickBoth(id);
+          const saved = await ok('GET', `/users/${id}`);
+          expect((saved.hospitals as Body[]).map((at) => at.id).sort()).toEqual([hA, hB].sort());
+        }
       });
 
       it('a Super Admin may revoke Super Admin and grant it to another user', async () => {

@@ -45,7 +45,6 @@ const counter = {
     // Takes room orders (In-room dining on).
     inRoomDiningEnabled: true,
     restaurantName: 'Cafe',
-    staffDiscountApplicable: true,
   },
   restaurantId: 'restaurant-1',
 };
@@ -141,7 +140,8 @@ function serviceWith(
     shiftEndedWhileBilling?: boolean;
     /** Another till's sale, landing between this bill reading the stock and taking it. */
     soldElsewhere?: (balances: Balance[]) => void;
-    staffDiscountApplicable?: boolean;
+    /** The restaurant has no live Employee Discount rule. */
+    noDiscountRules?: boolean;
     upiId?: string;
   } = {},
 ) {
@@ -164,7 +164,12 @@ function serviceWith(
   let sequenceYear: number | null = 2026;
   const closes = options.dayClosed ? [{ businessDate: day('2026-10-22'), id: 'close-1' }] : [];
   const employees = options.employees ?? [
-    { eligibleForDiscount: true, employeeCode: 'E100', employmentType: 'ON_ROLL' },
+    {
+      department: 'Information Technology',
+      eligibleForDiscount: true,
+      employeeCode: 'E100',
+      employmentType: 'ON_ROLL',
+    },
   ];
 
   const prisma = {
@@ -232,17 +237,20 @@ function serviceWith(
         })),
     },
     employeeDiscount: {
-      findMany: () => [
-        {
-          daysOfWeek: [],
-          discountPercent: decimal(10),
-          employmentType: null,
-          endTime: null,
-          id: 'rule-1',
-          name: 'Staff 10%',
-          startTime: null,
-        },
-      ],
+      findMany: () =>
+        options.noDiscountRules
+          ? []
+          : [
+              {
+                daysOfWeek: [],
+                discountPercent: decimal(10),
+                employmentType: null,
+                endTime: null,
+                id: 'rule-1',
+                name: 'Staff 10%',
+                startTime: null,
+              },
+            ],
     },
     hospital: {
       // The counter's location picked Razorpay, with its own keys.
@@ -298,11 +306,6 @@ function serviceWith(
         if (payment && order) order.onlinePayment = { provider: payment.provider };
         return { count: payment ? 1 : 0 };
       },
-    },
-    restaurant: {
-      findUniqueOrThrow: () => ({
-        staffDiscountApplicable: options.staffDiscountApplicable ?? true,
-      }),
     },
     restaurantMenu: {
       findMany: ({ where }: { where: { id: { in: string[] } } }) =>
@@ -744,7 +747,7 @@ test('no discount for an ineligible employee or at a restaurant that gives none'
     {
       employees: [{ eligibleForDiscount: false, employeeCode: 'E100', employmentType: 'ON_ROLL' }],
     },
-    { staffDiscountApplicable: false },
+    { noDiscountRules: true },
   ]) {
     const made = await serviceWith(options).service.createOrder(
       bill({ employeeCode: 'E100' }),
@@ -909,10 +912,18 @@ test('a Readymade item sells only from counter stock, at the till and for a gues
 
   await assert.rejects(service.quoteBill(atCounter, roll, { guest: true }), soldOut);
   await assert.rejects(
-    service.createOrder(bill({ clientOrderId: 'qr-1', lines: roll.lines, paymentMode: 'UPI' }), {
-      actorId: undefined,
-      permissions: ['POS_COUNTER_ORDER'],
-    }),
+    service.createOrder(
+      bill({
+        clientOrderId: 'qr-1',
+        lines: roll.lines,
+        paymentMode: 'UPI',
+        paymentReference: 'T1',
+      }),
+      {
+        actorId: undefined,
+        permissions: ['POS_COUNTER_ORDER'],
+      },
+    ),
     noStock,
   );
 });
@@ -1136,56 +1147,36 @@ test('where the till takes UPI or cards through a provider, a typed reference is
     pinelabMerchantStorePosCode: '1221258437',
     pinelabSecurityToken: 'token-1',
   };
-  const typed = (mode: 'CARD' | 'OTHER' | 'UPI') =>
-    bill({ clientOrderId: `typed-${mode}`, paymentMode: mode, paymentReference: 'REF-1' });
-
-  // UPI with Razorpay set up and no own UPI ID: the till only offers Razorpay's QR.
-  await assert.rejects(
-    serviceWith({ config: razorpay }).service.createOrder(typed('UPI'), cashier),
-    (error: unknown) =>
-      error instanceof BadRequestException && /Take UPI on the till’s QR/.test(error.message),
-  );
-  // The restaurant's own UPI QR has no provider to ask: typed in, as before.
-  const ownQr = await serviceWith({ config: razorpay, upiId: 'cafe@upi' }).service.createOrder(
-    typed('UPI'),
-    cashier,
-  );
-  assert.deepEqual([ownQr.paymentMode, ownQr.paymentReference], ['UPI', 'REF-1']);
-  // A counter with a Pine Labs machine takes cards on it.
-  await assert.rejects(
-    serviceWith({ config: plutus, machines: [machine] }).service.createOrder(
-      typed('CARD'),
-      cashier,
-    ),
-    (error: unknown) => error instanceof BadRequestException && /card machine/.test(error.message),
-  );
-  // A machine missing its Pine Labs details is not offered, so cards stay typed in.
-  for (const machines of [[], [{ ...machine, pinelabSecurityToken: ' ' }]]) {
-    const card = await serviceWith({ config: plutus, machines }).service.createOrder(
-      typed('CARD'),
+  // Taken away from the machine (the till's "Other"): recorded with its ID, whatever is set up.
+  for (const [config, mode] of [
+    [plutus, 'CARD'],
+    [razorpay, 'UPI'],
+  ] as const) {
+    const made = await serviceWith({ config, machines: [machine] }).service.createOrder(
+      bill({ clientOrderId: `typed-${mode}`, paymentMode: mode, paymentReference: 'REF-1' }),
       cashier,
     );
-    assert.equal(card.paymentReference, 'REF-1');
+    assert.deepEqual([made.paymentMode, made.paymentReference], [mode, 'REF-1']);
   }
-  // Nothing set up for that mode, or a mode no provider takes: typed in.
-  for (const [config, mode] of [
-    [undefined, 'UPI'],
-    [razorpay, 'CARD'],
-    [razorpay, 'OTHER'],
-  ] as const) {
-    const made = await serviceWith({ config }).service.createOrder(typed(mode), cashier);
-    assert.equal(made.paymentMode, mode);
+  for (const mode of ['CARD', 'UPI'] as const) {
+    await assert.rejects(
+      serviceWith().service.createOrder(
+        bill({ clientOrderId: `bare-${mode}`, paymentMode: mode, paymentReference: ' ' }),
+        cashier,
+      ),
+      (error: unknown) =>
+        error instanceof BadRequestException && /transaction ID/.test(error.message),
+    );
   }
-  // Cash is cash; a complimentary meal takes no payment.
-  await assert.doesNotReject(
-    serviceWith({ config: razorpay }).service.createOrder(bill(), cashier),
-  );
+  // Cash is cash.
+  await assert.doesNotReject(serviceWith().service.createOrder(bill(), cashier));
 });
 
 test('the till’s employee lookup says only what the cashier sees', async () => {
   const { service } = serviceWith();
 
   assert.deepEqual(await service.lookupEmployee({ code: ' e100 ', counterId: 'counter-1' }), {
+    department: 'Information Technology',
     discountName: 'Staff 10%',
     discountPercent: 10,
     employeeCode: 'E100',

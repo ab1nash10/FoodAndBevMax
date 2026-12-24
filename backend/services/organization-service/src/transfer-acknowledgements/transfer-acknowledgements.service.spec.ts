@@ -183,25 +183,57 @@ test('taking everything sent is ACCEPTED_FULL: the restaurant is credited, nothi
   ]);
 });
 
-test('a part rejected is ACCEPTED_PARTIAL, and the rejected part returns to the source store', async () => {
-  const { credits, ledger, service } = setup(pending([coke(10)]));
+// A restaurant's return, which the store counts in.
+const returned = {
+  destinationId: 's1',
+  destinationType: InventoryLocationType.STORE,
+  sourceId: 'r1',
+  sourceType: InventoryLocationType.RESTAURANT,
+};
+const storeKeeper = { actorId: 'user-1', permissions: ['GRN_POST'] };
+
+// The user, 2026-12-23: a delivery is taken whole or refused whole, nothing in between.
+test('a delivery is accepted in full or rejected in full, never in part', async () => {
+  for (const over of [
+    {},
+    { destinationId: 'c1', destinationType: InventoryLocationType.COUNTER },
+    { sourceId: 'r2', sourceType: InventoryLocationType.RESTAURANT },
+  ]) {
+    const transfer = pending([coke(10), thali(4, 'l2')], over);
+    for (const items of [
+      [take(7, 3), take(4, 0, { transferLineId: 'l2' })],
+      [take(10), take(0, 4, { transferLineId: 'l2' })],
+    ]) {
+      const { credits, service } = setup(transfer);
+      await assert.rejects(
+        service.create(receipt(...items), receiver),
+        refusedWith(/^Accept the whole transfer or reject the whole transfer$/),
+      );
+      assert.equal(credits.length, 0);
+    }
+    assert.equal(transfer.status, TransferStatus.PENDING_ACKNOWLEDGEMENT);
+  }
+});
+
+test('a return counted short is ACCEPTED_PARTIAL, and the missing part goes back', async () => {
+  const { credits, ledger, service } = setup(pending([coke(10)], returned));
 
   const acknowledgement = await service.create(
     receipt(take(7, 3, { rejectionReason: ' Dented cans ' })),
-    receiver,
+    storeKeeper,
   );
 
   assert.equal(acknowledgement.status, TransferAcknowledgementStatus.ACCEPTED_PARTIAL);
   assert.deepEqual(
     credits.map((credit) => [credit.locationId, credit.quantity]),
     [
-      ['r1', 7],
-      ['s1', 3],
+      ['s1', 7],
+      ['r1', 3],
     ],
   );
   assert.deepEqual(ledger[1], {
     ...ledger[1],
-    locationType: 'STORE',
+    locationType: 'RESTAURANT',
     qtyIn: 3,
     referenceId: 'ack-1',
     referenceType: 'TRANSFER_ACKNOWLEDGEMENT',
@@ -228,12 +260,12 @@ test('rejecting everything is REJECTED_FULL and credits the restaurant nothing',
   );
 });
 
-test('one line taken in full and another refused in full is a partial acceptance', async () => {
-  const { service } = setup(pending([coke(10), thali(4, 'l2')]));
+test('a return with one line counted and another missing is a partial acceptance', async () => {
+  const { service } = setup(pending([coke(10), thali(4, 'l2')], returned));
 
   const acknowledgement = await service.create(
     receipt(take(10), take(0, 4, { transferLineId: 'l2' })),
-    receiver,
+    storeKeeper,
   );
 
   assert.equal(acknowledgement.status, TransferAcknowledgementStatus.ACCEPTED_PARTIAL);

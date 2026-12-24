@@ -186,6 +186,7 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
     expect((kept.shift as Body).elsewhere).toEqual({
       counterName: fx.stuckCounterName,
       hasTill: false,
+      id: stuckShiftId,
       openedAt: expect.any(String) as unknown,
       restaurantName: fx.stuckRestaurantName,
     });
@@ -200,6 +201,7 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
     expect(await h.ok('GET', '/pos/my-shift', undefined, cashier.token)).toEqual({
       counterName: fx.stuckCounterName,
       hasTill: false,
+      id: stuckShiftId,
       openedAt: expect.any(String) as unknown,
       restaurantName: fx.stuckRestaurantName,
     });

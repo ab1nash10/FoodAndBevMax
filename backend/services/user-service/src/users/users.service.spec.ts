@@ -401,8 +401,8 @@ test('the role’s location scope decides how many locations a user holds', asyn
     (await create('role-admin', ['h1', 'h3']))?.hospitals.map(({ id }) => id),
     ['h1', 'h3'],
   );
-  // ALL: reaches everything, but still starts somewhere.
-  await assert.rejects(create('role-sa', []), badRequest(/Choose a default location/));
+  // ALL (Super Admin): at least one too, as they reach only those (the user, 2026-12-24).
+  await assert.rejects(create('role-sa', []), badRequest(/at least one assigned location/));
   // Locations must exist.
   await assert.rejects(create('role-kitchen', ['h9']), badRequest(/locations were not found/));
 });

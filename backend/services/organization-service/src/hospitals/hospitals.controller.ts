@@ -36,9 +36,15 @@ export class HospitalsController {
   @Permissions('HOSPITAL_VIEW')
   @ApiOperation({ summary: 'Get locations' })
   @ApiOkResponse({ description: 'Locations returned successfully.' })
-  async list(@Query() query: ListHospitalsQueryDto) {
+  async list(
+    @Query() query: ListHospitalsQueryDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+  ) {
     return {
-      data: await this.hospitals.list(query),
+      data: await this.hospitals.list(
+        query,
+        query.forAccess && Boolean(user?.roles.includes('Super Admin')),
+      ),
       message: 'Success',
       success: true,
     };

@@ -440,6 +440,16 @@ test('Pine Labs: UPI on the machine goes as a UPI sale and stays UPI', async () 
   assert.equal(paid.paidReference, '633712345678');
 });
 
+test('Pine Labs: a send the machine refuses is kept for its Logs', async () => {
+  const { audits, payments, service } = serviceWith(105, plutusConfig, [cardMachine()]);
+  plutus = { UploadBilledTransaction: { ResponseCode: 1, ResponseMessage: 'ERROR' } };
+
+  await assert.rejects(service.start(card, {}));
+
+  assert.equal(payments.length, 0);
+  assert.match(audits.join(), /^Pine Labs refused a ₹105 payment: .*ERROR/);
+});
+
 test('Pine Labs: a counter without a complete card machine, or no Plutus url, is refused', async () => {
   const noMachine = serviceWith(105, plutusConfig, [cardMachine({ pinelabImei: ' ' })]).service;
   assert.equal(await noMachine.cardMachine('counter-1'), null);

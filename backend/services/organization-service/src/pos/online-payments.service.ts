@@ -175,14 +175,33 @@ export class OnlinePaymentsService {
       mobile: optionalText(dto.customerMobile) ?? null,
       name: optionalText(dto.customerName) ?? null,
     };
-    const link = await provider.create({
-      amount: grandTotal,
-      customer,
-      description: counter.restaurant.restaurantName,
-      embedded,
-      reference: id,
-      returnUrl,
-    });
+    const link = await provider
+      .create({
+        amount: grandTotal,
+        customer,
+        description: counter.restaurant.restaurantName,
+        embedded,
+        reference: id,
+        returnUrl,
+      })
+      .catch((error: unknown) => {
+        // A refused send makes no payment row: kept here for the machine's Logs.
+        if (machine) {
+          const reason = error instanceof Error ? error.message : 'No answer';
+
+          void this.auditLog?.record({
+            action: 'REJECT',
+            actorId: context.actorId,
+            entityId: machine.id,
+            entityName: 'payment_machines',
+            hospitalId: counter.hospitalId,
+            newValue: { amount: grandTotal, error: reason, mode: machineMode },
+            summary: `Pine Labs refused a ₹${grandTotal} payment: ${reason}`,
+          });
+        }
+
+        throw error;
+      });
 
     // The payment holds its stock from now until it is billed or let go (the user, 2026-12-05).
     // Checked again under the lock bills take: the last pack may have gone while the provider

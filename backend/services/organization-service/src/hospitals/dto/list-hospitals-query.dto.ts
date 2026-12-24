@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { OnlinePaymentOption } from '@prisma/client';
-import { IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsBoolean, IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { ActivePaginationQueryDto } from '../../common/dto/active-pagination-query.dto';
 
 export const hospitalSortFields = [
@@ -42,4 +43,11 @@ export class ListHospitalsQueryDto extends ActivePaginationQueryDto {
   @IsIn(hospitalSortFields)
   @IsOptional()
   sortBy?: HospitalSortField;
+
+  /** Every location, for a Super Admin ticking what a user reaches. */
+  @ApiPropertyOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  @IsOptional()
+  forAccess?: boolean;
 }

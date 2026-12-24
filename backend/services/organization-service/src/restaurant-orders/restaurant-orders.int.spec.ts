@@ -649,7 +649,6 @@ describe.skipIf(!databaseUrl)(
       expect(menu.status).toBe(200);
       expect(menu.data).toMatchObject({
         restaurantName: `Int Orders ${Run}`,
-        staffDiscount: false,
       });
       const items = menu.data.items as Body[];
       expect(items.map((i) => i.itemName)).toEqual([`Int Dosa ${Run}`, `Int Tea ${Run}`]);
@@ -680,7 +679,6 @@ describe.skipIf(!databaseUrl)(
             "open": "boolean",
             "payWith": [],
             "restaurantName": "string",
-            "staffDiscount": "boolean",
           },
           "message": "string",
           "success": "boolean",
@@ -977,12 +975,9 @@ describe.skipIf(!databaseUrl)(
             ...extra,
           });
 
-        // A typed UPI reference proves nothing where Razorpay takes UPI.
-        const typed = await billWith('upi-typed', { paymentMode: 'UPI', paymentReference: 'X1' });
-        expect([typed.status, typed.body.message]).toEqual([
-          400,
-          'Take UPI on the till’s QR: this counter collects UPI online, so a typed reference is not accepted.',
-        ]);
+        // UPI taken off the machine (the till's Other) is billed only with its transaction ID.
+        const typed = await billWith('upi-typed', { paymentMode: 'UPI' });
+        expect([typed.status, typed.body.message]).toEqual([400, 'Enter the transaction ID.']);
 
         // Paid through Razorpay, the bill takes the payment and its reference.
         gatewayReply = () => created(`plink_${run}_b`);
@@ -1014,8 +1009,9 @@ describe.skipIf(!databaseUrl)(
             fx.restaurantId,
           );
         }
-        // No card machine at this counter: a card is typed in.
-        expect((await billWith('card-typed', { paymentMode: 'CARD' })).status).toBe(201);
+        // No card machine at this counter: a card is typed in, with its transaction ID.
+        const card = await billWith('card-typed', { paymentMode: 'CARD', paymentReference: 'C1' });
+        expect(card.status).toBe(201);
         await h.ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, { countedCash: 0, handover: false });
       });
 
@@ -1174,10 +1170,6 @@ describe.skipIf(!databaseUrl)(
           `UPDATE restaurant_menus SET is_discountable = true WHERE id = $1::uuid`,
           fx.menuId,
         );
-        await h.ok('PUT', `/pos/staff-discounts/${fx.restaurantId}`, {
-          rates: [],
-          staffDiscountApplicable: true,
-        });
         await h.ok('POST', '/employee-discounts', {
           discountPercent: 10,
           employmentType: 'ON_ROLL',
@@ -1894,7 +1886,6 @@ describe.skipIf(!databaseUrl)(
           stewardId: steward!.id,
           stewardMachineId: machineId,
         });
-        await h.ok('PATCH', `/restaurant-orders/${billId}/status`, { status: 'PREPARING' });
         await h.ok('PATCH', `/restaurant-orders/${billId}/status`, { status: 'READY' });
 
         // The steward's list says what to collect, on which machine; Delivered waits for it.

@@ -133,19 +133,9 @@ function assertRoleCombination(roles: Role[]): void {
   }
 }
 
-/** Users of a location: working there, or holding a role that reaches every location. */
-function usersAt(hospitalId: string): Prisma.UserWhereInput {
-  return {
-    OR: [
-      usersWorkingAt([hospitalId]),
-      { roles: { some: { deletedAt: null, role: { deletedAt: null, locationScope: 'ALL' } } } },
-    ],
-  };
-}
-
 /**
  * Where an operator role held beside another role works: exactly one location, one of the user's
- * own (any, for a role that reaches every location). Null without an operator role, or with
+ * own. Null without an operator role, or with
  * nothing beside it: an operator-only login works at its one location.
  */
 function operatorLocation(
@@ -161,10 +151,7 @@ function operatorLocation(
       `Choose the operator location: a ${operatorRole.name} works at one location`,
     );
   }
-  if (
-    !roles.some(({ locationScope }) => locationScope === LocationScope.ALL) &&
-    !hospitalIds.includes(requested)
-  ) {
+  if (!hospitalIds.includes(requested)) {
     throw new BadRequestException('The operator location must be one of their locations');
   }
   return requested;
@@ -328,7 +315,7 @@ export class UsersService {
     const where: Prisma.UserWhereInput = {
       AND: [
         userReachWhere(context.actor),
-        ...(query.hospitalId ? [usersAt(query.hospitalId)] : []),
+        ...(query.hospitalId ? [usersWorkingAt([query.hospitalId])] : []),
       ],
       deletedAt: null,
       ...(query.roleId
@@ -1187,23 +1174,11 @@ export class UsersService {
       );
     }
 
-    if (role.locationScope === LocationScope.MULTI && requested.length === 0) {
+    // A Super Admin too: they reach only the locations ticked (the user, 2026-12-24).
+    if (role.locationScope !== LocationScope.SINGLE && requested.length === 0) {
       throw new BadRequestException(
         `The ${role.name} role requires at least one assigned location`,
       );
-    }
-
-    // Every user starts in a default location, so even a role that reaches every location keeps
-    // one: given here, or the one the user already has.
-    if (role.locationScope === LocationScope.ALL && requested.length === 0) {
-      const user = await tx.user.findUnique({
-        select: { hospitalId: true },
-        where: { id: userId },
-      });
-
-      if (!user?.hospitalId) {
-        throw new BadRequestException(`Choose a default location for the ${role.name} role`);
-      }
     }
 
     if (requested.length) {

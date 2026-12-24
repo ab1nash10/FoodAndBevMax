@@ -235,10 +235,6 @@ describe.skipIf(!databaseUrl)('reports and dashboard (integration)', { timeout: 
     const shelfB = await stockCounter(h, fx.counterId, fx.itemB, `RDB-${run}`, 50);
 
     // Staff get 10% off discountable items at this restaurant.
-    await ok('PUT', `/pos/staff-discounts/${fx.restaurantId}`, {
-      rates: [],
-      staffDiscountApplicable: true,
-    });
     await ok('POST', '/employee-discounts', {
       discountPercent: 10,
       employmentType: 'ON_ROLL',
@@ -277,8 +273,8 @@ describe.skipIf(!databaseUrl)('reports and dashboard (integration)', { timeout: 
       });
     };
     await bill('cash', [A(2)], { paymentMode: 'CASH' }); // 200 + 10 = 210
-    await bill('card', [A(1), B(1)], { paymentMode: 'CARD' }); // 120 + 5 = 125
-    await bill('upi', [B(3)], { paymentMode: 'UPI' }); // 60
+    await bill('card', [A(1), B(1)], { paymentMode: 'CARD', paymentReference: 'TXN-1' }); // 120 + 5 = 125
+    await bill('upi', [B(3)], { paymentMode: 'UPI', paymentReference: 'TXN-2' }); // 60
     await bill('online', [B(1)], { onlinePaymentId: online!.id, paymentMode: 'UPI' }); // 20
     // 100 - 10% = 90, + 4.50 GST = 94.50, rounded to 95.
     await bill('staff', [A(1)], {

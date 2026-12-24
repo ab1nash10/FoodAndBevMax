@@ -1,11 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
-import {
-  EmploymentType,
-  OnlinePaymentProvider,
-  OrderChannel,
-  OrderStatus,
-  PaymentMode,
-} from '@prisma/client';
+import { OnlinePaymentProvider, OrderChannel, OrderStatus, PaymentMode } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -15,7 +9,6 @@ import {
   IsEnum,
   IsIn,
   IsInt,
-  IsNumber,
   IsOptional,
   IsNotEmpty,
   IsString,
@@ -191,6 +184,29 @@ export class CreatePosOrderDto {
   @IsString()
   @MaxLength(200)
   complimentaryReason?: string;
+
+  @ApiPropertyOptional({
+    description: 'Whom a complimentary meal is for.',
+    enum: ['STAFF', 'CUSTOMER'],
+  })
+  @IsOptional()
+  @IsIn(['STAFF', 'CUSTOMER'])
+  complimentaryFor?: 'CUSTOMER' | 'STAFF';
+
+  @ApiPropertyOptional({
+    description: 'The approver picked for a complimentary meal sent for approval.',
+  })
+  @IsOptional()
+  @IsUUID()
+  approverId?: string;
+
+  @ApiPropertyOptional({
+    description: 'From POST /pos/complimentary-approvers/verify: the approver confirmed the meal.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  approverToken?: string;
 
   @ApiPropertyOptional({
     description: 'Required unless the meal is complimentary.',
@@ -404,33 +420,25 @@ export class VerifyStaffOtpDto {
   code!: string;
 }
 
-export class StaffDiscountRateDto {
-  @ApiProperty({ enum: EmploymentType })
-  @IsEnum(EmploymentType)
-  employmentType!: EmploymentType;
-
-  @ApiProperty({ maximum: 100, minimum: 0 })
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Max(100)
-  @Min(0)
-  discountPercent!: number;
-}
-
-export class SetStaffDiscountsDto {
-  @ApiProperty({ description: 'Whether the restaurant gives staff discount at all.' })
-  @IsBoolean()
-  staffDiscountApplicable!: boolean;
-
-  @ApiProperty({ type: [StaffDiscountRateDto] })
-  @ArrayMaxSize(10)
-  @Type(() => StaffDiscountRateDto)
-  @ValidateNested({ each: true })
-  rates!: StaffDiscountRateDto[];
-}
-
 export class ComplimentaryRequestsQueryDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
   hospitalId?: string;
+}
+
+export class ComplimentaryApproversQueryDto {
+  @ApiProperty()
+  @IsUUID()
+  counterId!: string;
+}
+
+export class SendApproverOtpDto {
+  @ApiProperty()
+  @IsUUID()
+  counterId!: string;
+
+  @ApiProperty({ description: 'One of GET /pos/complimentary-approvers.' })
+  @IsUUID()
+  approverId!: string;
 }

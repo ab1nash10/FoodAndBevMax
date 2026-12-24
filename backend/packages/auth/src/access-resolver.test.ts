@@ -163,3 +163,27 @@ void test('access is looked up once per user per window, and again after forget(
     mock.timers.reset();
   }
 });
+
+void test('an all-locations role reaches everywhere only with every location ticked', async () => {
+  const resolve = (missingLocation: boolean) =>
+    new AccessResolver({
+      $queryRaw: () =>
+        Promise.resolve([
+          {
+            assignedHospitalIds: ['h1'],
+            hospitalId: 'h1',
+            inheritedCodes: [],
+            missingLocation,
+            overrides: [],
+            roles: [{ locationScope: 'ALL', name: 'Super Admin' }],
+            sessionVersion: 0,
+          },
+        ]),
+    } as never).resolve('a');
+
+  // The user, 2026-12-24: not even a Super Admin reaches a location nobody ticked for them.
+  assert.deepEqual((await resolve(true))?.allowedHospitalIds, ['h1']);
+  assert.equal((await resolve(true))?.locationScope, 'MULTI');
+  assert.equal((await resolve(false))?.allowedHospitalIds, null);
+  assert.equal((await resolve(false))?.locationScope, 'ALL');
+});

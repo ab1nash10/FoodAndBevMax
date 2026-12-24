@@ -20,6 +20,13 @@ export class HospitalsRepository {
     return client.hospital.create({ data });
   }
 
+  /** Ticks the location for a user, so someone limited to ticked locations reaches it. */
+  async assignTo(userId: string, hospitalId: string, client: HospitalClient): Promise<void> {
+    await client.userHospital.create({
+      data: { createdBy: userId, hospitalId, updatedBy: userId, userId },
+    });
+  }
+
   async findActiveById(id: string, client: HospitalClient = this.prisma): Promise<Hospital | null> {
     return client.hospital.findFirst({
       where: {

@@ -57,6 +57,19 @@ export class PaymentMachinesController {
     };
   }
 
+  @Get(':id/logs')
+  @Permissions('PAYMENT_MACHINE_VIEW')
+  @ApiOperation({ summary: 'Get what was sent to a payment machine' })
+  @ApiParam({ name: 'id' })
+  @ApiOkResponse({ description: 'Payment machine logs returned successfully.' })
+  async logs(@Param('id', ParseUUIDPipe) id: string) {
+    return {
+      data: await this.paymentMachines.logs(id),
+      message: 'Success',
+      success: true,
+    };
+  }
+
   @Post()
   @Permissions('PAYMENT_MACHINE_CREATE')
   @ApiBody({ type: CreatePaymentMachineDto })

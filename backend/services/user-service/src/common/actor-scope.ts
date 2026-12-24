@@ -41,6 +41,16 @@ export function hospitalIdsOf(user: UserHospitals): string[] {
   return [...ids];
 }
 
+/**
+ * The locations the actor's user work is held to; null for none. A Super Admin gives any location,
+ * even one not ticked for them (the user, 2026-12-24), though the rest of their work is held to theirs.
+ */
+function reachOf(actor: JwtRequestUser | undefined): string[] | null {
+  const current = requireActor(actor);
+
+  return isSuperAdmin(current) ? null : current.allowedHospitalIds;
+}
+
 /** Users working at one of these hospitals: as their default location or an assigned one. */
 export function usersWorkingAt(hospitalIds: string[]): Prisma.UserWhereInput {
   return {
@@ -53,7 +63,7 @@ export function usersWorkingAt(hospitalIds: string[]): Prisma.UserWhereInput {
 
 /** Users the actor may see: anyone working at one of the actor's hospitals. */
 export function userReachWhere(actor: JwtRequestUser | undefined): Prisma.UserWhereInput {
-  const allowed = requireActor(actor).allowedHospitalIds;
+  const allowed = reachOf(actor);
 
   return allowed === null ? {} : usersWorkingAt(allowed);
 }
@@ -63,7 +73,7 @@ export function userReachWhere(actor: JwtRequestUser | undefined): Prisma.UserWh
  * sharing one hospital is not enough to edit someone who also works elsewhere.
  */
 export function assertUserWithinReach(user: UserHospitals, actor: JwtRequestUser | undefined) {
-  const allowed = requireActor(actor).allowedHospitalIds;
+  const allowed = reachOf(actor);
 
   if (allowed === null) {
     return;
@@ -80,7 +90,7 @@ export function assertHospitalsWithinReach(
   hospitalIds: string[],
   actor: JwtRequestUser | undefined,
 ) {
-  const allowed = requireActor(actor).allowedHospitalIds;
+  const allowed = reachOf(actor);
 
   if (allowed !== null && hospitalIds.some((id) => !allowed.includes(id))) {
     throw new ForbiddenException('You can only assign locations within your own access');
@@ -94,7 +104,10 @@ export function assertCanGrantScope(
 ) {
   const current = requireActor(actor);
 
-  if (SCOPE_RANK[role.locationScope] > SCOPE_RANK[current.locationScope]) {
+  if (
+    !isSuperAdmin(current) &&
+    SCOPE_RANK[role.locationScope] > SCOPE_RANK[current.locationScope]
+  ) {
     throw new ForbiddenException(`You cannot assign the ${role.name} role`);
   }
 }

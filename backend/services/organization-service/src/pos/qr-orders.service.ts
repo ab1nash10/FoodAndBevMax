@@ -181,7 +181,6 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
             location: { select: { locationName: true } },
             kioskCounterId: true,
             restaurantName: true,
-            staffDiscountApplicable: true,
           },
           where: {
             boardToken: token,
@@ -396,7 +395,6 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       restaurantName: restaurant.restaurantName,
       /** Whether it delivers to rooms (In Room Dining); without it, pickup only. */
       roomDelivery: restaurant.inRoomDiningEnabled,
-      staffDiscount: restaurant.staffDiscountApplicable,
       items: (menu?.items ?? [])
         // Not sold this way at all (no room price): not on this menu. Off sale or sold out: listed,
         // but frozen (the user, 2026-12-23).
@@ -566,12 +564,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
   }
 
   /** An active employee whose registered mobile this is, and their discount here, if any. */
-  private async staffByMobile(
-    restaurant: { id: string; staffDiscountApplicable: boolean },
-    mobile: string,
-  ) {
-    if (!restaurant.staffDiscountApplicable) return null;
-
+  private async staffByMobile(restaurant: { id: string }, mobile: string) {
     const employee = await this.prisma.employee.findFirst({
       select: { employeeCode: true },
       // case matters: none, a mobile is digits only.

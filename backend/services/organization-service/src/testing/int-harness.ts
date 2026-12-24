@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { formatErpTimestamp, sign, stringToSign } from '../erp-grns/erp-signature.js';
-import { superAdminForRun } from './super-admin-for-run.js';
+import { everyLocationTicked, superAdminForRun } from './super-admin-for-run.js';
 
 export type Body = Record<string, unknown>;
 
@@ -247,7 +247,7 @@ export async function startHarness(): Promise<Harness> {
   process.env.JWT_REFRESH_SECRET ||= 'characterisation-refresh-secret-0123456789';
 
   // Imported here: ConfigModule reads the environment when app.module is first evaluated.
-  const { configureSecurityBaseline, getSharedRedis } = await import('@aahar/auth');
+  const { AccessResolver, configureSecurityBaseline, getSharedRedis } = await import('@aahar/auth');
   // Caches "no Redis" while REDIS_URL is still blank: ConfigModule refills it from .env, and the
   // suite would then share the dev Redis.
   getSharedRedis();
@@ -269,6 +269,7 @@ export async function startHarness(): Promise<Harness> {
   const prisma = app.get(PrismaService);
 
   const superAdmin = await superAdminForRun(prisma, 'h');
+  everyLocationTicked(app.get(AccessResolver), superAdmin.id);
   const signFor = (user: { id: string; sessionVersion: number }) =>
     signAccessToken(config.getOrThrow<string>('JWT_ACCESS_SECRET'), user);
   const token = signFor(superAdmin);

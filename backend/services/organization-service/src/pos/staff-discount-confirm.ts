@@ -72,3 +72,35 @@ export async function useStaffDiscountOf(
 
   return count === 1;
 }
+
+/** The staff_discount_otps key of an approver's complimentary-meal code. */
+// ponytail: approver codes share the staff discount code table (same send/verify/expiry rules);
+// its own table if the two ever need different rules.
+export const approverKey = (approverId: string) => `approver:${approverId}`;
+
+/** Uses up the till's proof that the approver read out their code; their id when it holds. */
+export async function useApproverCode(
+  client: Pick<Prisma.TransactionClient, 'staffDiscountOtp'>,
+  input: { approverId: string | undefined; restaurantId: string; token: string | undefined },
+): Promise<string> {
+  const { count } =
+    input.approverId && input.token
+      ? await client.staffDiscountOtp.updateMany({
+          data: { tokenHash: null },
+          where: {
+            employeeCode: approverKey(input.approverId),
+            expiresAt: { gt: new Date() },
+            restaurantId: input.restaurantId,
+            tokenHash: sha256(input.token),
+          },
+        })
+      : { count: 0 };
+
+  if (count !== 1) {
+    throw new BadRequestException(
+      'The complimentary meal needs the code sent to the approver. Send it, then enter it.',
+    );
+  }
+
+  return input.approverId!;
+}

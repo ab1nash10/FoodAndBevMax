@@ -11,7 +11,7 @@ import type { INestApplication } from '@nestjs/common';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { billNumber, financialYear } from './pos/pos-pricing';
 import { listOnTill, receiveStock, stockCounter } from './testing/int-harness.js';
-import { superAdminForRun } from './testing/super-admin-for-run.js';
+import { everyLocationTicked, superAdminForRun } from './testing/super-admin-for-run.js';
 import { staffToken } from './testing/staff-token';
 
 type Body = Record<string, unknown>;
@@ -163,7 +163,8 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     process.env.JWT_REFRESH_SECRET ||= 'characterisation-refresh-secret-0123456789';
 
     // Imported here: ConfigModule reads the environment when app.module is first evaluated.
-    const { configureSecurityBaseline, getSharedRedis } = await import('@aahar/auth');
+    const { AccessResolver, configureSecurityBaseline, getSharedRedis } =
+      await import('@aahar/auth');
     // Caches "no Redis" while REDIS_URL is still blank: ConfigModule refills it from .env.
     getSharedRedis();
     const { ConfigService } = await import('@nestjs/config');
@@ -187,6 +188,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       prisma.$queryRawUnsafe<T[]>(sql, ...values);
 
     const superAdmin = await superAdminForRun(prisma, 'sf');
+    everyLocationTicked(nest.get(AccessResolver), superAdmin.id);
     signFor = (user) => signAccessToken(config.getOrThrow<string>('JWT_ACCESS_SECRET'), user);
     token = signFor(superAdmin);
 
@@ -292,7 +294,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     ]);
   });
 
-  it('store transfer: ACCEPTED_PARTIAL returns the rejected quantity to the store', async () => {
+  it('store transfer: a part cannot be accepted, and a refused receipt moves no stock', async () => {
     const batch = await stockBatch('TP', 20);
     const transfer = await ok(
       'PATCH',
@@ -315,19 +317,18 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       'Line 1: accepted plus rejected quantity must equal sent quantity',
     ]);
 
-    const ack = await acknowledge(transfer, {
+    // Whole or nothing (the user, 2026-12-23): no stock moves for a part.
+    const part = await acknowledge(transfer, {
       acceptedQty: 4,
       rejectedQty: 2,
       rejectionReason: 'Damaged',
     });
-    expect(ack.data.status).toBe('ACCEPTED_PARTIAL');
-    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 16 });
-    expect(await restaurantBatch(batch.batchNumber)).toMatchObject({ availableQty: 4 });
-    const entries = await ledger(fx.mrpItemId, idOf(ack.data));
-    expect(entries.map((e) => [...ledgerRow(e), e.remarks]).sort()).toEqual([
-      ['RESTAURANT_TRANSFER_IN', 'TRANSFER_ACKNOWLEDGEMENT', 'RESTAURANT', 4, 0, 4, null],
-      ['TRANSFER_REJECTED_RETURN_IN', 'TRANSFER_ACKNOWLEDGEMENT', 'STORE', 2, 0, 16, 'Damaged'],
+    expect([part.status, part.body.message]).toEqual([
+      400,
+      'Accept the whole transfer or reject the whole transfer',
     ]);
+    expect(await storeBatch(batch.batchNumber)).toMatchObject({ availableQty: 14 });
+    expect(await restaurantBatch(batch.batchNumber)).toBeUndefined();
   });
 
   it('store transfer: REJECTED_FULL puts it all back and credits the restaurant nothing', async () => {
@@ -523,16 +524,18 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     expect(ledgerRows(await ledger(fx.readyItemId, idOf(sent)))).toEqual([
       ['RESTAURANT_TRANSFER_OUT', 'TRANSFER', 'RESTAURANT', 0, 3, before - 3],
     ]);
-    // Nothing reaches the other restaurant until it accepts; a rejected part goes back.
+    // Nothing reaches the other restaurant until it accepts. Its till lists it beside what was
+    // sent to the counter itself.
     expect(await atRestaurant(other)).toBe(0);
-    const ack = await acknowledge(sent, {
-      acceptedQty: 2,
-      rejectedQty: 1,
-      rejectionReason: 'Spoilt',
-    });
-    expect(ack.data.status).toBe('ACCEPTED_PARTIAL');
-    expect(await atRestaurant(other)).toBe(2);
-    expect(await atRestaurant(fx.restaurantId)).toBe(before - 2);
+    const waiting = await ok(
+      'GET',
+      `/transfers?destinationId=${randomUUID()},${other}&destinationType=COUNTER,RESTAURANT&status=PENDING_ACKNOWLEDGEMENT`,
+    );
+    expect((waiting.items as Body[]).map(idOf)).toContain(idOf(sent));
+    const ack = await acknowledge(sent, { acceptedQty: 3, rejectedQty: 0 });
+    expect(ack.data.status).toBe('ACCEPTED_FULL');
+    expect(await atRestaurant(other)).toBe(3);
+    expect(await atRestaurant(fx.restaurantId)).toBe(before - 3);
   });
 
   it('stock rows: receipts at the same moment add to one row; an empty batch or expiry is one value', async () => {
@@ -814,6 +817,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       counterId,
       lines: [{ ...batch, menuId, quantity: 2 }],
       paymentMode: 'UPI',
+      paymentReference: 'TXN-1',
     };
     // A till bills only inside an open shift.
     const noShift = await api('POST', '/pos/orders', bill);
@@ -830,7 +834,8 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       isComplimentary: false,
       paymentMode: 'UPI',
       roundOff: 0.18,
-      status: 'PLACED',
+      // Billed at the till: straight to the kitchen.
+      status: 'PREPARING',
       subtotal: 99,
     });
     // The location's invoice series with its financial year (PPG/26-27/000042); the
@@ -940,12 +945,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     ).toHaveLength(1);
 
     // Staff discount: the restaurant's Employee Discount rule for the employee's level, off the
-    // value before GST, while the restaurant gives staff discount.
-    const rates = await ok('PUT', `/pos/staff-discounts/${fx.restaurantId}`, {
-      rates: [],
-      staffDiscountApplicable: true,
-    });
-    expect(rates).toMatchObject({ staffDiscountApplicable: true });
+    // value before GST.
     for (const [employmentType, discountPercent] of [
       ['ON_ROLL', 10],
       ['OUTSOURCED', 5],
@@ -1147,6 +1147,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
         counterId,
         lines: [{ ...shelf, menuId, quantity: 1 }],
         paymentMode,
+        ...(paymentMode === 'CASH' ? {} : { paymentReference: 'TXN-S' }),
       });
     const shiftState = async () =>
       ((await ok('GET', '/pos/counters')) as unknown as Body[]).find(
@@ -1263,6 +1264,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
         lines: [{ ...shelf, menuId, quantity }],
         onlinePaymentId: paid!.id,
         paymentMode: 'UPI',
+        paymentReference: 'TXN-1',
       });
 
     const tooMuch = await billWith('two', 2);

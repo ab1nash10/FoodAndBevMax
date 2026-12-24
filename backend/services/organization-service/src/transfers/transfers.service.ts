@@ -66,7 +66,7 @@ export class TransfersService {
       : [];
     const where: Prisma.TransferWhereInput = {
       deletedAt: null,
-      ...(query.destinationId ? { destinationId: query.destinationId } : {}),
+      ...(query.destinationId ? { destinationId: { in: query.destinationId } } : {}),
       ...(query.destinationType ? { destinationType: { in: query.destinationType } } : {}),
       AND: [
         ...(query.toRestaurantId
@@ -814,14 +814,6 @@ async function assertSendable(
 /** The operators stock is distributed to at a counter (Inventory -> Distribute stock). */
 export const POS_OPERATOR_ROLE = 'POS Operator';
 
-/** Those who work at a location, or at every one. */
-const reaches = (hospitalId: string): Prisma.UserWhereInput => ({
-  OR: [
-    ...(worksAt(hospitalId).OR ?? []),
-    { roles: { some: { deletedAt: null, role: { deletedAt: null, locationScope: 'ALL' } } } },
-  ],
-});
-
 /**
  * Users who can be named to receive stock at a location (see TransfersService.receivers). At a
  * counter: its location's active POS operators, who receive it on the till, and the person
@@ -834,7 +826,7 @@ export const receiversAt = (
   selfId?: string,
 ): Prisma.UserWhereInput => {
   if (destinationType !== InventoryLocationType.COUNTER) {
-    return { AND: [reaches(hospitalId), holdsPermission('TRANSFER_ACKNOWLEDGE')] };
+    return { AND: [worksAt(hospitalId), holdsPermission('TRANSFER_ACKNOWLEDGE')] };
   }
 
   const operator: Prisma.UserWhereInput = {
@@ -851,7 +843,7 @@ export const receiversAt = (
     ],
   };
   const self: Prisma.UserWhereInput = {
-    AND: [reaches(hospitalId), holdsPermission('COUNTER_STOCK_RECEIVE')],
+    AND: [worksAt(hospitalId), holdsPermission('COUNTER_STOCK_RECEIVE')],
     id: selfId,
   };
 

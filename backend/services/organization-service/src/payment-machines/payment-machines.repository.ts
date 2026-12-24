@@ -114,4 +114,22 @@ export class PaymentMachinesRepository {
       },
     });
   }
+  /** The machine's last payments, newest first, each with the bill made of it. */
+  async findPayments(paymentMachineId: string, take: number) {
+    return this.prisma.onlinePayment.findMany({
+      include: { order: { select: { billNumber: true } } },
+      orderBy: { createdAt: 'desc' },
+      take,
+      where: { paymentMachineId },
+    });
+  }
+
+  /** The sends Pine Labs refused (online-payments keeps them in the activity log). */
+  async findRefused(paymentMachineId: string, take: number) {
+    return this.prisma.auditLog.findMany({
+      orderBy: { createdAt: 'desc' },
+      take,
+      where: { action: 'REJECT', entityId: paymentMachineId, entityName: 'payment_machines' },
+    });
+  }
 }

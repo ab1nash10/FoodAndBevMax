@@ -121,9 +121,10 @@ export class HospitalsService {
     private readonly hospitals: HospitalsRepository,
   ) {}
 
-  async list(query: ListHospitalsQueryDto) {
+  /** `everyLocation`: a Super Admin choosing what a user reaches, which may be beyond their own. */
+  async list(query: ListHospitalsQueryDto, everyLocation = false) {
     const { limit, page } = getPagination(query);
-    const allowed = getAllowedHospitalIds();
+    const allowed = everyLocation ? null : getAllowedHospitalIds();
     const where: Prisma.HospitalWhereInput = {
       deletedAt: null,
       ...(allowed != null ? { id: { in: allowed } } : {}),
@@ -215,6 +216,11 @@ export class HospitalsService {
           },
           tx,
         );
+
+        // Nobody reaches an unticked location, so its creator gets it ticked (2026-12-24).
+        if (context.actorId) {
+          await this.hospitals.assignTo(context.actorId, hospital.id, tx);
+        }
 
         const defaultStore = await this.createDefaultStore(hospital.id, context.actorId, tx);
         const defaultKitchen = await this.createDefaultKitchen(hospital.id, context.actorId, tx);

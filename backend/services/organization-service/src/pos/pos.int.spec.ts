@@ -253,10 +253,6 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     }
 
     // Staff discount: 10% for on-roll staff, by the restaurant's Employee Discount rule.
-    await h.ok('PUT', `/pos/staff-discounts/${fx.restaurantId}`, {
-      rates: [],
-      staffDiscountApplicable: true,
-    });
     await h.ok('POST', '/employee-discounts', {
       discountPercent: 10,
       employmentType: 'ON_ROLL',
@@ -418,7 +414,6 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           "legalName": null,
           "restaurantCode": "string",
           "restaurantName": "string",
-          "staffDiscountApplicable": "boolean",
           "upiId": null,
         },
         "restaurantId": "string",
@@ -482,7 +477,6 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "legalName": null,
               "restaurantCode": "string",
               "restaurantName": "string",
-              "staffDiscountApplicable": "boolean",
               "upiId": null,
             },
             "restaurantId": "string",
@@ -563,7 +557,8 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       paymentMode: 'CASH',
       paymentReference: null,
       roundOff: 0,
-      status: 'PLACED',
+      // Billed at the till: straight to the kitchen.
+      status: 'PREPARING',
       subtotal: 23.8,
     });
     expect(firstOf(cash.data.lines as Body[])).toMatchObject({
@@ -933,6 +928,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const sold = await bill('sandwich-4', {
       lines: [scanned('SOON', 3, day(10)), scanned('LATE', 1, day(30))],
       paymentMode: 'UPI',
+      paymentReference: 'TXN-1',
     });
     expect(sold.status).toBe(201);
     expect(sold.data).toMatchObject({ grandTotal: 420 });
@@ -1017,19 +1013,6 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
   });
 
   it('staff discount: the rule for the employee type, off discountable items before GST', async () => {
-    const rates = await h.api('GET', `/pos/staff-discounts/${fx.restaurantId}`);
-    expect(rates.data).toEqual({
-      rates: [
-        { discountPercent: 0, employmentType: 'ON_ROLL' },
-        { discountPercent: 0, employmentType: 'OUTSOURCED' },
-      ],
-      restaurantId: fx.restaurantId,
-      restaurantName: expect.any(String) as unknown,
-      staffDiscountApplicable: true,
-    });
-    const missing = await h.api('GET', `/pos/staff-discounts/${randomUUID()}`);
-    expect([missing.status, missing.body.message]).toEqual([404, 'Restaurant not found.']);
-
     const lookup = (code: string) =>
       h.api('GET', `/pos/employee?counterId=${fx.counterId}&code=${encodeURIComponent(code)}`);
     const onRoll = await lookup(` ${staff.onRoll.toLowerCase()} `);
@@ -1043,6 +1026,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect(shape(onRoll.body)).toMatchInlineSnapshot(`
       {
         "data": {
+          "department": null,
           "discountName": "string",
           "discountPercent": "number",
           "employeeCode": "string",
@@ -1154,6 +1138,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const outsourced = await bill('outsourced', {
       employeeCode: staff.outsourced,
       paymentMode: 'CARD',
+      paymentReference: 'TXN-1',
     });
     expect(outsourced.data).toMatchObject({
       discountPercent: null,
@@ -1206,7 +1191,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       isComplimentary: true,
       paymentMode: null,
       paymentReference: null,
-      status: 'PLACED',
+      status: 'PREPARING',
     });
   });
 
@@ -1528,7 +1513,6 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "legalName": null,
               "restaurantCode": "string",
               "restaurantName": "string",
-              "staffDiscountApplicable": "boolean",
               "upiId": null,
             },
             "restaurantId": "string",
@@ -1591,7 +1575,6 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "legalName": null,
               "restaurantCode": "string",
               "restaurantName": "string",
-              "staffDiscountApplicable": "boolean",
               "upiId": null,
             },
             "restaurantId": "string",
@@ -1782,7 +1765,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     ]);
     const menu = await h.api('GET', `${kiosk}/menu?token=${boardToken}`, undefined, '');
     expect(menu.status).toBe(200);
-    expect(menu.data).toMatchObject({ open: false, payWith: [], staffDiscount: true });
+    expect(menu.data).toMatchObject({ open: false, payWith: [] });
     expect(
       items(menu.data)
         .map((entry) => entry.id)
@@ -1814,7 +1797,6 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           "open": "boolean",
           "payWith": [],
           "restaurantName": "string",
-          "staffDiscount": "boolean",
         },
         "message": "string",
         "success": "boolean",
@@ -1904,11 +1886,6 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     for (const [method, path, body] of [
       ['PATCH', `/pos/orders/${idOf(sale.data)}/cancel`, { reason: 'x' }],
       ['POST', '/pos/day-closes', { counterId: fx.counter2Id }],
-      [
-        'PUT',
-        `/pos/staff-discounts/${fx.restaurantId}`,
-        { rates: [], staffDiscountApplicable: false },
-      ],
     ] as Array<[string, string, Body]>) {
       expect([path, (await cashier.api(method, path, body)).status]).toEqual([path, 403]);
     }
@@ -1936,10 +1913,10 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
   it('orders & reports: each bill with its steps and flags; an admin amends the payment mode within 48 hours', async () => {
     // A cash bill the kitchen takes through every step: each step's time is kept.
     const [cash] = items(
-      await h.ok('GET', `/pos/orders?counterId=${fx.counterId}&paymentMode=CASH&status=PLACED`),
+      await h.ok('GET', `/pos/orders?counterId=${fx.counterId}&paymentMode=CASH&status=PREPARING`),
     ).filter((order) => !order.isComplimentary);
     const cashId = idOf(cash!);
-    for (const status of ['PREPARING', 'READY', 'COLLECTED']) {
+    for (const status of ['READY', 'COLLECTED']) {
       await as(users.kitchen).api('PATCH', `/restaurant-orders/${cashId}/status`, { status });
     }
 
@@ -2073,7 +2050,10 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect(stewards.map((entry) => entry.id)).not.toContain(users.cashierId);
     // Stewards take room orders; a counter pickup needs none.
     const [open] = items(
-      await h.ok('GET', `/pos/orders?counterId=${fx.counterId}&status=PLACED&channel=ROOM&limit=1`),
+      await h.ok(
+        'GET',
+        `/pos/orders?counterId=${fx.counterId}&status=PREPARING&channel=ROOM&limit=1`,
+      ),
     );
     const openId = idOf(open!);
     const assign = (id: string, stewardId: string | null, token: string) =>
@@ -2081,7 +2061,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const [pickupOrder] = items(
       await h.ok(
         'GET',
-        `/pos/orders?counterId=${fx.counterId}&status=PLACED&channel=COUNTER&limit=1`,
+        `/pos/orders?counterId=${fx.counterId}&status=PREPARING&channel=COUNTER&limit=1`,
       ),
     );
     const noSteward = await assign(idOf(pickupOrder!), steward.id, users.kitchen);
@@ -2148,10 +2128,10 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     const stewardName = `Int Delivery Operator ${run}`;
     expect(history[0]?.text).toMatch(/^Billed at the till, bill \S+ · /);
     // The cashier giving it to the steward who already had it changed nothing, so is not a step.
-    expect(history.slice(-9).map((step) => step.text)).toEqual([
+    // Billed at the till it starts in the kitchen: no separate 'Kitchen started preparing'.
+    expect(history.slice(-8).map((step) => step.text)).toEqual([
       `Given to ${stewardName}`,
       `Taken off ${stewardName}`,
-      'Kitchen started preparing',
       'Ready for delivery',
       `Given to ${stewardName}`,
       'Picked up for delivery',
@@ -2221,11 +2201,28 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       'You cannot approve a complimentary meal.',
     ]);
 
+    // The till's Select approver: who may approve complimentary meals here, never the cashier.
+    const approvers = await cashier.api(
+      'GET',
+      `/pos/complimentary-approvers?counterId=${fx.counterId}`,
+    );
+    expect(approvers.status).toBe(200);
+    const approverRows = approvers.data as unknown as Array<{ id: string; name: string }>;
+    expect(approverRows.map((row) => row.id)).not.toContain(users.cashierId);
+    const approver = approverRows[0]!;
+
     // Sent for approval: nothing billed, nothing to the kitchen yet. Sent twice, it is one request.
-    const sent = await cashier.api('POST', '/pos/complimentary-requests', meal('comp-req'));
+    // For staff (the old app, 2026-12-23): the employee and the approver picked go with it.
+    const sent = await cashier.api('POST', '/pos/complimentary-requests', {
+      ...meal('comp-req'),
+      approverId: approver.id,
+      complimentaryFor: 'STAFF',
+    });
     expect(sent.status).toBe(201);
     expect(sent.data).toMatchObject({
       items: [{ name: tea.name, quantity: 2 }],
+      approver: approver.name,
+      complimentaryFor: 'STAFF',
       reason: 'Duty doctor',
       requestedBy: expect.any(String) as unknown,
       status: 'PENDING',
@@ -2255,7 +2252,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       grandTotal: 50,
       isComplimentary: true,
       paymentMode: null,
-      status: 'PLACED',
+      status: 'PREPARING',
     });
     expect(String(approved.data.billNumber)).toMatch(/^IHC/);
     expect(
@@ -2284,6 +2281,65 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       status: 'REJECTED',
     });
     expect(await billsOf('comp-reject')).toBe(0);
+
+    // At the till (the old app, 2026-12-23): the approver picked gets a code on their mobile; the
+    // cashier types it in and the meal is billed at once, recording who approved it.
+    const codes: Array<{ mobile: string; otp: string }> = [];
+    vi.spyOn(SmsService.prototype, 'isConfigured').mockReturnValue(true);
+    vi.spyOn(SmsService.prototype, 'sendOtp').mockImplementation((to, otp) => {
+      codes.push({ mobile: to, otp });
+      return Promise.resolve();
+    });
+    // A code sent a run ago would hold the next back a minute.
+    await h.rawQuery(
+      'DELETE FROM staff_discount_otps WHERE employee_code = $1',
+      `approver:${approver.id}`,
+    );
+    const notApprover = await cashier.api('POST', '/pos/complimentary-approvers/otp', {
+      approverId: users.cashierId,
+      counterId: fx.counterId,
+    });
+    expect([notApprover.status, notApprover.body.message]).toEqual([
+      400,
+      'Pick an approver from the list.',
+    ]);
+    const code = await cashier.api('POST', '/pos/complimentary-approvers/otp', {
+      approverId: approver.id,
+      counterId: fx.counterId,
+    });
+    expect(code.status).toBe(201);
+    expect(code.data.sentTo).toMatch(/^\*{6}\d{4}$/);
+    expect(codes).toHaveLength(1);
+    const unproved = await cashier.api('POST', '/pos/orders', {
+      ...meal('comp-otp'),
+      approverId: approver.id,
+      approverToken: 'not-a-token',
+      complimentaryFor: 'STAFF',
+    });
+    expect([unproved.status, unproved.body.message]).toEqual([
+      400,
+      'The complimentary meal needs the code sent to the approver. Send it, then enter it.',
+    ]);
+    const verified = await cashier.api('POST', '/pos/complimentary-approvers/verify', {
+      code: codes[0]!.otp,
+      counterId: fx.counterId,
+      otpId: code.data.otpId,
+    });
+    expect(verified.status).toBe(201);
+    const billed = await cashier.api('POST', '/pos/orders', {
+      ...meal('comp-otp'),
+      approverId: approver.id,
+      approverToken: verified.data.approverToken,
+      complimentaryFor: 'STAFF',
+    });
+    expect(billed.status).toBe(201);
+    expect(String(billed.data.billNumber)).toMatch(/^IHC/);
+    expect(
+      await h.rawQuery(
+        'SELECT complimentary_for, complimentary_approved_by FROM restaurant_orders WHERE external_order_id = $1',
+        `comp-otp-${run}`,
+      ),
+    ).toEqual([{ complimentary_approved_by: approver.id, complimentary_for: 'STAFF' }]);
   });
 
   it('order amendments: a bill paid by hand or online is cancelled there; one paid online only that way', async () => {

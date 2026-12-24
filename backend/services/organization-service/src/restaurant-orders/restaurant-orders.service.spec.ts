@@ -760,3 +760,23 @@ test('delayed: the expected-ready time is pushed back, only while still being ma
     ConflictException,
   );
 });
+
+test("live orders: a guest's QR or kiosk bill is said as one, so the till can accept it", async () => {
+  const { listed, service } = setUp();
+  listed.push(
+    { id: 'o1', lines: [], qrOrder: { source: 'QR' }, source: 'COUNTER', stewardId: null },
+    { id: 'o2', lines: [], qrOrder: { source: 'KIOSK' }, source: 'COUNTER', stewardId: null },
+    { id: 'o3', lines: [], qrOrder: null, source: 'COUNTER', stewardId: null },
+  );
+
+  const orders = await service.listActive('restaurant-1');
+
+  assert.deepEqual(
+    orders.map((order) => [order.id, order.source, 'qrOrder' in order]),
+    [
+      ['o1', 'QR', false],
+      ['o2', 'KIOSK', false],
+      ['o3', 'COUNTER', false],
+    ],
+  );
+});

@@ -1,3 +1,5 @@
+import type { AccessResolver } from '@aahar/auth';
+
 // No import of int-harness here: importing it installs the fetch guard.
 type Raw = { $queryRawUnsafe<T>(sql: string, ...values: unknown[]): Promise<T> };
 
@@ -41,4 +43,18 @@ export async function superAdminForRun(
     );
   }
   return user!;
+}
+
+/**
+ * A run's Super Admin counts as having every location ticked. The rule itself (only ticked ones)
+ * would hold them back whenever another suite, running at the same time, adds a location.
+ */
+export function everyLocationTicked(resolver: AccessResolver, userId: string): void {
+  const resolve = resolver.resolve.bind(resolver);
+  resolver.resolve = async (id) => {
+    const access = await resolve(id);
+    return access && id === userId
+      ? { ...access, allowedHospitalIds: null, locationScope: 'ALL' }
+      : access;
+  };
 }

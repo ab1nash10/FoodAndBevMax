@@ -94,7 +94,6 @@ function setUp() {
           kioskCounterId: null,
           location: null,
           restaurantName: restaurants[where.id]!.name,
-          staffDiscountApplicable: false,
         }),
       // Juice Bar has no In Room Dining.
       findMany: ({ where }: { where: { id: { in: string[] }; inRoomDiningEnabled?: boolean } }) =>

@@ -8,7 +8,6 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
-  Put,
   Query,
   Req,
   UseGuards,
@@ -18,6 +17,8 @@ import { Throttle } from '@nestjs/throttler';
 import { getActorId, getIpAddress, type RequestContextLike } from '../common/request-context';
 import {
   CancelPosOrderDto,
+  ComplimentaryApproversQueryDto,
+  SendApproverOtpDto,
   ComplimentaryRequestsQueryDto,
   CollectPaymentDto,
   CreatePosOrderDto,
@@ -30,7 +31,6 @@ import {
   PosSummaryQueryDto,
   SendStaffOtpDto,
   SetMenuAvailabilityDto,
-  SetStaffDiscountsDto,
   VerifyStaffOtpDto,
 } from './dto/pos.dto';
 import { PosService } from './pos.service';
@@ -237,6 +237,40 @@ export class PosController {
     };
   }
 
+  @Get('complimentary-approvers')
+  @Permissions('POS_COMPLIMENTARY_ADD', 'POS_COMPLIMENTARY_APPROVE')
+  @ApiOperation({ summary: "Who may approve a complimentary meal at the counter's location" })
+  @ApiOkResponse({ description: 'Approvers returned.' })
+  async complimentaryApprovers(@Query() query: ComplimentaryApproversQueryDto) {
+    return {
+      data: await this.pos.complimentaryApprovers(query.counterId),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('complimentary-approvers/otp')
+  @RequireTill({ from: 'body', kind: 'counterId' })
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Permissions('POS_COMPLIMENTARY_ADD')
+  @ApiOperation({ summary: "Send a code to the approver's mobile to approve a complimentary meal" })
+  @ApiOkResponse({ description: 'Code sent.' })
+  async sendApproverOtp(@Body() body: SendApproverOtpDto) {
+    return { data: await this.staffOtp.sendApprover(body), message: 'Success', success: true };
+  }
+
+  @Post('complimentary-approvers/verify')
+  @RequireTill({ from: 'body', kind: 'counterId' })
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Permissions('POS_COMPLIMENTARY_ADD')
+  @ApiOperation({ summary: "Check the approver's code; right, a token the next bill uses up" })
+  @ApiOkResponse({ description: 'Approved.' })
+  async verifyApproverOtp(@Body() body: VerifyStaffOtpDto) {
+    const { employeeToken } = await this.staffOtp.verify(body);
+
+    return { data: { approverToken: employeeToken }, message: 'Success', success: true };
+  }
+
   @Get('complimentary-requests')
   @Permissions('POS_COMPLIMENTARY_ADD', 'POS_COMPLIMENTARY_APPROVE')
   @ApiOperation({ summary: 'Complimentary meals waiting for approval, and those decided today' })
@@ -394,34 +428,6 @@ export class PosController {
   @ApiOkResponse({ description: 'Staff discount confirmed.' })
   async verifyStaffOtp(@Body() body: VerifyStaffOtpDto) {
     return { data: await this.staffOtp.verify(body), message: 'Success', success: true };
-  }
-
-  @Get('staff-discounts/:restaurantId')
-  @Permissions('RESTAURANT_VIEW')
-  @ApiOperation({ summary: "A restaurant's staff discount for each employee type" })
-  @ApiOkResponse({ description: 'Staff discounts returned.' })
-  async staffDiscounts(@Param('restaurantId', ParseUUIDPipe) restaurantId: string) {
-    return { data: await this.pos.staffDiscounts(restaurantId), message: 'Success', success: true };
-  }
-
-  @Put('staff-discounts/:restaurantId')
-  @Permissions('RESTAURANT_UPDATE')
-  @ApiOperation({ summary: "Set a restaurant's staff discount for each employee type" })
-  @ApiOkResponse({ description: 'Staff discounts saved.' })
-  async setStaffDiscounts(
-    @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
-    @Body() body: SetStaffDiscountsDto,
-    @CurrentUser() user: JwtRequestUser | undefined,
-    @Req() request: RequestContextLike,
-  ) {
-    return {
-      data: await this.pos.setStaffDiscounts(restaurantId, body, {
-        actorId: getActorId(user),
-        ipAddress: getIpAddress(request),
-      }),
-      message: 'Success',
-      success: true,
-    };
   }
 
   @Get('stock-summary')

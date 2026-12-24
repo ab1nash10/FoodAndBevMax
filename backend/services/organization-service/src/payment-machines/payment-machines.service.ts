@@ -16,6 +16,8 @@ import {
 
 type PaymentMachineClient = Prisma.TransactionClient;
 
+const LOG_LIMIT = 50;
+
 function toPaymentMachineResponse(paymentMachine: PaymentMachineWithRelations) {
   return {
     createdAt: paymentMachine.createdAt,
@@ -106,6 +108,42 @@ export class PaymentMachinesService {
 
   async getById(id: string) {
     return toPaymentMachineResponse(await this.findActivePaymentMachine(id));
+  }
+
+  /** What was sent to the machine, newest first: its payments and the sends refused. */
+  async logs(id: string) {
+    await this.findActivePaymentMachine(id);
+    const [payments, refused] = await Promise.all([
+      this.paymentMachines.findPayments(id, LOG_LIMIT),
+      this.paymentMachines.findRefused(id, LOG_LIMIT),
+    ]);
+
+    return [
+      ...payments.map((payment) => ({
+        amount: Number(payment.amount),
+        at: payment.createdAt,
+        billNumber: payment.order?.billNumber ?? null,
+        error: null as string | null,
+        mode: payment.paymentMode,
+        reference: payment.providerRef,
+        status: payment.status,
+      })),
+      ...refused.map((entry) => {
+        const sent = (entry.newValue ?? {}) as { amount?: number; error?: string; mode?: string };
+
+        return {
+          amount: sent.amount ?? 0,
+          at: entry.createdAt,
+          billNumber: null,
+          error: sent.error ?? null,
+          mode: sent.mode ?? null,
+          reference: null,
+          status: 'REFUSED',
+        };
+      }),
+    ]
+      .sort((a, b) => b.at.getTime() - a.at.getTime())
+      .slice(0, LOG_LIMIT);
   }
 
   async create(dto: CreatePaymentMachineDto, context: ActorContext) {

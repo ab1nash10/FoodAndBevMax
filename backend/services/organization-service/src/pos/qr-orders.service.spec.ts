@@ -169,7 +169,6 @@ function setUp(
           kioskCounterId: null,
           location: null,
           restaurantName: 'Cafe',
-          staffDiscountApplicable: false,
           ...restaurant,
         }),
     },
@@ -601,7 +600,7 @@ test('a guest waits a minute before asking for another OTP', async () => {
 });
 
 test('an employee signed in with their registered mobile gets their discount without asking', async () => {
-  const { payments, service } = setUp({ staffDiscountApplicable: true });
+  const { payments, service } = setUp();
 
   const discount = await service.guestDiscount('restaurant-1', 'token', order.guestToken);
   await service.createOrder('restaurant-1', 'token', { ...order, channel: 'COUNTER' });
@@ -688,7 +687,6 @@ test('a location that picked a gateway without saving its keys takes no UPI from
 test("a kiosk order needs the guest signed in for it; an employee's mobile gets their discount", async () => {
   const { payments, service } = setUp({
     kioskCounterId: 'counter-1',
-    staffDiscountApplicable: true,
   });
   const kioskOrder = {
     clientOrderId: 'kiosk-1',

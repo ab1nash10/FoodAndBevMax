@@ -11,7 +11,6 @@ import { ConfigService } from '@nestjs/config';
 import {
   ComplimentaryRequestStatus,
   CounterShiftStatus,
-  EmploymentType,
   InventoryLocationType,
   ItemType,
   MenuServeAt,
@@ -46,7 +45,6 @@ import type {
   PosMenuQueryDto,
   PosOrderLineDto,
   PosSummaryQueryDto,
-  SetStaffDiscountsDto,
 } from './dto/pos.dto';
 import { heldStock, type StockHold } from './stock-holds';
 import {
@@ -55,12 +53,7 @@ import {
   kotNumber,
   tillCancelRefusal,
 } from '../restaurant-orders/restaurant-orders.service';
-import {
-  billModeOf,
-  findCardMachine,
-  plutusBaseUrl,
-  providersAt,
-} from './online-payment-providers';
+import { billModeOf, plutusBaseUrl } from './online-payment-providers';
 import {
   billNumber,
   financialYear,
@@ -84,7 +77,11 @@ import {
   tally,
   userNames,
 } from './shifts';
-import { confirmStaffDiscount, useStaffDiscountOf } from './staff-discount-confirm';
+import {
+  confirmStaffDiscount,
+  useApproverCode,
+  useStaffDiscountOf,
+} from './staff-discount-confirm';
 
 type Client = Prisma.TransactionClient | PrismaService;
 
@@ -238,7 +235,6 @@ const counterSelect = {
       legalName: true,
       restaurantCode: true,
       restaurantName: true,
-      staffDiscountApplicable: true,
       upiId: true,
     },
   },
@@ -488,6 +484,7 @@ export class PosService {
             restaurantId: true,
           },
         },
+        id: true,
         openedAt: true,
       },
       where: {
@@ -501,6 +498,7 @@ export class PosService {
     return {
       counterName: shift.counter.counterName,
       hasTill: (await countersWithTill(this.prisma, [shift.counter])).has(shift.counter.id),
+      id: shift.id,
       openedAt: shift.openedAt,
       restaurantName: shift.counter.restaurant.restaurantName,
     };
@@ -1160,7 +1158,9 @@ export class PosService {
     if (
       billing &&
       dto.isComplimentary &&
-      !context.permissions?.includes('POS_COMPLIMENTARY_APPROVE')
+      !context.permissions?.includes('POS_COMPLIMENTARY_APPROVE') &&
+      // Or one who may add it brings the approver's code (checked as it bills).
+      !(context.permissions?.includes('POS_COMPLIMENTARY_ADD') && dto.approverToken)
     ) {
       throw new ForbiddenException('You cannot approve a complimentary meal.');
     }
@@ -1200,6 +1200,13 @@ export class PosService {
 
     if (existing) {
       return this.complimentaryView(existing);
+    }
+
+    if (
+      dto.approverId &&
+      !(await this.complimentaryApprovers(counter.id)).some((user) => user.id === dto.approverId)
+    ) {
+      throw new BadRequestException('Pick an approver from the list.');
     }
 
     const { priced } = await this.quote(this.prisma, counter, dto, new Date());
@@ -1244,6 +1251,47 @@ export class PosService {
   }
 
   /**
+   * The till's Select approver (the old app, 2026-12-23): active users at the counter's location,
+   * who hold POS_COMPLIMENTARY_APPROVE by role or by a tick of their
+   * own, and have not had it taken away by one.
+   */
+  async complimentaryApprovers(counterId: string) {
+    const { hospitalId } = await this.findCounter(counterId);
+    const permission = { code: 'POS_COMPLIMENTARY_APPROVE', deletedAt: null };
+
+    return this.prisma.user.findMany({
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true },
+      where: {
+        AND: [
+          {
+            OR: [{ hospitalId }, { assignedHospitals: { some: { deletedAt: null, hospitalId } } }],
+          },
+          {
+            OR: [
+              {
+                roles: {
+                  some: {
+                    deletedAt: null,
+                    role: {
+                      deletedAt: null,
+                      permissions: { some: { deletedAt: null, permission } },
+                    },
+                  },
+                },
+              },
+              { permissionOverrides: { some: { deletedAt: null, granted: true, permission } } },
+            ],
+          },
+        ],
+        deletedAt: null,
+        permissionOverrides: { none: { deletedAt: null, granted: false, permission } },
+        status: 'ACTIVE',
+      },
+    });
+  }
+
+  /**
    * The complimentary meals waiting for approval, and those decided in the last day (so the
    * sender sees what became of theirs), newest first. An approver sees everyone's at their
    * locations; anyone else only their own.
@@ -1280,7 +1328,7 @@ export class PosService {
         tx,
         counter,
         request.clientOrderId,
-        { ...dto, isComplimentary: true, onlinePaymentId: undefined },
+        { ...dto, approverId: context.actorId, isComplimentary: true, onlinePaymentId: undefined },
         { ...context, actorId: request.requestedBy },
         request.tillId ?? undefined,
       );
@@ -1377,7 +1425,11 @@ export class PosService {
     const [names, counters] = await Promise.all([
       userNames(
         this.prisma,
-        rows.flatMap((row) => [row.requestedBy, row.decidedBy]),
+        rows.flatMap((row) => [
+          row.requestedBy,
+          row.decidedBy,
+          (row.order as { approverId?: string } | null)?.approverId ?? null,
+        ]),
       ),
       this.prisma.counter.findMany({
         select: { id: true, restaurant: { select: { restaurantName: true } } },
@@ -1392,7 +1444,11 @@ export class PosService {
       const order = row.order as unknown as Partial<CreatePosOrderDto>;
 
       return {
+        approver: order.approverId ? (names.get(order.approverId) ?? null) : null,
         channel: order.channel ?? OrderChannel.COUNTER,
+        complimentaryFor: order.complimentaryFor ?? null,
+        customerName: order.customerName ?? null,
+        employeeCode: order.employeeCode ?? null,
         createdAt: row.createdAt,
         decidedAt: row.decidedAt,
         decidedBy: row.decidedBy ? (names.get(row.decidedBy) ?? null) : null,
@@ -1599,36 +1655,13 @@ export class PosService {
   }
 
   /**
-   * Where the till takes a mode through a provider, a bill in that mode comes with the provider's
-   * payment: a typed reference proves nothing, so cash could be booked as UPI or card and kept.
-   * UPI through Razorpay or PayU, unless the restaurant has its own UPI QR (paid to its own
-   * account; no provider to ask, so typed in as before); cards on the counter's Pine Labs machine.
-   * Other modes, and modes with nothing set up, stay typed in.
+   * UPI or card taken away from the till's card machine (the till's "Other") is recorded only with
+   * its transaction ID (the user, 2026-12-24). The server cannot check the ID itself: the shift's
+   * reconciliation is what shows a wrong one.
    */
-  private async requireOnlineProof(
-    tx: Prisma.TransactionClient,
-    counter: Awaited<ReturnType<PosService['findCounter']>>,
-    mode: PaymentMode | undefined,
-  ) {
-    // UPI goes online where the counter's location has Razorpay or PayU set up.
-    if (
-      mode === PaymentMode.UPI &&
-      !counter.restaurant.upiId?.trim() &&
-      this.config &&
-      (await providersAt(tx, this.config, counter.hospitalId)).size > 0
-    ) {
-      throw new BadRequestException(
-        'Take UPI on the till’s QR: this counter collects UPI online, so a typed reference is not accepted.',
-      );
-    }
-
-    if (
-      mode === PaymentMode.CARD &&
-      (await findCardMachine(tx, this.plutusUrl, { counterId: counter.id }))
-    ) {
-      throw new BadRequestException(
-        'Take the card on this counter’s card machine: a typed card reference is not accepted here.',
-      );
+  private requireTransactionId(mode: PaymentMode | undefined, reference: string | undefined) {
+    if ((mode === PaymentMode.UPI || mode === PaymentMode.CARD) && !optionalText(reference)) {
+      throw new BadRequestException('Enter the transaction ID.');
     }
   }
 
@@ -1702,7 +1735,7 @@ export class PosService {
     }
 
     if (!online && !isComplimentary && totals.grandTotal > 0) {
-      await this.requireOnlineProof(tx, counter, dto.paymentMode);
+      this.requireTransactionId(dto.paymentMode, dto.paymentReference);
     }
 
     // Taking the location's next invoice number locks its row until the bill commits, so bills
@@ -1733,12 +1766,26 @@ export class PosService {
     // six digits (the user, 2026-12-04), within GST's 16 characters.
     const head = `${isComplimentary ? 'IHC' : ''}${erpUnit(counter.hospital)}`;
 
+    // By the approver whose code the bill brings, used up with the bill so a failed bill leaves
+    // it for the retry. Without one, only an approver may bill (a waiting request they approve).
+    const approvedBy = !isComplimentary
+      ? null
+      : !dto.approverToken && context.permissions?.includes('POS_COMPLIMENTARY_APPROVE')
+        ? (dto.approverId ?? context.actorId ?? null)
+        : await useApproverCode(tx, {
+            approverId: dto.approverId,
+            restaurantId: counter.restaurantId,
+            token: dto.approverToken,
+          });
+
     const order = await tx.restaurantOrder.create({
       data: {
         bedNumber: optionalText(dto.bedNumber),
         billNumber: billNumber(head, counts.sequenceYear ?? year, taken),
         businessDate,
         channel: dto.channel,
+        complimentaryApprovedBy: approvedBy,
+        complimentaryFor: isComplimentary ? (dto.complimentaryFor ?? null) : null,
         complimentaryReason: isComplimentary ? optionalText(dto.complimentaryReason) : null,
         counterId: counter.id,
         createdBy: context.actorId,
@@ -1793,7 +1840,11 @@ export class PosService {
         senderId: counter.id,
         shiftId: shift.id,
         source: OrderSource.COUNTER,
-        status: OrderStatus.PLACED,
+        // Billed at the till it goes straight to the kitchen (the user, 2026-12-24); a guest's QR
+        // or kiosk order (no one signed in) waits for the POS operator to accept it.
+        ...(context.actorId === undefined
+          ? { status: OrderStatus.PLACED }
+          : { acceptedAt: new Date(), status: OrderStatus.PREPARING }),
         subtotal: totals.subtotal,
       },
       select: { billNumber: true, id: true },
@@ -2055,8 +2106,8 @@ export class PosService {
 
   /**
    * Who an Employee ID belongs to and the staff discount they get at this counter: their
-   * employee type's rate at its restaurant, when the restaurant gives staff discount and the
-   * employee is eligible (0 otherwise). An ID that matches no active employee is refused.
+   * best live Employee Discount rule at its restaurant, when the employee is eligible (0
+   * otherwise). An ID that matches no active employee is refused.
    *
    * Staff get their discount at every Max location, not only their own, so the lookup reads past
    * the cashier's location limit; it returns only the name, type and eligibility.
@@ -2072,6 +2123,7 @@ export class PosService {
       async () =>
         await client.employee.findFirst({
           select: {
+            department: true,
             eligibleForDiscount: true,
             employeeCode: true,
             employeeName: true,
@@ -2089,26 +2141,22 @@ export class PosService {
       throw new BadRequestException(`No active employee with ID ${employeeCode}.`);
     }
 
-    const restaurant = await client.restaurant.findUniqueOrThrow({
-      select: { staffDiscountApplicable: true },
-      where: { id: counter.restaurantId },
-    });
-    // The restaurant's live Employee Discount rules; the best one on now applies (India time).
-    const rules =
-      restaurant.staffDiscountApplicable && employee.eligibleForDiscount
-        ? await client.employeeDiscount.findMany({
-            select: {
-              daysOfWeek: true,
-              discountPercent: true,
-              employmentType: true,
-              endTime: true,
-              id: true,
-              name: true,
-              startTime: true,
-            },
-            where: { archivedAt: null, restaurantId: counter.restaurantId },
-          })
-        : [];
+    // The restaurant's live Employee Discount rules are all that decides (nothing to switch on);
+    // the best one on now applies (India time).
+    const rules = employee.eligibleForDiscount
+      ? await client.employeeDiscount.findMany({
+          select: {
+            daysOfWeek: true,
+            discountPercent: true,
+            employmentType: true,
+            endTime: true,
+            id: true,
+            name: true,
+            startTime: true,
+          },
+          where: { archivedAt: null, restaurantId: counter.restaurantId },
+        })
+      : [];
     const rule = bestDiscountRule(
       rules.map((entry) => ({ ...entry, discountPercent: toNumber(entry.discountPercent) })),
       employee.employmentType,
@@ -2124,84 +2172,23 @@ export class PosService {
 
   /** For the till: only what it shows the cashier (who, their type, the discount here). */
   async lookupEmployee(query: EmployeeLookupQueryDto) {
-    const { discountName, discountPercent, employeeCode, employeeName, employmentType } =
-      await this.employeeDiscount(await this.findCounter(query.counterId), query.code.trim());
-
-    return { discountName, discountPercent, employeeCode, employeeName, employmentType };
-  }
-
-  /** A restaurant's staff discount: whether it gives one, and the rate for each employee type. */
-  async staffDiscounts(restaurantId: string) {
-    const restaurant = await this.prisma.restaurant.findFirst({
-      select: {
-        id: true,
-        restaurantName: true,
-        staffDiscountApplicable: true,
-        staffDiscounts: { select: { discountPercent: true, employmentType: true } },
-      },
-      where: { deletedAt: null, id: restaurantId },
-    });
-
-    if (!restaurant) {
-      throw new NotFoundException('Restaurant not found.');
-    }
+    const {
+      department,
+      discountName,
+      discountPercent,
+      employeeCode,
+      employeeName,
+      employmentType,
+    } = await this.employeeDiscount(await this.findCounter(query.counterId), query.code.trim());
 
     return {
-      rates: Object.values(EmploymentType).map((employmentType) => ({
-        discountPercent: toNumber(
-          restaurant.staffDiscounts.find((rate) => rate.employmentType === employmentType)
-            ?.discountPercent ?? 0,
-        ),
-        employmentType,
-      })),
-      restaurantId: restaurant.id,
-      restaurantName: restaurant.restaurantName,
-      staffDiscountApplicable: restaurant.staffDiscountApplicable,
+      department,
+      discountName,
+      discountPercent,
+      employeeCode,
+      employeeName,
+      employmentType,
     };
-  }
-
-  async setStaffDiscounts(restaurantId: string, dto: SetStaffDiscountsDto, context: ActorContext) {
-    const before = await this.staffDiscounts(restaurantId);
-
-    await this.prisma.$transaction(async (tx) => {
-      await tx.restaurant.update({
-        data: { staffDiscountApplicable: dto.staffDiscountApplicable, updatedBy: context.actorId },
-        where: { id: restaurantId },
-      });
-
-      for (const rate of dto.rates) {
-        await tx.restaurantStaffDiscount.upsert({
-          create: {
-            discountPercent: rate.discountPercent,
-            employmentType: rate.employmentType,
-            restaurantId,
-            updatedBy: context.actorId,
-          },
-          update: { discountPercent: rate.discountPercent, updatedBy: context.actorId },
-          where: {
-            restaurantId_employmentType: { employmentType: rate.employmentType, restaurantId },
-          },
-        });
-      }
-
-      await this.auditLog.record(
-        {
-          action: 'UPDATE',
-          actorId: context.actorId,
-          entityId: restaurantId,
-          entityName: 'restaurant_staff_discounts',
-          ipAddress: context.ipAddress,
-          newValue: dto,
-          oldValue: {
-            rates: before.rates,
-            staffDiscountApplicable: before.staffDiscountApplicable,
-          },
-        },
-        tx,
-      );
-    });
-
-    return this.staffDiscounts(restaurantId);
   }
 
   /**
@@ -2256,7 +2243,7 @@ export class PosService {
         ? await this.paidOnline(tx, counter.id, dto.onlinePaymentId, amount, `collect-${id}`)
         : null;
 
-      if (!online) await this.requireOnlineProof(tx, counter, dto.paymentMode);
+      if (!online) this.requireTransactionId(dto.paymentMode, dto.paymentReference);
 
       const mode = online ? billModeOf(online) : dto.paymentMode!;
       const { count } = await tx.restaurantOrder.updateMany({

@@ -133,10 +133,20 @@ void test('roles, overrides and hospitals: only live rows count', { skip }, asyn
   );
 });
 
-void test('a live ALL-scope role means every hospital', { skip }, async () => {
-  const access = await new AccessResolver(prisma).resolve(ids.everywhere ?? '');
-  assert.equal(access?.locationScope, 'ALL');
-  assert.equal(access?.allowedHospitalIds, null);
+void test('a live ALL-scope role means every hospital ticked for them', { skip }, async () => {
+  const userId = ids.everywhere ?? '';
+  const some = await new AccessResolver(prisma).resolve(userId);
+  assert.equal(some?.locationScope, 'MULTI');
+  assert.ok(Array.isArray(some?.allowedHospitalIds));
+
+  await prisma.$executeRaw`
+    INSERT INTO user_hospitals (id, user_id, hospital_id, updated_at)
+    SELECT gen_random_uuid(), ${userId}::uuid, h.id, now() FROM hospitals h
+    WHERE h.deleted_at IS NULL
+    ON CONFLICT (user_id, hospital_id) DO UPDATE SET deleted_at = NULL`;
+  const all = await new AccessResolver(prisma).resolve(userId);
+  assert.equal(all?.locationScope, 'ALL');
+  assert.equal(all?.allowedHospitalIds, null);
 });
 
 void test('no roles: SINGLE scope, the home hospital, no permissions', { skip }, async () => {

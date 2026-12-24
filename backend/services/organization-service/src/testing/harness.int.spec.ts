@@ -28,7 +28,9 @@ describe.skipIf(!databaseUrl)('integration harness', { timeout: 30_000 }, () => 
   });
 
   it('refuses any call off this machine, so no gateway is ever reached', async () => {
-    await expect(fetch('https://example.com/')).rejects.toThrow(/may not call https:\/\/example\.com/);
+    await expect(fetch('https://example.com/')).rejects.toThrow(
+      /may not call https:\/\/example\.com/,
+    );
   });
 
   it('names each inventory table’s id, and the links to it, after the table', async () => {
@@ -57,7 +59,9 @@ describe.skipIf(!databaseUrl)('integration harness', { timeout: 30_000 }, () => 
        RETURNING id, session_version AS "sessionVersion"`,
       h.superAdmin.id,
     );
-    expect((await h.api('GET', '/hospitals?limit=1', undefined, h.signFor(user!))).status).toBe(200);
+    expect((await h.api('GET', '/hospitals?limit=1', undefined, h.signFor(user!))).status).toBe(
+      200,
+    );
     expect((await h.api('GET', '/hospitals?limit=1')).status).toBe(401);
   });
 });

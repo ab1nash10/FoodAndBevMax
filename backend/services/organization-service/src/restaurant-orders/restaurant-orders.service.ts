@@ -347,6 +347,8 @@ export class RestaurantOrdersService {
         delayMinutes: true,
         grandTotal: true,
         lines: { select: { restaurantMenu: { select: { preparationTimeMinutes: true } } } },
+        // A guest's bill is made at the counter: said as the QR or kiosk order it is.
+        qrOrder: { select: { source: true } },
       },
       take: 300,
       where: { placedAt: { gte: activeSince() }, restaurantId, status: { in: ACTIVE_STATUSES } },
@@ -354,7 +356,7 @@ export class RestaurantOrdersService {
 
     // When it should be ready (the slowest dish after it was placed), for the card's Delayed.
     return this.withStewardNames(
-      orders.map(({ delayMinutes, grandTotal, lines, ...order }) => {
+      orders.map(({ delayMinutes, grandTotal, lines, qrOrder, ...order }) => {
         const minutes = Math.max(
           0,
           ...lines.map((line) => line.restaurantMenu?.preparationTimeMinutes ?? 0),
@@ -363,6 +365,7 @@ export class RestaurantOrdersService {
         return {
           ...order,
           grandTotal: grandTotal == null ? null : toNumber(grandTotal),
+          source: qrOrder ? qrOrder.source : order.source,
           readyBy: minutes
             ? new Date(
                 order.placedAt.valueOf() + (minutes + pushedBack(delayMinutes)) * 60_000,
@@ -413,7 +416,7 @@ export class RestaurantOrdersService {
       where: {
         lines: { some: ofKitchen },
         // A guest's QR order waits for the POS operator to accept it.
-        NOT: { source: OrderSource.QR, status: OrderStatus.PLACED },
+        NOT: { qrOrder: { isNot: null }, status: OrderStatus.PLACED },
         placedAt: { gte: activeSince() },
         status: { in: ACTIVE_STATUSES },
       },
