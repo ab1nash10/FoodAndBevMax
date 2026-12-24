@@ -82,19 +82,20 @@ export function StockLevelsPageClient() {
         action={
           <>
             {stores.length > 1 ? (
-              <Select
-                aria-label="Store"
-                className="w-56"
-                onChange={(event) => setStoreId(event.target.value)}
-                value={storeId}
-              >
-                <option value="">All stores</option>
-                {stores.map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </Select>
+              <div className="w-56">
+                <Select
+                  aria-label="Store"
+                  onChange={(event) => setStoreId(event.target.value)}
+                  value={storeId}
+                >
+                  <option value="">All stores</option>
+                  {stores.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             ) : null}
             <IfCanOpen href="/inventory/transfers/new">
               <Button asChild variant="outline">

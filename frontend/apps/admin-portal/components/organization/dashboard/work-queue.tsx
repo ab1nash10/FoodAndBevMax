@@ -152,11 +152,15 @@ export function WorkQueue({
   };
   const tasks: Task[] = [
     ...(queue.transfers.data?.items ?? []).map((transfer): Task => ({
-      action: 'Acknowledge',
+      // The store counts a return in; everything else is acknowledged on the till.
+      action: transfer.destinationType === 'STORE' ? 'Count' : 'View',
       // A pending transfer's updatedAt is its dispatch: that is how long it has waited.
       createdAt: transfer.updatedAt,
       description: `${transferRoute(transfer)} · ${plural(transfer.lines.length, 'item')} · ${transfer.hospital.hospitalName}`,
-      href: `/inventory/transfers/${transfer.id}/acknowledge`,
+      href:
+        transfer.destinationType === 'STORE'
+          ? `/inventory/transfers/${transfer.id}/acknowledge`
+          : recordHref(taskListHref.transfer, { id: transfer.id }),
       id: transfer.id,
       kind: 'transfer',
       recordHref: recordHref(taskListHref.transfer, { id: transfer.id }),

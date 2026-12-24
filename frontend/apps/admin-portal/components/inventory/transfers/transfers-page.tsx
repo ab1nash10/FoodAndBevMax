@@ -2,7 +2,7 @@
 
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ClipboardCheck, Download, Printer } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
@@ -47,7 +47,6 @@ import { QueryState } from '@/components/inventory/shared/components';
 import {
   formatDate,
   useHospitals,
-  useKitchens,
   useRestaurants,
   useStores,
 } from '@/components/inventory/shared/utils';
@@ -56,7 +55,6 @@ import { longStatus } from '@/components/inventory/transfers/shared';
 import { readTransferPrefill } from '@/components/inventory/transfers/transfer-prefill';
 import { TransferDetails } from '@/components/inventory/transfers/transfer-details';
 import { queryKeys } from '@/lib/query-keys';
-import { prefetchOnIntent, transferDetailQuery } from '@/lib/detail-queries';
 import { useListLimit } from '@/lib/list-limit';
 
 const transferStatuses: TransferStatus[] = [
@@ -127,11 +125,14 @@ function transferSubtext(transfer: Transfer): { className: string; text: string 
   return transfer.remarks ? { className: 'text-ds-muted', text: transfer.remarks } : null;
 }
 
-/** `startNew` opens it on the New transfer panel (/inventory/transfers/new, maybe prefilled). */
+/**
+ * What the store sent out. Kitchen stock is on Kitchen -> Distribute stock, and the till alone
+ * acknowledges (POS -> Receive inventory): the user, 2026-12-23. `startNew` opens it on the New transfer panel (/inventory/transfers/new, maybe
+ * prefilled).
+ */
 export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: boolean }>) {
   const { isLoadingLocations, scopedHospitalId } = useLocationContext();
   const { hasPermission } = useAuth();
-  const canAcknowledge = hasPermission(['TRANSFER_ACKNOWLEDGE', 'RESTAURANT_TRANSFER_RECEIVE']);
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -145,13 +146,7 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
   // can open one location's list; the top-bar location wins whenever one is chosen.
   const [hospitalParam, setHospitalFilter] = useUrlParam('hospital');
   const hospitalFilter = scopedHospitalId ?? hospitalParam;
-  const [sourceTypeFilter, setSourceTypeFilter] = useUrlParam<'' | InventoryLocationType>(
-    'from',
-    '',
-    ['STORE', 'KITCHEN', 'RESTAURANT'],
-  );
   const [storeFilter, setStoreFilter] = useUrlParam('store');
-  const [kitchenFilter, setKitchenFilter] = useUrlParam('kitchen');
   const [restaurantFilter, setRestaurantFilter] = useUrlParam('to');
   const [statusFilter, setStatusFilter] = useUrlParam<TransferView>('view', '', transferStatuses);
   const [dateRange, setDateRange] = useUrlParam<TransferDateRange>('date', '', [
@@ -173,44 +168,28 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
   const selectedTransferId = searchParams.get('id');
   const hospitalsQuery = useHospitals();
   const storesQuery = useStores(hasPermission('STORE_VIEW') ? hospitalFilter : undefined);
-  const kitchensQuery = useKitchens(hospitalFilter);
   const restaurantsQuery = useRestaurants(hospitalFilter);
   const locationName = useLocationNames(hasPermission);
   const locationLink = useLocationHrefs(hasPermission);
 
   useOnScopeChange(scopedHospitalId, isLoadingLocations, () => {
     setHospitalFilter('');
-    setSourceTypeFilter('');
     setStoreFilter('');
-    setKitchenFilter('');
     setRestaurantFilter('');
     setPage(1);
   });
 
   const listFilters = {
-    // Store and kitchen stock goes to a restaurant's counter (2026-12-15); returns are elsewhere.
+    // Store stock goes to a restaurant's counter (2026-12-15); returns are elsewhere.
     destinationType: ['RESTAURANT', 'COUNTER'] satisfies InventoryLocationType[],
     toRestaurantId: restaurantFilter || undefined,
     fromDate: dateRangeStart(dateRange),
     hospitalId: hospitalFilter || undefined,
     search: search || undefined,
-    sourceId:
-      sourceTypeFilter === 'STORE'
-        ? storeFilter || undefined
-        : sourceTypeFilter === 'KITCHEN'
-          ? kitchenFilter || undefined
-          : undefined,
-    sourceType: sourceTypeFilter || undefined,
+    sourceId: storeFilter || undefined,
+    sourceType: 'STORE' as const,
   };
-  const filterKey = [
-    search,
-    hospitalFilter,
-    sourceTypeFilter,
-    storeFilter,
-    kitchenFilter,
-    restaurantFilter,
-    dateRange,
-  ];
+  const filterKey = [search, hospitalFilter, storeFilter, restaurantFilter, dateRange];
 
   const transfersQuery = useQuery({
     queryFn: async () => {
@@ -362,23 +341,14 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
   }
 
   const hasFilters = Boolean(
-    searchInput ||
-    hospitalParam ||
-    sourceTypeFilter ||
-    storeFilter ||
-    kitchenFilter ||
-    restaurantFilter ||
-    statusFilter ||
-    dateRange,
+    searchInput || hospitalParam || storeFilter || restaurantFilter || statusFilter || dateRange,
   );
 
   function clearFilters() {
     changeFilter(() => {
       setSearch('');
       setHospitalFilter('');
-      setSourceTypeFilter('');
       setStoreFilter('');
-      setKitchenFilter('');
       setRestaurantFilter('');
       setStatusFilter('');
       setDateRange('');
@@ -460,17 +430,6 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
                 variant="ghost"
               >
                 Recall
-              </Button>
-              <Button asChild>
-                <Link
-                  href={`/inventory/transfers/${selectedTransfer.id}/acknowledge`}
-                  {...prefetchOnIntent(() =>
-                    queryClient.prefetchQuery(transferDetailQuery(selectedTransfer.id)),
-                  )}
-                >
-                  <ClipboardCheck aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
-                  Acknowledge
-                </Link>
               </Button>
             </>
           ) : undefined
@@ -583,17 +542,6 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
       align: 'end',
       cell: (transfer) => (
         <span className="flex flex-wrap items-center justify-end gap-2">
-          {/* What the row waits on, in plain view; on a phone it is inside the transfer. */}
-          {transfer.status === 'PENDING_ACKNOWLEDGEMENT' && canAcknowledge ? (
-            <Button asChild className="hidden sm:inline-flex" size="sm">
-              <Link
-                aria-label={`Acknowledge ${transfer.transferNumber}`}
-                href={`/inventory/transfers/${transfer.id}/acknowledge`}
-              >
-                Acknowledge
-              </Link>
-            </Button>
-          ) : null}
           <Button
             aria-label={`Print memo ${transfer.transferNumber}`}
             disabled={printMemo.isPending}
@@ -636,7 +584,7 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
           </>
         }
         count={totalQuery.data}
-        description="Stock sent to a restaurant, which receives it on its till."
+        description="Stock sent from the store to a restaurant, which accepts or rejects it on its till."
         title="Transfers"
       />
 
@@ -650,15 +598,9 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
           />
           <FiltersMenu
             activeCount={
-              [
-                hospitalParam,
-                sourceTypeFilter,
-                storeFilter,
-                kitchenFilter,
-                restaurantFilter,
-                statusFilter,
-                dateRange,
-              ].filter(Boolean).length
+              [hospitalParam, storeFilter, restaurantFilter, statusFilter, dateRange].filter(
+                Boolean,
+              ).length
             }
           >
             {!scopedHospitalId ? (
@@ -668,7 +610,6 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
                     changeFilter(() => {
                       setHospitalFilter(event.target.value);
                       setStoreFilter('');
-                      setKitchenFilter('');
                       setRestaurantFilter('');
                     })
                   }
@@ -683,49 +624,21 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
                 </Select>
               </FilterField>
             ) : null}
-            <FilterField label="From">
-              <Select
-                onChange={(event) =>
-                  changeFilter(() => {
-                    setSourceTypeFilter(event.target.value as '' | InventoryLocationType);
-                    setStoreFilter('');
-                    setKitchenFilter('');
-                  })
-                }
-                value={sourceTypeFilter}
-              >
-                <option value="">Any source</option>
-                <option value="STORE">Stores</option>
-                <option value="KITCHEN">Kitchens</option>
-                <option value="RESTAURANT">Restaurants (leftovers)</option>
-              </Select>
-            </FilterField>
-            {sourceTypeFilter && sourceTypeFilter !== 'RESTAURANT' && hospitalFilter ? (
-              <FilterField label={sourceTypeFilter === 'KITCHEN' ? 'Kitchen' : 'Store'}>
+            {hasPermission('STORE_VIEW') ? (
+              <FilterField label="From">
                 <Select
-                  onChange={(event) =>
-                    changeFilter(() =>
-                      sourceTypeFilter === 'KITCHEN'
-                        ? setKitchenFilter(event.target.value)
-                        : setStoreFilter(event.target.value),
-                    )
-                  }
-                  value={sourceTypeFilter === 'KITCHEN' ? kitchenFilter : storeFilter}
+                  disabled={!hospitalFilter}
+                  onChange={(event) => changeFilter(() => setStoreFilter(event.target.value))}
+                  value={storeFilter}
                 >
                   <option value="">
-                    {sourceTypeFilter === 'KITCHEN' ? 'Any kitchen' : 'Any store'}
+                    {hospitalFilter ? 'Any store' : 'Choose a location first'}
                   </option>
-                  {sourceTypeFilter === 'KITCHEN'
-                    ? (kitchensQuery.data ?? []).map((kitchen) => (
-                        <option key={kitchen.id} value={kitchen.id}>
-                          {kitchen.kitchenName}
-                        </option>
-                      ))
-                    : (storesQuery.data ?? []).map((store) => (
-                        <option key={store.id} value={store.id}>
-                          {store.storeName}
-                        </option>
-                      ))}
+                  {(storesQuery.data ?? []).map((store) => (
+                    <option key={store.id} value={store.id}>
+                      {store.storeName}
+                    </option>
+                  ))}
                 </Select>
               </FilterField>
             ) : null}

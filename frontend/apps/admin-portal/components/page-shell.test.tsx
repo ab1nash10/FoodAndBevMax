@@ -7,7 +7,7 @@ vi.mock('next/navigation', () => import('@/test/next-navigation'));
 
 describe('a placeholder page', () => {
   it('shows its title and an empty list, its action not yet usable', () => {
-    render(<PageShell actionLabel="New store" eyebrow="Setup" title="Stores" />);
+    render(<PageShell actionLabel="New store" title="Stores" />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Stores' })).toBeInTheDocument();
     expect(screen.getByText('No records')).toBeInTheDocument();

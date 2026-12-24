@@ -33,7 +33,7 @@ import type { Restaurant, SortOrder } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { cn } from '@/lib/utils';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, BadgePercent, Pencil, Plus, QrCode, Utensils } from 'lucide-react';
+import { Activity, Pencil, Plus, QrCode, Utensils } from 'lucide-react';
 import {
   ActiveFilterSelect,
   PageHeader,
@@ -53,7 +53,6 @@ import {
 } from '@/components/organization/shared/restaurants';
 import { MenuQrDialog } from '@/components/organization/shared/menu-qr-dialog';
 import { RestaurantEditPageClient } from '@/components/organization/restaurant-form-pages';
-import { StaffDiscountPanel } from '@/components/organization/staff-discount-panel';
 import type { ActiveFilter } from '@/components/organization/shared/types';
 import { queryKeys } from '@/lib/query-keys';
 import { QrZipButton } from '@/components/qr-zip-button';
@@ -106,7 +105,6 @@ export function RestaurantsPageClient() {
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [onlineUpdatingId, setOnlineUpdatingId] = useState<string | null>(null);
-  const [staffDiscountRestaurant, setStaffDiscountRestaurant] = useState<Restaurant | null>(null);
   const [qrRestaurant, setQrRestaurant] = useState<Restaurant | null>(null);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
 
@@ -488,15 +486,6 @@ export function RestaurantsPageClient() {
                         }}
                       />
                     ) : null}
-                    <RowAction
-                      icon={BadgePercent}
-                      label={`Staff discount for ${restaurant.restaurantName}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setStaffDiscountRestaurant(restaurant);
-                      }}
-                      title="Staff discount"
-                    />
                     {canOpenPath(ordersHref, hasPermission) ? (
                       // Activity: the restaurant's live orders and its TV board.
                       <RowAction
@@ -557,10 +546,6 @@ export function RestaurantsPageClient() {
       {editingId ? (
         <RestaurantEditPageClient onClose={() => setEditingId(null)} restaurantId={editingId} />
       ) : null}
-      <StaffDiscountPanel
-        onClose={() => setStaffDiscountRestaurant(null)}
-        restaurant={staffDiscountRestaurant}
-      />
       {qrRestaurant ? (
         <MenuQrDialog
           description="Anyone can scan this code to order on their own phone, pay by UPI and pick it up at the counter. For delivery to a room, patients scan the QR on their bed (Rooms & Tables)."

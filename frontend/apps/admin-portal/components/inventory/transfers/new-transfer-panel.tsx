@@ -30,6 +30,7 @@ import { SetupNotice } from '@/components/location-empty-states';
 import { useToast } from '@/components/toast-provider';
 import { Field, Input, Select } from '@/components/ui';
 import { Modal } from '@/components/ui-controls';
+import { ClearSearchButton } from '@/components/clear-search-button';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { invalidateTransferQueries } from '@/lib/query-invalidation';
 import { queryKeys } from '@/lib/query-keys';
@@ -399,13 +400,21 @@ export function NewTransferPanel({
               </p>
             ) : null}
             {groups.length > searchFrom ? (
-              <Input
-                aria-label="Search items"
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search items"
-                type="search"
-                value={search}
-              />
+              <div className="relative">
+                <Input
+                  aria-label="Search items"
+                  className="pr-10"
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search items"
+                  type="search"
+                  value={search}
+                />
+                <ClearSearchButton
+                  className="absolute top-1/2 right-1 -translate-y-1/2"
+                  onClear={() => setSearch('')}
+                  value={search}
+                />
+              </div>
             ) : null}
             {shown.length === 0 ? (
               <p className="text-sm text-ds-muted">

@@ -47,7 +47,6 @@ import { menuColumns } from '@/components/mapping-foundation/restaurant-menus/re
 import {
   dayOfWeekValues,
   formatEnum,
-  gstSlabs,
   positionTypeValues,
   serveAtOptions,
   type RestaurantMenuFormValues,
@@ -219,12 +218,12 @@ function emptyRestaurantMenuFormValues(): RestaurantMenuFormValues {
     availableTimes: [{ from: '', to: '' }],
     categoryId: '',
     daysOfWeek: [],
-    gstPercent: String(gstSlabs[0]),
+    gstPercent: '5', // 5% and GST inclusive unless changed (the user, 2026-12-24)
     isActive: true,
     isAvailable: true,
     isDiscountable: false,
     isFeatured: false,
-    isGstInclusive: false,
+    isGstInclusive: true,
     itemId: '',
     itemType: '',
     kitchenId: '',

@@ -35,7 +35,7 @@ describe('the new item form', () => {
     expect(screen.getByLabelText('Item code')).toHaveValue('Auto-generated after save');
   });
 
-  it('creates the item and opens it in the list', async () => {
+  it('creates the item and goes back to the list', async () => {
     organizationApi.createItem.mockReturnValue(
       reply({ id: 'i-dosa', itemCode: 'ITM0042', itemName: 'Masala Dosa' } as never),
     );
@@ -55,7 +55,7 @@ describe('the new item form', () => {
         type: 'VEG',
       }),
     );
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/masters/items?id=i-dosa'));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/masters/items'));
   });
 
   it('marks the name when a similar item exists', async () => {

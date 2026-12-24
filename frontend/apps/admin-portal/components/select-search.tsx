@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
+import { ClearSearchButton } from '@/components/clear-search-button';
 
 /**
  * Search in every dropdown (the user, 2026-12-14). Mounted once for the whole app: any <select>
@@ -307,7 +308,7 @@ export function SelectSearch() {
           aria-expanded="true"
           aria-label="Search options"
           autoComplete="off"
-          className="h-9 w-full rounded-control border border-ds-input bg-ds-surface pl-8 pr-2.5 text-sm text-ds-text outline-hidden placeholder:text-ds-muted focus:border-ds-primary"
+          className="h-9 w-full rounded-control border border-ds-input bg-ds-surface pl-8 pr-10 text-sm text-ds-text outline-hidden placeholder:text-ds-muted focus:border-ds-primary"
           onBlur={(event) => {
             if (!popoverRef.current?.contains(event.relatedTarget)) close(false);
           }}
@@ -342,6 +343,15 @@ export function SelectSearch() {
           placeholder="Search"
           ref={inputRef}
           role="combobox"
+          value={query}
+        />
+        <ClearSearchButton
+          className="absolute top-1/2 right-0.5 -translate-y-1/2"
+          onClear={() => {
+            setQuery('');
+            setActive(firstUsable(open.choices));
+            inputRef.current?.focus();
+          }}
           value={query}
         />
       </div>

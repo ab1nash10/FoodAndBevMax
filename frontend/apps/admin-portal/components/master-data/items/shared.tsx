@@ -90,8 +90,7 @@ export function ItemFormFields({
         </Field>
       </div>
       <p className="rounded-md border border-ds-border bg-ds-subtle px-3 py-2 text-[13px] text-ds-muted">
-        Category and item type are set when the item is mapped: to a store (Store Items) it becomes
-        MRP, to a kitchen (Kitchen Items) Readymade.
+        Category and type are set when it goes on a restaurant&apos;s menu.
       </p>
       <fieldset className="space-y-2">
         <legend className="text-[13px] font-semibold leading-none text-ds-text-2">

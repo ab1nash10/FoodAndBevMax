@@ -9,7 +9,7 @@ import { recordHref } from '@/lib/navigation';
 import type { LegalEntity, RestaurantInput } from '@aahar/api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@aahar/ui';
-import { BadgePercent, Clock3, Utensils } from 'lucide-react';
+import { Clock3, Utensils } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { useForm, type Path, type UseFormReturn } from 'react-hook-form';
@@ -37,7 +37,6 @@ import { useHospitalOptions, useLegalEntityOptions } from '@/components/organiza
 import { LegalEntitySelect } from '@/components/organization/shared/legal-entity-select';
 import type { RestaurantFormValues } from '@/components/organization/shared/types';
 import { ShiftSettingsPanel } from '@/components/organization/shift-settings-panel';
-import { StaffDiscountPanel } from '@/components/organization/staff-discount-panel';
 import { queryKeys } from '@/lib/query-keys';
 import { restaurantDetailQuery } from '@/lib/detail-queries';
 
@@ -95,7 +94,6 @@ function RestaurantFormPageClient({
   } | null>(null);
   const [imageErrors, setImageErrors] = useState<{ cover?: string; thumbnail?: string }>({});
   const [isUploadingImages, setIsUploadingImages] = useState(false);
-  const [isStaffDiscountOpen, setIsStaffDiscountOpen] = useState(false);
   const [isShiftSettingsOpen, setIsShiftSettingsOpen] = useState(false);
   const [thumbnailFile, setThumbnailFile] = useState<File | undefined>();
   const [thumbnailPreviewUrl, setThumbnailPreviewUrl] = useState<string | undefined>();
@@ -314,7 +312,6 @@ function RestaurantFormPageClient({
       backHref="/masters/restaurants"
       icon={Utensils}
       onClose={onClose}
-      subtitle={isEditMode ? undefined : 'Create a restaurant profile for location food service.'}
       title={
         isEditMode
           ? `Edit ${restaurantQuery.data?.restaurantName ?? 'restaurant'}`
@@ -611,23 +608,7 @@ function RestaurantFormPageClient({
         </div>
 
         {restaurantId ? (
-          // Saved on its own from the panel; this form never sends staffDiscountApplicable.
-          <div className="space-y-4 border-t border-ds-divider pt-6">
-            <SectionHeading title="Staff discount" />
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm text-ds-muted">
-                Whether staff get a discount here, and its Employee Discount rules.
-              </p>
-              <Button onClick={() => setIsStaffDiscountOpen(true)} type="button" variant="outline">
-                <BadgePercent className="h-4 w-4" />
-                Staff discount
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {restaurantId ? (
-          // Saved on its own from the panel, like the staff discount.
+          // Saved on its own from the panel.
           <div className="space-y-4 border-t border-ds-divider pt-6">
             <SectionHeading title="Shifts" />
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -683,10 +664,6 @@ function RestaurantFormPageClient({
       <ShiftSettingsPanel
         onClose={() => setIsShiftSettingsOpen(false)}
         restaurant={isShiftSettingsOpen ? (restaurantQuery.data ?? null) : null}
-      />
-      <StaffDiscountPanel
-        onClose={() => setIsStaffDiscountOpen(false)}
-        restaurant={isStaffDiscountOpen ? (restaurantQuery.data ?? null) : null}
       />
     </FormShell>
   );

@@ -12,7 +12,7 @@ import {
 } from './design-system';
 
 describe('the page header', () => {
-  it('shows the title with its count, the description and actions', () => {
+  it('shows only the actions; the title, count and description are for screen readers', () => {
     render(
       <AppPageHeader
         action={<button type="button">New item</button>}
@@ -23,7 +23,9 @@ describe('the page header', () => {
     );
 
     expect(screen.getByRole('heading', { level: 1, name: /^Items\s*42$/ })).toBeInTheDocument();
-    expect(screen.getByText('One catalogue.')).toBeInTheDocument();
+    expect(screen.getByText('One catalogue.').closest('.sr-only')).toContainElement(
+      screen.getByRole('heading', { level: 1 }),
+    );
     expect(screen.getByRole('button', { name: 'New item' })).toBeInTheDocument();
   });
 });

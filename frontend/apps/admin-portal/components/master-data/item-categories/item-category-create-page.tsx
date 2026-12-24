@@ -74,12 +74,7 @@ export function ItemCategoryCreatePageClient() {
   });
 
   return (
-    <FormShell
-      backHref="/masters/item-categories"
-      icon={Tags}
-      subtitle="Create a global category reusable across hospitals."
-      title="Create item category"
-    >
+    <FormShell backHref="/masters/item-categories" icon={Tags} title="Create item category">
       <form
         className="grid gap-4"
         onSubmit={(event) => {

@@ -383,9 +383,7 @@ export function UsersRolesPageClient() {
 
                 return (
                   <>
-                    {user.locationScope === 'ALL' ? (
-                      <Badge variant="info">All locations</Badge>
-                    ) : user.hospitals.length === 0 ? (
+                    {user.hospitals.length === 0 ? (
                       <Badge variant="warning">None assigned</Badge>
                     ) : (
                       <span className="block">

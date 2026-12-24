@@ -44,7 +44,8 @@ const REFRESH_MS = 5000;
 
 /** What a card's button does next, by where its order stands. */
 const nextStep: Partial<Record<OrderStatus, { label: string; status: OrderStatus }>> = {
-  PLACED: { label: 'Send to kitchen', status: 'PREPARING' },
+  // Waiting to be taken (a guest's QR or kiosk order): accepted, it goes to the kitchen.
+  PLACED: { label: 'Accept', status: 'PREPARING' },
   PREPARING: { label: 'Ready', status: 'READY' },
   READY: { label: 'Collected', status: 'COLLECTED' },
 };
@@ -480,7 +481,7 @@ function OrderCard({
   ) : null;
 
   return (
-    <li className="rounded-md border border-ds-border bg-ds-surface p-3 shadow-sm">
+    <li className="rounded-tile border border-ds-border bg-ds-surface p-3.5 shadow-sm">
       <Modal onClose={() => setAssigning(false)} open={assigning} title="Assign steward">
         {pickers}
       </Modal>
@@ -743,9 +744,18 @@ export function useRestaurantOrders(restaurantId: string | undefined) {
  * a tap (the user, 2026-12-23: as on their old order board).
  */
 export function OrderBoard({
+  frame,
   orders,
   restaurantId,
-}: Readonly<{ orders: RestaurantOrder[]; restaurantId: string }>) {
+}: Readonly<{
+  /**
+   * The till's Orders screen, laid out as the old app's: a blue panel with full-width
+   * tabs and filters, over the cards. `state` stands in for the cards (loading, failed).
+   */
+  frame?: { filters: ReactNode; state?: ReactNode };
+  orders: RestaurantOrder[];
+  restaurantId: string;
+}>) {
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -860,10 +870,11 @@ export function OrderBoard({
     return place.stage === stage && (stage !== 'delivery' || place.leg === leg);
   });
 
-  return (
-    <div className="space-y-3">
+  const tabs = (
+    <>
       <FilterTabs
         label="Order stage"
+        segmented={Boolean(frame)}
         onChange={setStage}
         options={[
           { count: countIn('active'), label: 'Active', value: 'active' },
@@ -875,6 +886,7 @@ export function OrderBoard({
       {stage === 'delivery' ? (
         <FilterTabs
           label="Delivery step"
+          segmented={Boolean(frame)}
           onChange={setLeg}
           options={[
             { count: countIn('delivery', 'pick'), label: 'To be picked', value: 'pick' },
@@ -883,8 +895,25 @@ export function OrderBoard({
           value={leg}
         />
       ) : null}
-      {shown.length === 0 ? (
-        <Panel className="p-8 text-center text-sm text-ds-muted">No orders here.</Panel>
+    </>
+  );
+
+  return (
+    <div className="space-y-3">
+      {frame ? (
+        <div className="space-y-3 rounded-card border border-ds-border bg-ds-surface p-3 shadow-card">
+          {tabs}
+          {frame.filters}
+        </div>
+      ) : (
+        tabs
+      )}
+      {frame?.state ? (
+        frame.state
+      ) : shown.length === 0 ? (
+        <Panel className="p-8 text-center text-sm text-ds-muted">
+          {frame ? 'No orders found' : 'No orders here.'}
+        </Panel>
       ) : (
         <ul className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
           {shown.map((order) => (
@@ -936,15 +965,20 @@ export function RestaurantOrdersPageClient({ restaurantId }: Readonly<{ restaura
     <div className="space-y-5">
       <AppPageHeader
         action={
-          hasPermission('RESTAURANT_UPDATE') ? (
-            <Button onClick={() => setScreensOpen(true)} type="button" variant="outline">
-              <MonitorSmartphone aria-hidden="true" className="h-4 w-4" />
-              Screens & links
-            </Button>
-          ) : null
+          <>
+            {/* Which restaurant this is: nothing else on the page says it. */}
+            <span className="mr-auto min-w-0 truncate text-lg font-semibold text-ds-text">
+              {restaurantName ?? 'Restaurant'}
+            </span>
+            {hasPermission('RESTAURANT_UPDATE') ? (
+              <Button onClick={() => setScreensOpen(true)} type="button" variant="outline">
+                <MonitorSmartphone aria-hidden="true" className="h-4 w-4" />
+                Screens & links
+              </Button>
+            ) : null}
+          </>
         }
         description="Every order for this restaurant (till, kiosk, QR or another app), as the kitchen works it."
-        eyebrow={restaurantName ?? 'Restaurant'}
         title="Orders"
       />
       {screensOpen ? (

@@ -205,6 +205,20 @@ describe('the list search', () => {
     await user.keyboard('{Escape}');
     expect(screen.getByRole('searchbox')).not.toHaveFocus();
   });
+
+  it('clears what was typed in one click, then waits in the box for more', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { rerender } = render(<FilterSearch label="Search items" onChange={onChange} value="" />);
+
+    // Nothing typed: nothing to clear.
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
+    rerender(<FilterSearch label="Search items" onChange={onChange} value="coffee" />);
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+
+    expect(onChange).toHaveBeenLastCalledWith('');
+    expect(screen.getByRole('searchbox')).toHaveFocus();
+  });
 });
 
 describe('the password box', () => {

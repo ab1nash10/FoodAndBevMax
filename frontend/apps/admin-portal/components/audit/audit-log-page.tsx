@@ -108,7 +108,6 @@ export function AuditLogPageClient() {
           </Button>
         }
         description="Who changed what and when: deliveries, transfers, production, masters, users and sign-ins."
-        eyebrow="Logs"
         title="Activity logs"
       />
       <Panel aria-label="Audit log" className="overflow-hidden" role="region">

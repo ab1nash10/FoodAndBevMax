@@ -42,6 +42,7 @@ vi.mock('@/components/location-context', async () => {
 type OrganizationApi = typeof ApiModule.organizationApi;
 const organizationApi = vi.hoisted(() => ({
   getDashboardNavCounts: vi.fn<OrganizationApi['getDashboardNavCounts']>(),
+  endPosShift: vi.fn<OrganizationApi['endPosShift']>(),
   getMyPosShift: vi.fn<OrganizationApi['getMyPosShift']>(),
 }));
 type UserApi = typeof ApiModule.userApi;
@@ -104,6 +105,55 @@ describe('the portal shell', () => {
     await user.click(screen.getByRole('button', { name: 'Open navigation' }));
     expect(screen.getByRole('complementary')).toHaveClass('select-none');
     expect(screen.getByRole('heading', { name: 'Items page' }).closest('.select-none')).toBeNull();
+  });
+
+  it('gives a POS screen a back arrow to the tiles and its own buttons, with no menus or tabs', () => {
+    at('/pos/billing');
+    signedIn(['POS_ORDER_CREATE', 'POS_ORDER_HISTORY'], ['POS Operator']);
+    renderShell();
+
+    expect(screen.getByRole('link', { name: 'Back to POS home' })).toHaveAttribute('href', '/pos');
+    expect(screen.getByRole('banner')).toHaveTextContent('Billing |');
+    expect(screen.queryByRole('navigation', { name: 'Modules' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'POS pages' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
+  });
+
+  it('heads the tiles with the menu button, which has the other modules', async () => {
+    at('/pos');
+    signedIn(['POS_ORDER_CREATE', 'ITEM_VIEW'], ['POS Operator', 'Store Supervisor']);
+    const { user } = renderShell();
+
+    expect(screen.queryByRole('link', { name: 'Back to POS home' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'All modules' }));
+    const menu = within(screen.getByRole('complementary'));
+    expect(menu.getByText(/item & menu/i)).toBeInTheDocument();
+  });
+
+  it('heads the tiles with the menu button, which gives a POS Operator no other module', async () => {
+    at('/pos');
+    signedIn(['POS_ORDER_CREATE', 'ITEM_VIEW'], ['POS Operator']);
+    const { user } = renderShell();
+
+    expect(screen.queryByRole('link', { name: 'Back to POS home' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'All modules' }));
+    const menu = within(screen.getByRole('complementary'));
+    expect(menu.queryByText(/item & menu/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the menus and tabs on the desk screens of the POS menu', () => {
+    at('/pos/approvals');
+    signedIn(['SHIFT_APPROVE', 'SHIFT_RECONCILE'], ['Super Admin']);
+    renderShell();
+
+    expect(screen.getByRole('navigation', { name: 'POS pages' })).toBeInTheDocument();
+  });
+
+  it('keeps the menus and tabs outside POS', () => {
+    renderShell();
+
+    expect(screen.getByRole('navigation', { name: 'Modules' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'All modules' })).not.toBeInTheDocument();
   });
 
   it('gives a steward’s phone screen the whole phone: no top bar', () => {
@@ -244,47 +294,61 @@ describe('the portal shell', () => {
     expect(logout).toHaveBeenCalled();
   });
 
-  it('asks a cashier with an open shift to end it first, and can log out anyway', async () => {
-    organizationApi.getMyPosShift.mockReturnValue(
-      reply({
-        counterName: 'Counter 2',
-        hasTill: true,
-        openedAt: new Date().toISOString(),
-        restaurantName: 'Cafe Max',
-      }),
-    );
+  const openShift = {
+    counterName: 'Counter 2',
+    hasTill: true,
+    id: 'shift-1',
+    openedAt: new Date().toISOString(),
+    restaurantName: 'Cafe Max',
+  };
+  const askToLogOut = async () => {
     const { user } = renderShell();
-
     await user.click(screen.getAllByRole('menuitem', { name: 'Log out' })[0]!);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Logout confirmation' }));
+    return { dialog, user };
+  };
 
-    const dialog = within(
-      await screen.findByRole('dialog', { name: 'End your shift before you log out' }),
-    );
-    expect(dialog.queryByText('Counter 2')).not.toBeInTheDocument();
-    expect(dialog.getByText('Cafe Max')).toBeInTheDocument();
+  it('ends only the sign-in once confirmed, leaving the shift open', async () => {
+    organizationApi.getMyPosShift.mockReturnValue(reply(openShift));
+    const { dialog, user } = await askToLogOut();
+
+    await user.click(dialog.getByRole('button', { name: 'End current shift' }));
+    expect(
+      dialog.getByText('Are you sure you want to end the current session?'),
+    ).toBeInTheDocument();
     expect(logout).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Log out anyway' }));
+    await user.click(dialog.getByRole('button', { name: 'OK' }));
+
     expect(logout).toHaveBeenCalled();
+    expect(organizationApi.endPosShift).not.toHaveBeenCalled();
   });
 
-  it('keeps the user signed in when they choose to stay', async () => {
-    organizationApi.getMyPosShift.mockReturnValue(
-      reply({
-        counterName: 'Counter 2',
-        hasTill: false,
-        openedAt: new Date().toISOString(),
-        restaurantName: 'Cafe Max',
-      }),
-    );
-    const { user } = renderShell();
+  it('closes the shift with the cash counted, hands over and logs out', async () => {
+    organizationApi.getMyPosShift.mockReturnValue(reply(openShift));
+    organizationApi.endPosShift.mockReturnValue(reply({} as never));
+    const { dialog, user } = await askToLogOut();
 
-    await user.click(screen.getAllByRole('menuitem', { name: 'Log out' })[0]!);
-    await screen.findByRole('dialog', { name: 'End your shift before you log out' });
-    // No till reaches that counter: there is nowhere to go and end it.
-    expect(screen.queryByRole('link', { name: 'Go to the POS' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Stay signed in' }));
+    await user.click(dialog.getByRole('button', { name: 'Close counter & handover' }));
+    expect(dialog.getByRole('button', { name: 'OK' })).toBeDisabled();
+    await user.type(dialog.getByLabelText('Cash counted in the till'), '750');
+    await user.click(dialog.getByRole('button', { name: 'OK' }));
 
-    expect(screen.queryByRole('dialog', { name: /End your shift/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(logout).toHaveBeenCalled());
+    expect(organizationApi.endPosShift).toHaveBeenCalledWith('shift-1', {
+      countedCash: 750,
+      handover: true,
+    });
+  });
+
+  it('cannot close a shift no till reaches, and Cancel goes back', async () => {
+    organizationApi.getMyPosShift.mockReturnValue(reply({ ...openShift, hasTill: false }));
+    const { dialog, user } = await askToLogOut();
+
+    expect(dialog.getByRole('button', { name: 'Close counter & handover' })).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: 'End current shift' }));
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+    expect(dialog.getByRole('button', { name: 'End current shift' })).toBeInTheDocument();
     expect(logout).not.toHaveBeenCalled();
   });
 

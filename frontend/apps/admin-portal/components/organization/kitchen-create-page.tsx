@@ -91,12 +91,7 @@ export function KitchenCreatePageClient() {
   });
 
   return (
-    <FormShell
-      backHref="/masters/kitchens"
-      icon={ChefHat}
-      subtitle="Create a kitchen for location food production."
-      title="Create kitchen"
-    >
+    <FormShell backHref="/masters/kitchens" icon={ChefHat} title="Create kitchen">
       <form
         className="grid gap-4"
         onSubmit={(event) => {

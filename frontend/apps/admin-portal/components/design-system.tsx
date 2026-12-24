@@ -1,5 +1,5 @@
+import { PageActions } from '@/components/page-actions';
 import { Panel, Skeleton } from '@/components/ui';
-import { ModuleEyebrow } from '@/components/module-eyebrow';
 import { withBasePath } from '@/lib/base-path';
 import { pageSizes as standardPageSizes } from '@/lib/list-limit';
 import { statusPresentation, type StatusTone } from '@/lib/status';
@@ -71,48 +71,31 @@ export function MaxHealthcareMark({ className }: Readonly<{ className?: string }
 
 interface AppPageHeaderProps {
   action?: ReactNode;
-  /** How many records the page lists, beside the title. */
+  /** How many records the page lists, read out with the title. */
   count?: number;
   description?: string;
-  eyebrow?: string;
   icon?: LucideIcon;
   title: string;
 }
 
 /**
- * Page title block: title, description and actions straight on the page background. The
- * breadcrumb above already names the section, so `eyebrow` is only for context it doesn't give
- * (the restaurant an order board belongs to). `icon` is still accepted from older call sites,
- * but not drawn.
+ * A page's actions, on the right. Its title, count and description are not drawn (the user,
+ * 2026-12-23: the menu above already names the page); they stay for screen readers, which find
+ * their way by the h1. `icon` is still accepted from older call sites, but not used.
  */
-export function AppPageHeader({ action, count, description, eyebrow, title }: AppPageHeaderProps) {
+export function AppPageHeader({ action, count, description, title }: AppPageHeaderProps) {
   return (
-    // Premium look (2026-11-22, canvas row C): the module over a large title, its count in a
-    // pill, the actions on the right. No `isolate` or clipping: a dialog or menu opened from
-    // `action` must not be trapped inside it.
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
-        {eyebrow ? (
-          <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-ds-link">
-            {eyebrow}
-          </p>
-        ) : (
-          <ModuleEyebrow />
-        )}
-        <h1 className="mt-1.5 flex flex-wrap items-center gap-3 text-[30px] font-bold leading-9 tracking-[-0.035em] text-ds-text sm:text-[38px] sm:leading-[44px]">
+    // No `isolate` or clipping: a dialog or menu opened from `action` must not be trapped inside.
+    // With its buttons in the list's toolbar nothing is drawn, so it leaves no gap either.
+    <div className="relative has-[>.sr-only:only-child]:mb-0">
+      <div className="sr-only">
+        <h1>
           {title}
-          {/* Sans, not mono: Geist Mono's slashed zero reads as "Ø". */}
-          {count === undefined ? null : (
-            <span className="rounded-full bg-ds-primary-soft px-3 py-0.5 text-[14px] font-semibold leading-6 tracking-normal text-ds-link tabular-nums">
-              {count}
-            </span>
-          )}
+          {count === undefined ? null : <span> {count}</span>}
         </h1>
-        {description ? (
-          <p className="mt-2 max-w-3xl text-[15px] leading-6 text-ds-muted">{description}</p>
-        ) : null}
+        {description ? <p>{description}</p> : null}
       </div>
-      {action ? <div className="flex shrink-0 flex-wrap items-center gap-2.5">{action}</div> : null}
+      {action ? <PageActions>{action}</PageActions> : null}
     </div>
   );
 }
@@ -131,8 +114,8 @@ export const tableStyles = {
   /** A record row. Clicking it does nothing: its own buttons and links act (the user's rule). */
   row: 'row-accent group border-t border-ds-divider transition-colors duration-150 hover:bg-ds-selected',
   table: 'w-full text-[13.5px]',
-  td: 'px-4 py-3 align-middle first:pl-5',
-  th: 'px-4 py-3 font-medium first:pl-5',
+  td: 'px-4 py-2 align-middle first:pl-5',
+  th: 'px-4 py-2.5 font-medium first:pl-5',
   title: 'font-semibold text-ds-text',
 };
 

@@ -23,7 +23,6 @@ type Client = typeof ApiModule.organizationApi;
 const api = vi.hoisted(() => ({
   getRestaurant: vi.fn<Client['getRestaurant']>(),
   getRestaurantBoardLink: vi.fn<Client['getRestaurantBoardLink']>(),
-  getStaffDiscounts: vi.fn<Client['getStaffDiscounts']>(),
   listEmployeeDiscounts: vi.fn<Client['listEmployeeDiscounts']>(),
   listRestaurants: vi.fn<Client['listRestaurants']>(),
   updateRestaurant: vi.fn<Client['updateRestaurant']>(),
@@ -244,23 +243,5 @@ describe('Restaurants', () => {
     await waitFor(() =>
       expect(downloadQrZip).toHaveBeenLastCalledWith('restaurant-qr-codes', [juice]),
     );
-  });
-
-  it('opens the staff discount panel for a restaurant', async () => {
-    api.listRestaurants.mockImplementation(() => page([restaurant()]));
-    api.getStaffDiscounts.mockImplementation(() =>
-      reply({
-        rates: [],
-        restaurantId: 'rest-1',
-        restaurantName: 'Cafe Max',
-        staffDiscountApplicable: true,
-      }),
-    );
-    const { user } = renderScreen(<RestaurantsPageClient />);
-
-    await user.click(await screen.findByRole('button', { name: 'Staff discount for Cafe Max' }));
-
-    expect(screen.getByRole('dialog', { name: 'Staff discount' })).toHaveTextContent('Cafe Max');
-    expect(api.getStaffDiscounts).toHaveBeenCalledWith('rest-1');
   });
 });

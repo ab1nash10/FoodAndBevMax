@@ -7,6 +7,7 @@ import { Field, Input } from '@/components/ui';
 import { organizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { useDebouncedValue } from '@/lib/use-url-state';
+import { ClearSearchButton } from '@/components/clear-search-button';
 
 /** Search active employees by name or code and pick one (the reporting manager, a new user). */
 export function EmployeeSearch({
@@ -47,9 +48,15 @@ export function EmployeeSearch({
       <div className="relative">
         <Input
           autoComplete="off"
+          className="pr-10"
           id={id}
           onChange={(event) => setSearch(event.target.value)}
           placeholder="Search by name or code"
+          value={search}
+        />
+        <ClearSearchButton
+          className="absolute top-1 right-1"
+          onClear={() => setSearch('')}
           value={search}
         />
         {term ? (

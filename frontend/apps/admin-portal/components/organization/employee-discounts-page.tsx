@@ -461,7 +461,7 @@ export function EmployeeDiscountsPageClient() {
           ) : null}
           <p className="text-xs text-ds-muted">
             Applies to menu items marked discountable, for employees marked eligible in Employees,
-            at restaurants with staff discount switched on. If two rules apply, the higher one wins.
+            at this restaurant. If two rules apply, the higher one wins.
           </p>
         </div>
       </Modal>

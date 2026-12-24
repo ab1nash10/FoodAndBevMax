@@ -207,8 +207,9 @@ describe('Edit restaurant', () => {
     expect(screen.getByRole('dialog', { name: 'Edit Cafe Max' })).toBeInTheDocument();
     expect(screen.getByLabelText('Restaurant code')).toHaveValue('RST-0001');
     expect(screen.getByLabelText('Mobile')).toHaveValue('9876543210');
-    // Saved on their own, from their panels.
-    expect(screen.getByRole('button', { name: /Staff discount/ })).toBeInTheDocument();
+    // A live rule in Employee discounts is all it takes: nothing to switch on here.
+    expect(screen.queryByText(/Staff discount/)).toBeNull();
+    // Saved on its own, from its panel.
     expect(screen.getByRole('button', { name: /Shift settings/ })).toBeInTheDocument();
     // A saved photo can be placed again.
     await user.click(screen.getByRole('button', { name: 'Adjust thumbnail' }));

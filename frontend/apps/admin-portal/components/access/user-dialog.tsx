@@ -176,14 +176,18 @@ export function UserDialog({
   const selectedRole = widest(selected);
   const scope = selectedRole?.locationScope;
   const isSingle = scope === 'SINGLE';
-  // Only an ALL-scope role makes location selection meaningless. With no role chosen yet the
-  // controls stay usable, so locations can be picked in any order; submit does the validating.
-  const canPickLocations = scope !== 'ALL';
 
   // Only the assigned locations are fetched by name; the full list lives in the picker dialog.
   const hospitalsQuery = useQuery({
     queryFn: async () =>
-      (await organizationApi.listHospitals({ isActive: true, limit: 100, page: 1 })).data,
+      (
+        await organizationApi.listHospitals({
+          forAccess: true,
+          isActive: true,
+          limit: 100,
+          page: 1,
+        })
+      ).data,
     queryKey: queryKeys.accessHospitals(),
   });
   const hospitals = hospitalsQuery.data?.items ?? [];
@@ -193,17 +197,13 @@ export function UserDialog({
     id;
 
   // The one location an operator role beside another role works at (the user, 2026-12-17): one
-  // of their locations, or any for an all-locations role. With only one to pick, it is that one.
+  // of their locations. With only one to pick, it is that one.
   const [operatorHospitalId, setOperatorHospitalId] = useState(
     () => user?.operatorHospitalId ?? '',
   );
-  const operatorPlaces =
-    scope === 'ALL'
-      ? hospitals.map((hospital) => ({ id: hospital.id, name: hospital.hospitalName }))
-      : (homeId ? [homeId, ...accessIds.filter((id) => id !== homeId)] : accessIds).map((id) => ({
-          id,
-          name: nameOf(id),
-        }));
+  const operatorPlaces = (
+    homeId ? [homeId, ...accessIds.filter((id) => id !== homeId)] : accessIds
+  ).map((id) => ({ id, name: nameOf(id) }));
   const operatorLocation = operatorPlaces.some((place) => place.id === operatorHospitalId)
     ? operatorHospitalId
     : operatorPlaces.length === 1
@@ -304,15 +304,6 @@ export function UserDialog({
       ? [homeId, ...accessIds.filter((id) => id !== homeId)]
       : [...accessIds];
 
-    if (scope === 'ALL' && !homeId) {
-      showToast({
-        description: `Choose where ${values.name.trim() || 'this user'} starts after signing in.`,
-        title: 'Select a default location',
-        variant: 'error',
-      });
-      return;
-    }
-
     if (isSingle && hospitalIds.length !== 1) {
       showToast({
         description: `The ${selectedRole?.name ?? ''} role works at one location, so select exactly one.`,
@@ -321,7 +312,8 @@ export function UserDialog({
       });
       return;
     }
-    if (scope === 'MULTI' && hospitalIds.length === 0) {
+    // A Super Admin too: they reach only the locations added here (the user, 2026-12-24).
+    if (scope && hospitalIds.length === 0) {
       showToast({
         description: `The ${selectedRole?.name ?? ''} role needs at least one location.`,
         title: 'Select a location',
@@ -496,8 +488,8 @@ export function UserDialog({
             selectedIds={values.roleIds}
           />
 
-          {/* Required for an all-locations role; otherwise the first assigned location is the default. */}
-          <Field label="Default location" name="location" required={scope === 'ALL'}>
+          {/* Left empty, the first location added is the default. */}
+          <Field label="Default location" name="location">
             <Select
               id="location"
               onChange={(event) => chooseHome(event.target.value)}
@@ -542,7 +534,7 @@ export function UserDialog({
           <div>
             <p className="mb-2 text-sm font-medium text-ds-text-2">
               Location(s) Access
-              {isSingle || scope === 'MULTI' ? (
+              {scope ? (
                 <>
                   <RequiredMark />
                   <span className="sr-only"> (required)</span>
@@ -550,13 +542,7 @@ export function UserDialog({
               ) : null}
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button
-                disabled={!canPickLocations}
-                onClick={() => setPickerOpen(true)}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
+              <Button onClick={() => setPickerOpen(true)} size="sm" type="button" variant="outline">
                 <MapPin className="h-4 w-4" />
                 Add locations
               </Button>
@@ -574,11 +560,7 @@ export function UserDialog({
               </Button>
             </div>
 
-            {scope === 'ALL' ? (
-              <p className="mt-2 text-xs text-ds-muted">
-                {selectedRole?.name} reaches every location, so only the default location is needed.
-              </p>
-            ) : accessIds.length === 0 ? (
+            {accessIds.length === 0 ? (
               <p className="mt-2 text-xs text-ds-muted">No locations added yet.</p>
             ) : (
               <ul className="mt-2 flex flex-wrap gap-2">

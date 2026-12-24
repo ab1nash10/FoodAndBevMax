@@ -29,7 +29,7 @@ import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import type { Kitchen, SortOrder } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChefHat, Pencil, Plus } from 'lucide-react';
+import { ChefHat, MonitorPlay, Pencil, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   ActiveFilterSelect,
@@ -377,14 +377,16 @@ export function KitchensPageClient() {
               cell: (kitchen) => (
                 <span className="flex items-center justify-end gap-2">
                   {canSeeBoard ? (
-                    <Link
-                      aria-label={`Kitchen board for ${kitchen.kitchenName}`}
-                      className="whitespace-nowrap text-sm font-semibold text-ds-link hover:underline"
-                      href={`/kitchen-board/${kitchen.id}`}
-                      target="_blank"
-                    >
-                      Kitchen board
-                    </Link>
+                    <Button asChild size="sm" variant="outline">
+                      <Link
+                        aria-label={`Kitchen board for ${kitchen.kitchenName}`}
+                        href={`/kitchen-board/${kitchen.id}`}
+                        target="_blank"
+                      >
+                        <MonitorPlay aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
+                        Kitchen board
+                      </Link>
+                    </Button>
                   ) : null}
                   {canEdit ? (
                     <RowAction
@@ -399,7 +401,7 @@ export function KitchensPageClient() {
                 </span>
               ),
               cellClassName: 'pr-3',
-              className: canSeeBoard ? 'w-44' : 'w-14',
+              className: canSeeBoard ? 'w-56' : 'w-14',
               header: 'Actions',
               hideHeader: true,
               key: 'actions',

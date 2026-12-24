@@ -71,12 +71,7 @@ export function EmployeeCreatePageClient() {
   });
 
   return (
-    <FormShell
-      backHref="/masters/employees"
-      icon={UsersRound}
-      subtitle="Create an employee record for future staff discount checks."
-      title="Create employee"
-    >
+    <FormShell backHref="/masters/employees" icon={UsersRound} title="Create employee">
       <form
         className="grid gap-4"
         onSubmit={(event) => {

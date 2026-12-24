@@ -13,6 +13,7 @@ import { canOpenPath, erpGrnHref, findSubRoute, getActiveNavHref } from '@/lib/n
 import { statusPresentation } from '@/lib/status';
 import { cn } from '@/lib/utils';
 import { queryKeys } from '@/lib/query-keys';
+import { ClearSearchButton } from '@/components/clear-search-button';
 
 /** A sidebar page the user may open, passed in by the shell (already permission-filtered). */
 export interface PalettePage {
@@ -540,6 +541,7 @@ export function CommandPalette({ pages }: Readonly<{ pages: PalettePage[] }>) {
               type="text"
               value={query}
             />
+            <ClearSearchButton onClear={() => setQuery('')} value={query} />
           </label>
           <button
             aria-label="Close"

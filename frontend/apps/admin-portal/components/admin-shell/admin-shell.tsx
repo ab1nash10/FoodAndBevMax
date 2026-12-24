@@ -2,13 +2,14 @@
 
 import type { PosOwnShift } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
-import { AlertTriangle, Menu, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Menu, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LogOutShiftDialog } from '@/components/admin-shell/log-out-shift-dialog';
 import { MobileTabBar } from '@/components/admin-shell/mobile-tab-bar';
 import { AccountMenu, SidebarActions } from '@/components/admin-shell/sidebar-actions';
+import { PageActionsSlot } from '@/components/page-actions';
 import { CommandPalette, type PalettePage } from '@/components/command-palette';
 import { BrandMark, EmptyState } from '@/components/design-system';
 import { useAuth } from '@/components/auth-provider';
@@ -19,7 +20,9 @@ import { PageSkeleton, Skeleton } from '@/components/ui';
 import { organizationApi } from '@/lib/api';
 import { openCommandPalette } from '@/lib/command-palette-events';
 import { useScreenEnter } from '@/components/swiss-motion';
+import { isTillScreen } from '@/lib/pos-paths';
 import { canOpenPath, getActiveNavHref, getPermittedPages } from '@/lib/navigation';
+import { cn } from '@/lib/utils';
 import { useApplyDensity } from '@/lib/use-density';
 import { usePhoneCardLabels } from '@/lib/use-phone-card-labels';
 import { HeaderLocationSelector } from '@/components/admin-shell/header-location-selector';
@@ -189,6 +192,19 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
     />
   );
 
+  // POS screens are a till's (the user, 2026-12-23, as on the old app): no menus or tabs, only a
+  // bar with a way back to the tiles, the screen's name and its own buttons. The tiles' screen
+  // (and anyone who may not open it) has the menu button there instead of the arrow.
+  // Reconciliation and Approvals are desk work, not a till's: they keep the menus and tabs.
+  const isPos = isTillScreen(pathname);
+  const backToTiles = pathname !== '/pos' && canOpenPath('/pos', hasPermission);
+  const posTitle =
+    pathname === '/pos'
+      ? displayName
+      : `${pathname === '/pos/orders' ? 'Active orders' : (palettePages.find((page) => page.href === activeHref)?.label ?? 'POS')} | ${displayName}`;
+  const posBarButton =
+    'grid size-10 shrink-0 place-items-center rounded-full hover:bg-white/10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white';
+
   return (
     <div className="app-canvas relative isolate min-h-svh text-ds-text">
       <a
@@ -199,7 +215,7 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
       </a>
       {/* Below xl the module pills don't fit: the menu button opens every module here. */}
       {isMobileMenuOpen ? (
-        <div className="fixed inset-0 z-40 xl:hidden">
+        <div className={cn('fixed inset-0 z-40', !isPos && 'xl:hidden')}>
           <button
             aria-label="Close navigation"
             className="absolute inset-0 bg-ds-overlay backdrop-blur-xs"
@@ -232,7 +248,8 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
                 <X className="h-4 w-4" />
               </Button>
             </div>
-            <div className="flex flex-col gap-2 px-3 pb-3 nav:hidden">
+            <div className={cn('flex flex-col gap-2 px-3 pb-3', !isPos && 'nav:hidden')}>
+              {isPos ? <HeaderLocationSelector wide /> : null}
               <SidebarActions onOpenPalette={openPalette} />
             </div>
             <SidebarContent
@@ -254,70 +271,103 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
         className="sticky top-0 z-30 select-none border-b border-ds-border/70 bg-ds-surface"
         ref={trackHeaderHeight}
       >
-        {/* The same width as <main>, so the logo, the modules, the tabs and the page title share
-            one left edge. */}
-        <div className="mx-auto flex h-16 max-w-[1480px] items-center gap-3 px-4 nav:gap-5 nav:px-8">
-          <Button
-            aria-label="Open navigation"
-            className="shrink-0 xl:hidden nav:w-auto nav:gap-2 nav:px-3.5"
-            onClick={() => setIsMobileMenuOpen(true)}
-            size="icon"
-            type="button"
-            variant="outline"
-          >
-            <Menu className="h-5 w-5" />
-            {activeModule ? (
-              <span className="hidden text-[13.5px] font-semibold text-ds-link nav:inline">
-                {pillLabel(activeModule.group)}
-              </span>
-            ) : null}
-          </Button>
-          <Link
-            aria-label="F&B dashboard"
-            className="hidden shrink-0 rounded-control-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary nav:block"
-            href="/dashboard"
-          >
-            <BrandMark className="2xl:hidden" collapsed />
-            <BrandMark className="hidden 2xl:flex" />
-          </Link>
-          <div className="min-w-0 flex-1 nav:hidden">
-            <HeaderLocationSelector inHeader wide />
-          </div>
-          <ModulePills
-            className="hidden min-w-0 flex-1 xl:flex"
-            counts={navCounts}
-            hasPermission={hasPermission}
-            onPending={onPending}
-          />
-          <div className="hidden flex-1 nav:block xl:hidden" />
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="hidden nav:block">
-              <HeaderLocationSelector />
+        {isPos ? (
+          <div className="bg-ds-primary text-white">
+            <div className="mx-auto flex min-h-14 max-w-[1480px] flex-wrap items-center gap-3 px-4 py-1.5 nav:px-6">
+              {backToTiles ? (
+                <Link aria-label="Back to POS home" className={posBarButton} href="/pos">
+                  <ArrowLeft aria-hidden="true" className="h-5 w-5" />
+                </Link>
+              ) : (
+                <button
+                  aria-label="All modules"
+                  className={posBarButton}
+                  onClick={() => setIsMobileMenuOpen(true)}
+                  title="All modules"
+                  type="button"
+                >
+                  <Menu aria-hidden="true" className="h-5 w-5" />
+                </button>
+              )}
+              <p className="min-w-0 flex-1 truncate text-base font-semibold tracking-[-0.01em]">
+                {posTitle}
+              </p>
+              {/* The screen's own buttons (AppPageHeader hands them over), in their own colours. */}
+              {pathname === '/pos' ? null : (
+                <div className="ml-auto flex text-ds-text">
+                  <PageActionsSlot />
+                </div>
+              )}
             </div>
-            {/* Search (the command palette, Ctrl K): a round icon, so the modules always fit. */}
-            <button
-              aria-keyshortcuts="Control+K"
-              aria-label="Search"
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-ds-border bg-ds-surface text-ds-text-2 transition-colors duration-150 hover:border-ds-primary-border hover:text-ds-text focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
-              onClick={openPalette}
-              title="Search (Ctrl K)"
-              type="button"
-            >
-              <Search className="h-4 w-4 shrink-0" strokeWidth={1.9} />
-            </button>
-            {account(true)}
           </div>
-        </div>
-        <ModuleTabs
-          className="mx-auto hidden max-w-[1480px] px-4 py-2 nav:block nav:px-8"
-          counts={navCounts}
-          hasPermission={hasPermission}
-          onPending={onPending}
-        />
+        ) : (
+          <>
+            {/* The same width as <main>, so the logo, the modules, the tabs and the page title share
+            one left edge. */}
+            <div className="mx-auto flex h-14 max-w-[1480px] items-center gap-3 px-4 nav:gap-5 nav:px-6">
+              <Button
+                aria-label="Open navigation"
+                className="shrink-0 xl:hidden nav:w-auto nav:gap-2 nav:px-3.5"
+                onClick={() => setIsMobileMenuOpen(true)}
+                size="icon"
+                type="button"
+                variant="outline"
+              >
+                <Menu className="h-5 w-5" />
+                {activeModule ? (
+                  <span className="hidden text-[13.5px] font-semibold text-ds-link nav:inline">
+                    {pillLabel(activeModule.group)}
+                  </span>
+                ) : null}
+              </Button>
+              <Link
+                aria-label="F&B dashboard"
+                className="hidden shrink-0 rounded-control-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary nav:block"
+                href="/dashboard"
+              >
+                <BrandMark className="2xl:hidden" collapsed />
+                <BrandMark className="hidden 2xl:flex" />
+              </Link>
+              <div className="min-w-0 flex-1 nav:hidden">
+                <HeaderLocationSelector inHeader wide />
+              </div>
+              <ModulePills
+                className="hidden min-w-0 flex-1 xl:flex"
+                counts={navCounts}
+                hasPermission={hasPermission}
+                onPending={onPending}
+              />
+              <div className="hidden flex-1 nav:block xl:hidden" />
+              <div className="flex shrink-0 items-center gap-2">
+                <div className="hidden nav:block">
+                  <HeaderLocationSelector />
+                </div>
+                {/* Search (the command palette, Ctrl K): a round icon, so the modules always fit. */}
+                <button
+                  aria-keyshortcuts="Control+K"
+                  aria-label="Search"
+                  className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-ds-border bg-ds-surface text-ds-text-2 transition-colors duration-150 hover:border-ds-primary-border hover:text-ds-text focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
+                  onClick={openPalette}
+                  title="Search (Ctrl K)"
+                  type="button"
+                >
+                  <Search className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+                </button>
+                {account(true)}
+              </div>
+            </div>
+            <ModuleTabs
+              className="mx-auto hidden max-w-[1480px] px-4 py-1.5 nav:block nav:px-6"
+              counts={navCounts}
+              hasPermission={hasPermission}
+              onPending={onPending}
+            />
+          </>
+        )}
       </header>
       <main
         // pb-24 below nav: room for the phone tab bar, so it never hides the last row.
-        className="mx-auto w-full max-w-[1480px] px-4 pb-24 pt-6 focus:outline-hidden nav:px-8 nav:pb-14 nav:pt-8"
+        className="mx-auto w-full max-w-[1480px] px-4 pb-24 pt-4 focus:outline-hidden nav:px-6 nav:pb-10 nav:pt-5"
         id="main-content"
         ref={mainRef}
         tabIndex={-1}

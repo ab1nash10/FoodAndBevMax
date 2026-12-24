@@ -52,14 +52,6 @@ const locationKind: Record<string, string> = {
   STORE: 'Store',
 };
 
-const rejectionReasons = [
-  'Short received',
-  'Damaged in transit',
-  'Quality issue',
-  'Expired or near expiry',
-  'Wrong item sent',
-];
-
 // Why a restaurant's return counts short; the missing quantity goes back to the restaurant's stock.
 const returnShortReasons = [
   'Short in the return',
@@ -83,30 +75,34 @@ const outcomeCopy: Record<
     box: 'bg-ds-status-ok-bg text-ds-status-ok-fg',
     confirm: 'Confirm — accept in full',
     text: (_source, destination, lines) =>
-      `Everything arrived as sent. All ${plural(lines, 'line')} move into ${destination} stock.`,
+      `Everything came back as sent. All ${plural(lines, 'line')} move into ${destination} stock.`,
     title: 'Accepted in full',
   },
   ACCEPTED_PARTIAL: {
     box: 'bg-ds-status-pending-bg text-ds-status-pending-fg',
     confirm: 'Confirm partial acceptance',
     text: (source, destination) =>
-      `Accepted quantities move into ${destination} stock. Rejected quantities return to ${source}.`,
+      `Counted quantities go into ${destination} stock. Missing quantities go back to ${source}’s stock.`,
     title: 'Accepted partially',
   },
   REJECTED_FULL: {
     box: 'bg-ds-status-bad-bg text-ds-status-bad-fg',
     confirm: 'Confirm rejection',
-    text: (source) => `Nothing is accepted. All quantities return to ${source}.`,
+    text: (source) => `Nothing is counted in. All of it goes back to ${source}’s stock.`,
     title: 'Rejected in full',
   },
 };
 
-/** Check a pending transfer line by line: accepted quantity in, the rest (with a reason) goes back. */
+/**
+ * The store counts a restaurant's return in, line by line: what is counted goes into the store,
+ * the rest (with a reason) goes back. Stock sent to a restaurant is acknowledged on its till only
+ * (POS -> Receive inventory; the user, 2026-12-23), so any other transfer just says so.
+ */
 export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transferId: string }>) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  const { currentUser, hasPermission, roles } = useAuth();
+  const { hasPermission } = useAuth();
   const locationName = useLocationNames(hasPermission);
   const locationLink = useLocationHrefs(hasPermission);
   const [accepted, setAccepted] = useState<Record<string, string>>({});
@@ -120,22 +116,11 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
     transferId,
     transfer?.transferNumber ?? (transferQuery.isError ? 'Not found' : undefined),
   );
-  // A restaurant's return to the store: counted in, a return count against an actual count.
-  const isReturn = transfer?.destinationType === 'STORE';
-  // As the server: the store counts a return in with GRN_POST; restaurant staff accept another
-  // restaurant's leftovers; everything else needs TRANSFER_ACKNOWLEDGE.
-  const canAcknowledge = isReturn
-    ? hasPermission('GRN_POST')
-    : hasPermission('TRANSFER_ACKNOWLEDGE') ||
-      (transfer?.sourceType === 'RESTAURANT' && hasPermission('RESTAURANT_TRANSFER_RECEIVE'));
-  // Sent to a named operator: only they, or a Super Admin, may acknowledge it (as the server).
-  const isForSomeoneElse =
-    Boolean(transfer?.receiverId) &&
-    transfer?.receiverId !== currentUser?.id &&
-    !roles.includes('Super Admin');
+  // As the server: the store counts a return in with GRN_POST.
+  const canAcknowledge = hasPermission('GRN_POST');
   const transferHref = `/inventory/transfers?id=${transferId}`;
   // The store counts returns one after another, so a count goes back to the queue.
-  const backHref = isReturn ? '/inventory/returns' : transferHref;
+  const backHref = '/inventory/returns';
 
   // Start from "everything arrived", once per transfer, so a refetch keeps what was typed.
   useEffect(() => {
@@ -204,6 +189,22 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
     );
   }
 
+  if (transfer.destinationType !== 'STORE') {
+    return (
+      <Panel className="p-6">
+        <EmptyState
+          action={
+            <Button asChild variant="outline">
+              <Link href={transferHref}>Open the transfer</Link>
+            </Button>
+          }
+          description="The restaurant accepts or rejects it on its till, in POS → Receive inventory."
+          title={`${transfer.transferNumber} is acknowledged on the till`}
+        />
+      </Panel>
+    );
+  }
+
   const sourceLabel = locationName(transfer.sourceType, transfer.sourceId);
   const destinationLabel = locationName(transfer.destinationType, transfer.destinationId);
   const rows = transfer.lines.map((line) => {
@@ -214,15 +215,11 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
     const rejectedQty = Number((line.sentQty - acceptedQty).toFixed(3));
     const reason = reasons[line.id] ?? '';
     const error = !isNumber
-      ? isReturn
-        ? 'Enter the actual count.'
-        : 'Enter the accepted quantity.'
+      ? 'Enter the actual count.'
       : value < 0 || value > line.sentQty + 0.0005
-        ? `${isReturn ? 'Count' : 'Accept'} between 0 and ${formatQuantity(line.sentQty)}.`
+        ? `Count between 0 and ${formatQuantity(line.sentQty)}.`
         : rejectedQty > 0 && !reason && hasTriedConfirm
-          ? isReturn
-            ? 'Choose why it is missing.'
-            : 'Choose why the rest is rejected.'
+          ? 'Choose why it is missing.'
           : null;
 
     return {
@@ -252,14 +249,8 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
         ? 'REJECTED_FULL'
         : 'ACCEPTED_PARTIAL';
   const copy = outcomeCopy[outcome];
-  const outcomeText =
-    !isReturn || outcome === 'ACCEPTED_FULL'
-      ? copy.text(sourceLabel, destinationLabel, rows.length)
-      : outcome === 'REJECTED_FULL'
-        ? `Nothing is counted in. All of it goes back to ${sourceLabel}’s stock.`
-        : `Counted quantities go into ${destinationLabel} stock. Missing quantities go back to ${sourceLabel}’s stock.`;
+  const outcomeText = copy.text(sourceLabel, destinationLabel, rows.length);
   const isPending = transfer.status === 'PENDING_ACKNOWLEDGEMENT';
-  const reasonChoices = isReturn ? returnShortReasons : rejectionReasons;
 
   function setAll(mode: 'accept' | 'reject') {
     if (!transfer) {
@@ -324,7 +315,7 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
         href={backHref}
       >
         <ChevronLeft aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2} />
-        {isReturn ? 'Count returns' : 'Transfers'}
+        Count returns
       </Link>
       {/* The record's header card, as on the transfer and GRN pages. */}
       <div className="relative isolate flex flex-col gap-1.5 overflow-hidden rounded-card border border-ds-border bg-ds-surface p-5 shadow-card sm:p-6">
@@ -344,11 +335,7 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
         <p className="text-[13.5px] text-ds-muted">
           {!isPending
             ? 'This transfer is not waiting for acknowledgement, so there is nothing to confirm here.'
-            : isForSomeoneElse
-              ? `Waiting for ${transfer.receiverName ?? 'the operator it was sent to'} to acknowledge it.`
-              : isReturn
-                ? `Count what came back from ${sourceLabel}. Enter the actual count for each line; anything missing goes back to ${sourceLabel}’s stock.`
-                : `Check what arrived at ${destinationLabel}. Enter the quantity you accept for each line; anything not accepted goes back to the source.`}
+            : `Count what came back from ${sourceLabel}. Enter the actual count for each line; anything missing goes back to ${sourceLabel}’s stock.`}
         </p>
       </div>
 
@@ -382,19 +369,7 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
         ))}
       </dl>
 
-      {isPending && isForSomeoneElse ? (
-        <Panel className="flex flex-col items-start gap-3 p-5">
-          <p className="text-[15px] font-semibold text-ds-text">
-            {`Sent to ${transfer.receiverName ?? 'another operator'}: only they can acknowledge it`}
-          </p>
-          <p className="text-[13px] text-ds-muted">
-            Ask them to acknowledge it. If they are away, a Super Admin can.
-          </p>
-          <Button asChild variant="outline">
-            <Link href={transferHref}>Open the transfer</Link>
-          </Button>
-        </Panel>
-      ) : isPending ? (
+      {isPending ? (
         <div className="flex flex-wrap items-start gap-5">
           <Panel
             aria-labelledby="ack-lines"
@@ -403,7 +378,7 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
           >
             <div className="flex flex-wrap items-center justify-between gap-2.5 px-[18px] py-3.5">
               <h2 className="text-[15px] font-semibold text-ds-text" id="ack-lines">
-                {isReturn ? 'Returned lines' : 'Received lines'} · {transfer.lines.length}
+                Returned lines · {transfer.lines.length}
               </h2>
               <div className="flex gap-2">
                 <Button
@@ -431,15 +406,9 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
                 <thead className="border-y border-ds-divider bg-ds-subtle text-left text-[12px] text-ds-muted">
                   <tr>
                     <th className="py-2.5 pl-[18px] font-medium">Item · batch</th>
-                    <th className="w-[76px] px-2 py-2.5 text-right font-medium">
-                      {isReturn ? 'Return count' : 'Sent'}
-                    </th>
-                    <th className="w-[160px] px-2 py-2.5 font-medium">
-                      {isReturn ? 'Actual count' : 'Accepted'}
-                    </th>
-                    <th className="w-[84px] px-2 py-2.5 text-right font-medium">
-                      {isReturn ? 'Missing' : 'Rejected'}
-                    </th>
+                    <th className="w-[76px] px-2 py-2.5 text-right font-medium">Return count</th>
+                    <th className="w-[160px] px-2 py-2.5 font-medium">Actual count</th>
+                    <th className="w-[84px] px-2 py-2.5 text-right font-medium">Missing</th>
                     <th className="w-[30%] py-2.5 pl-2 pr-[18px] font-medium">Reason</th>
                   </tr>
                 </thead>
@@ -493,7 +462,7 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
                             <QuantityStepper
                               compact
                               id={`ack-accepted-${row.line.id}`}
-                              label={`${isReturn ? 'actual count' : 'accepted quantity'} of ${row.line.item.itemName}`}
+                              label={`actual count of ${row.line.item.itemName}`}
                               max={row.line.sentQty}
                               onChange={(value) =>
                                 setAccepted((current) => ({ ...current, [row.line.id]: value }))
@@ -515,11 +484,7 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
                             {row.rejectedQty > 0 ? (
                               <select
                                 aria-invalid={hasTriedConfirm && !row.reason ? true : undefined}
-                                aria-label={
-                                  isReturn
-                                    ? `Why ${row.line.item.itemName} is missing`
-                                    : `Rejection reason for ${row.line.item.itemName}`
-                                }
+                                aria-label={`Why ${row.line.item.itemName} is missing`}
                                 className={cn(
                                   'h-[38px] w-full rounded-control border-[1.5px] bg-ds-surface px-2 text-[12.5px] font-semibold text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary/15',
                                   hasTriedConfirm && !row.reason
@@ -535,7 +500,7 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
                                 value={row.reason}
                               >
                                 <option value="">Choose a reason</option>
-                                {reasonChoices.map((reason) => (
+                                {returnShortReasons.map((reason) => (
                                   <option key={reason} value={reason}>
                                     {reason}
                                   </option>
@@ -570,8 +535,7 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
               </table>
             </div>
             <p className="bg-ds-subtle px-[18px] py-3 text-xs text-ds-muted">
-              Tip: press Tab to move between quantities. {isReturn ? 'Missing' : 'Rejected'}{' '}
-              quantity is worked out for you.
+              Tip: press Tab to move between quantities. Missing quantity is worked out for you.
             </p>
           </Panel>
 
@@ -607,7 +571,7 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
               ))}
             </div>
             <label className="flex flex-col gap-1.5 text-[12.5px] font-medium text-ds-text-2">
-              {isReturn ? 'Remarks for the restaurant' : 'Remarks for the store'}
+              Remarks for the restaurant
               <Textarea
                 maxLength={500}
                 onChange={(event) => setRemarks(event.target.value)}
@@ -630,15 +594,13 @@ export function AcknowledgeTransferPageClient({ transferId }: Readonly<{ transfe
             <span className="text-xs text-ds-muted">
               {canAcknowledge
                 ? 'Stock moves as soon as you confirm. You can’t edit an acknowledgement afterwards.'
-                : isReturn
-                  ? 'Only store staff who may post stock (Post GRN) can count a return in.'
-                  : 'Your role can view this transfer but not acknowledge it.'}
+                : 'Only store staff who may post stock (Post GRN) can count a return in.'}
             </span>
           </aside>
         </div>
       ) : (
         <Button asChild variant="outline">
-          <Link href={backHref}>Open the transfer</Link>
+          <Link href={transferHref}>Open the transfer</Link>
         </Button>
       )}
     </section>

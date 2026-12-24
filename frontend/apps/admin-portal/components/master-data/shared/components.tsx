@@ -68,7 +68,7 @@ export function FormShell({
   children: ReactNode;
   /** Older call sites pass an icon; the panel shows none. */
   icon?: LucideIcon;
-  subtitle: string;
+  subtitle?: string;
   title: string;
 }>) {
   return (

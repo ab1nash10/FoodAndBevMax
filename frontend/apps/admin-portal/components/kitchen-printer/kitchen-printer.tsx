@@ -87,13 +87,17 @@ export function KitchenPrinter({
     window.localStorage.setItem(storageKey(restaurantId), JSON.stringify(printed));
   }, [printed, restaurantId]);
 
-  const printNow = useCallback((ticket: KitchenTicket) => {
-    printKot(ticket);
-    lastPrintAt.current = Date.now();
-    setPrinted((current) =>
-      [...current.filter((id) => id !== ticket.id), ticket.id].slice(-REMEMBERED),
-    );
-  }, []);
+  const restaurantName = query.data?.restaurantName;
+  const printNow = useCallback(
+    (ticket: KitchenTicket) => {
+      printKot({ ...ticket, restaurant: { restaurantName: restaurantName ?? '' } });
+      lastPrintAt.current = Date.now();
+      setPrinted((current) =>
+        [...current.filter((id) => id !== ticket.id), ticket.id].slice(-REMEMBERED),
+      );
+    },
+    [restaurantName],
+  );
 
   const next = earlier
     ? tickets?.find((ticket) => !earlier.has(ticket.id) && !printed.includes(ticket.id))
@@ -127,8 +131,6 @@ export function KitchenPrinter({
     );
   }
 
-  const restaurantName = query.data?.restaurantName;
-
   return (
     <main className="mx-auto min-h-dvh max-w-3xl space-y-5 p-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -149,7 +151,10 @@ export function KitchenPrinter({
         </div>
         <Button
           disabled={!restaurantName}
-          onClick={() => restaurantName && printKot(testTicket(restaurantName))}
+          onClick={() =>
+            restaurantName &&
+            printKot({ ...testTicket(restaurantName), restaurant: { restaurantName } })
+          }
           type="button"
           variant="outline"
         >

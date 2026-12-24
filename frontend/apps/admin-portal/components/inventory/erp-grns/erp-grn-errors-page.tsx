@@ -77,7 +77,6 @@ export function ErpGrnErrorsPage() {
     <section className="space-y-4">
       <AppPageHeader
         description="GRNs the ERP sent that F&B refused, with why. Nothing of these was saved and no stock moved until the store team fixed and received one."
-        eyebrow="Logs"
         title="ERP GRN errors"
       />
 

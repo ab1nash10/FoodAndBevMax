@@ -540,7 +540,7 @@ function ChannelMix({ sales }: Readonly<{ sales: Sales }>) {
         </div>
       </div>
       {used.length ? (
-        <div className="overflow-x-auto pt-2">
+        <div className="overflow-x-auto rounded-b-card pt-2">
           <table className={tableStyles.table}>
             <thead className={tableStyles.head}>
               <tr>
@@ -592,7 +592,7 @@ function CountersNow({ sales }: Readonly<{ sales: Sales }>) {
       title="Counters right now"
     >
       {sales.counters.length ? (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-b-card">
           <table className={cn(tableStyles.table, 'min-w-[620px]')}>
             <thead className={tableStyles.head}>
               <tr>

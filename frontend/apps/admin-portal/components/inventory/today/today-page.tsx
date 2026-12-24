@@ -7,7 +7,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { AppPageHeader, StatusChip } from '@/components/design-system';
-import { LoadError, useLocationName } from '@/components/location-empty-states';
+import { LoadError } from '@/components/location-empty-states';
 import { useLocationContext } from '@/components/location-context';
 import { IfCanOpen } from '@/components/record-link';
 import { Panel, Skeleton } from '@/components/ui';
@@ -25,11 +25,6 @@ import { erpGrnHref } from '@/lib/navigation';
 import { queryKeys } from '@/lib/query-keys';
 import { cn } from '@/lib/utils';
 
-const longDate = new Intl.DateTimeFormat('en-IN', {
-  day: 'numeric',
-  month: 'long',
-  weekday: 'long',
-});
 const clock = new Intl.DateTimeFormat('en-IN', {
   hour: '2-digit',
   hour12: false,
@@ -93,7 +88,6 @@ function Nothing({ children }: Readonly<{ children: string }>) {
 export function TodayPageClient() {
   const { hasPermission } = useAuth();
   const { scopedHospitalId } = useLocationContext();
-  const locationName = useLocationName();
   const now = new Date();
   // The device's own date (YYYY-MM-DD): the lists read "from today" in the site's time.
   const today = now.toLocaleDateString('en-CA');
@@ -200,7 +194,6 @@ export function TodayPageClient() {
               ? `Needs you today: ${needs.join(', ')}.`
               : 'Nothing needs you right now: stock is healthy and nothing expires this week.'
         }
-        eyebrow={[longDate.format(now), locationName].filter(Boolean).join(' · ')}
         title="Store today"
       />
 

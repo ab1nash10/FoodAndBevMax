@@ -78,15 +78,12 @@ describe('assigning locations to several users', () => {
     expect(screen.getByRole('button', { name: 'Assign 1 location' })).toBeEnabled();
   });
 
-  it('warns that all-locations users are not changed and multi-location users are replaced', () => {
+  it('warns that Super Admins’ and multi-location users’ locations are replaced', () => {
     renderScreen(
       <BulkLocationBar onDone={onDone} selected={[person('u-1', 'ALL'), person('u-2', 'MULTI')]} />,
     );
 
-    expect(
-      screen.getByText(/1 Super Admin–scope user\(s\) already reach every location/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/1 multi-location user\(s\) will be replaced/)).toBeInTheDocument();
+    expect(screen.getByText(/2 multi-location user\(s\) will be replaced/)).toBeInTheDocument();
   });
 
   it('says why the locations were not assigned', async () => {

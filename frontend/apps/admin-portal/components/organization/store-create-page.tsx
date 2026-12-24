@@ -92,12 +92,7 @@ export function StoreCreatePageClient() {
   });
 
   return (
-    <FormShell
-      backHref="/masters/stores"
-      icon={Store}
-      subtitle="Create a store for food and beverage inventory flow."
-      title="Create store"
-    >
+    <FormShell backHref="/masters/stores" icon={Store} title="Create store">
       <form
         className="grid gap-4"
         onSubmit={(event) => {

@@ -56,6 +56,7 @@ describe('the location picker', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('Showing 1 to 20 of 45 results')).toBeInTheDocument();
     expect(organizationApi.listHospitals).toHaveBeenCalledWith({
+      forAccess: true,
       isActive: true,
       limit: 20,
       page: 1,

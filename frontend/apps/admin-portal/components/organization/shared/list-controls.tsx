@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { AppPageHeader } from '@/components/design-system';
 import { Badge, Select } from '@/components/ui';
+import { Toggle } from '@/components/ui-controls';
 import { cn } from '@/lib/utils';
 import { inactiveLocationMessage } from '@/components/organization/shared/locations';
 import type { ActiveFilter, PageHeaderProps } from '@/components/organization/shared/types';
@@ -34,38 +35,6 @@ export function FlexibleToolbar({ children }: Readonly<{ children: ReactNode }>)
   );
 }
 
-function StatusToggleButton({
-  disabled,
-  isActive,
-  onToggle,
-}: Readonly<{
-  disabled: boolean;
-  isActive: boolean;
-  onToggle: () => void;
-}>) {
-  return (
-    <button
-      aria-checked={isActive}
-      aria-label={isActive ? 'Set inactive' : 'Set active'}
-      className={cn(
-        'inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary/40 disabled:cursor-not-allowed disabled:opacity-60',
-        isActive ? 'border-ds-primary bg-ds-primary' : 'border-ds-input bg-ds-divider',
-      )}
-      disabled={disabled}
-      onClick={onToggle}
-      role="switch"
-      type="button"
-    >
-      <span
-        className={cn(
-          'h-3.5 w-3.5 rounded-full bg-white shadow-xs transition',
-          isActive ? 'translate-x-4' : 'translate-x-0',
-        )}
-      />
-    </button>
-  );
-}
-
 export function StatusToggleCell({
   disabled,
   isActive,
@@ -81,7 +50,12 @@ export function StatusToggleCell({
     <div className="space-y-2">
       {/* The switch, then its state in words, as on the other lists. */}
       <div className="flex items-center gap-2">
-        <StatusToggleButton disabled={disabled} isActive={isActive} onToggle={onToggle} />
+        <Toggle
+          ariaLabel={isActive ? 'Set inactive' : 'Set active'}
+          checked={isActive}
+          disabled={disabled}
+          onChange={onToggle}
+        />
         <span
           className={cn('text-xs font-bold', isActive ? 'text-ds-status-ok-fg' : 'text-ds-muted')}
         >

@@ -86,7 +86,8 @@ const asha = person({});
 const ravi = person({
   email: 'ravi@max.in',
   employeeCode: 'E001',
-  hospitals: [],
+  // A Super Admin's own ticked locations (the user, 2026-12-24).
+  hospitals: [{ id: 'h-skt', name: 'Saket' }],
   id: 'u-ravi',
   locationScope: 'ALL',
   name: 'Ravi Super',
@@ -148,7 +149,7 @@ describe('Users', () => {
     expect(ashaRow.getByText('Store Manager')).toBeInTheDocument();
     expect(ashaRow.getByText('Patparganj')).toBeInTheDocument();
     expect(ashaRow.getByText('active')).toBeInTheDocument();
-    expect(within(row('Ravi Super')).getByText('All locations')).toBeInTheDocument();
+    expect(within(row('Ravi Super')).getByText('Saket')).toBeInTheDocument();
     expect(ashaRow.getByText('9800000001')).toBeInTheDocument();
     expect(within(row('Meena Das')).getByText('No email')).toBeInTheDocument();
     expect(within(row('Meena Das')).getByText('9800000003')).toBeInTheDocument();

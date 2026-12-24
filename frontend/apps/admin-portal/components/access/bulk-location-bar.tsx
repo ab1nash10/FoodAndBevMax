@@ -27,14 +27,22 @@ export function BulkLocationBar({
 
   const hospitalsQuery = useQuery({
     queryFn: async () =>
-      (await organizationApi.listHospitals({ isActive: true, limit: 100, page: 1 })).data,
+      (
+        await organizationApi.listHospitals({
+          forAccess: true,
+          isActive: true,
+          limit: 100,
+          page: 1,
+        })
+      ).data,
     queryKey: queryKeys.accessHospitals(),
   });
   const hospitals = hospitalsQuery.data?.items ?? [];
 
   const singleScopeUsers = selected.filter((user) => user.locationScope === 'SINGLE');
-  const multiScopeUsers = selected.filter((user) => user.locationScope === 'MULTI');
-  const allScopeUsers = selected.filter((user) => user.locationScope === 'ALL');
+  const multiScopeUsers = selected.filter(
+    (user) => user.locationScope === 'MULTI' || user.locationScope === 'ALL',
+  );
   const limitedToOne = singleScopeUsers.length > 0;
   const exceedsSingleLimit = limitedToOne && hospitalIds.length > 1;
 
@@ -128,12 +136,6 @@ export function BulkLocationBar({
         )}
       </div>
 
-      {allScopeUsers.length > 0 ? (
-        <p className="text-xs text-ds-muted">
-          {allScopeUsers.length} Super Admin–scope user(s) already reach every location, so this
-          will not change what they can see.
-        </p>
-      ) : null}
       {multiScopeUsers.length > 0 ? (
         <p className="text-xs text-ds-muted">
           {multiScopeUsers.length} multi-location user(s) will be replaced with exactly the

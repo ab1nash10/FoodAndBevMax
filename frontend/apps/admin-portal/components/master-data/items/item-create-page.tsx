@@ -54,7 +54,7 @@ export function ItemCreatePageClient() {
         title: 'Item created',
         variant: 'success',
       });
-      router.push(href);
+      router.push('/masters/items');
     },
   });
 
@@ -81,12 +81,7 @@ export function ItemCreatePageClient() {
   });
 
   return (
-    <FormShell
-      backHref="/masters/items"
-      icon={PackageOpen}
-      subtitle="Create a global item for future menu, inventory, and billing workflows."
-      title="Create item"
-    >
+    <FormShell backHref="/masters/items" icon={PackageOpen} title="Create item">
       <form
         className="grid gap-4"
         onSubmit={(event) => {

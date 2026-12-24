@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocationContext } from '@/components/location-context';
 import { organizationApi } from '@/lib/api';
-import { getActiveNavHref, navigationGroups, type NavBadge } from '@/lib/navigation';
+import { getActiveNavHref, navigationGroups, type NavBadge, canOpen } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -120,7 +120,7 @@ export function SidebarContent({
       >
         {navigationGroups.map((group) => {
           const visibleItems = group.items.filter(
-            (item) => !item.hidden && (!item.permissions || hasPermission(item.permissions)),
+            (item) => !item.hidden && canOpen(item, hasPermission),
           );
 
           if (visibleItems.length === 0) {

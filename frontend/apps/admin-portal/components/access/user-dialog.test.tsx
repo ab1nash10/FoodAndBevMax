@@ -166,18 +166,15 @@ describe('adding a user', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('The Cashier role works at one location');
   });
 
-  it('needs only a default location for an all-locations role', async () => {
+  it('gives a Super Admin only the locations added (the user, 2026-12-24)', async () => {
     const { user } = renderScreen(<UserDialog onClose={onClose} roles={roles} user={null} />);
     await fillNewUser(user, 'Super Admin');
 
-    expect(screen.getByRole('button', { name: /Add location/ })).toBeDisabled();
-    expect(
-      screen.getByText(
-        'Super Admin reaches every location, so only the default location is needed.',
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Add location/ })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Add user' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Select a default location');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The Super Admin role needs at least one location.',
+    );
 
     await user.selectOptions(field(/^Default location/), 'h-ppg');
     await user.click(screen.getByRole('button', { name: 'Add user' }));
@@ -423,9 +420,10 @@ describe('several roles', () => {
     );
   });
 
-  it('beside an all-locations role, asks which one location they operate at', async () => {
+  it('beside Super Admin, asks which one of their locations they operate at', async () => {
     const { user } = add();
     await fillNewUser(user, 'Super Admin', 'POS Operator');
+    await user.selectOptions(field(/^Default location/), 'h-skt');
     await user.selectOptions(field(/^Default location/), 'h-ppg');
 
     await user.click(screen.getByRole('button', { name: 'Add user' }));

@@ -4,7 +4,13 @@ import Link, { useLinkStatus } from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import { SlideIndicator, useSlidingIndicator } from '@/components/swiss-motion';
-import { getActiveNavHref, navigationGroups, type NavBadge, type NavGroup } from '@/lib/navigation';
+import {
+  getActiveNavHref,
+  navigationGroups,
+  type NavBadge,
+  type NavGroup,
+  canOpen,
+} from '@/lib/navigation';
 import { usePrefetchOnIntent } from '@/lib/prefetch';
 import { cn } from '@/lib/utils';
 
@@ -23,9 +29,7 @@ export function useModules(hasPermission: HasPermission) {
   const modules = navigationGroups
     .map((group) => ({
       group,
-      pages: group.items.filter(
-        (item) => !item.hidden && (!item.permissions || hasPermission(item.permissions)),
-      ),
+      pages: group.items.filter((item) => !item.hidden && canOpen(item, hasPermission)),
     }))
     .filter((module) => module.pages.length > 0);
   const active = modules.find((module) => module.pages.some((page) => page.href === activeHref));
@@ -33,7 +37,7 @@ export function useModules(hasPermission: HasPermission) {
   return { active, activeHref, modules };
 }
 
-/** A module's name: the same in the top bar, search, the phone menu and page eyebrows. */
+/** A module's name: the same in the top bar, search and the phone menu. */
 export function pillLabel(group: NavGroup): string {
   return group.label;
 }
@@ -125,7 +129,7 @@ export function ModulePills({
   return (
     <nav aria-label="Modules" className={className}>
       {/* The chosen module sits on a pill in the logo's blue, as the page tabs below do (2026-11-23). */}
-      <ul className="relative flex h-16 items-center gap-0.5" ref={rowRef}>
+      <ul className="relative flex h-14 items-center gap-0.5" ref={rowRef}>
         <SlideIndicator box={box} className={cn('rounded-full', chosenPill)} slides={slides} />
         {modules.map(({ group, pages }) => {
           const isChosen = chosen === group.label;
@@ -233,7 +237,7 @@ function ModuleTabRow({
               <Link
                 aria-current={page.href === activeHref ? 'page' : undefined}
                 className={cn(
-                  'relative flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13.5px] transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary',
+                  'relative flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 2xl:px-3.5 text-[13.5px] transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary',
                   isChosen
                     ? cn('font-semibold text-white', !box && chosenPill)
                     : 'font-medium text-ds-text-3 hover:text-ds-text',

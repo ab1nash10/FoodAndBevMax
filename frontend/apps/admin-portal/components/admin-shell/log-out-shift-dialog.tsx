@@ -2,54 +2,134 @@
 
 import type { PosOwnShift } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
-import Link from 'next/link';
+import { useMutation } from '@tanstack/react-query';
+import { Loader2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { cashValue } from '@/components/point-of-sale/shift-controls';
+import { useToast } from '@/components/toast-provider';
+import { Input, Label } from '@/components/ui';
 import { Modal } from '@/components/ui-controls';
-import { OpenShiftCard } from '@/components/point-of-sale/open-shift-card';
+import { getApiErrorMessage, organizationApi } from '@/lib/api';
+
+function Choice({
+  caption,
+  children,
+  disabled,
+  onClick,
+}: Readonly<{ caption: string; children: ReactNode; disabled?: boolean; onClick: () => void }>) {
+  return (
+    <div className="grid justify-items-center gap-2">
+      <Button disabled={disabled} onClick={onClick} type="button">
+        {children}
+      </Button>
+      <p className="text-xs uppercase tracking-wide text-ds-muted">{caption}</p>
+    </div>
+  );
+}
 
 /**
- * Asked on Log out while the user has a POS shift open: end it, or hand it over to the next
- * cashier, first. Logging out anyway leaves the shift open, as closing the browser would.
+ * Asked on Log out while the user has a POS shift open, as the old app asked (the user,
+ * 2026-12-23): end only this sign-in (the shift stays open), or close the shift for the day and
+ * hand the stock over. Each is confirmed.
  */
 export function LogOutShiftDialog({
   onClose,
   onLogOut,
   shift,
 }: Readonly<{ onClose: () => void; onLogOut: () => void; shift: PosOwnShift | null }>) {
+  const { showToast } = useToast();
+  const [asked, setAsked] = useState<'close' | 'session' | null>(null);
+  const [cash, setCash] = useState('');
+  const countedCash = cashValue(cash);
+  const dismiss = () => {
+    setAsked(null);
+    setCash('');
+    onClose();
+  };
+  const closeShift = useMutation({
+    mutationFn: () =>
+      organizationApi.endPosShift(shift!.id, { countedCash: countedCash ?? 0, handover: true }),
+    onError(error) {
+      showToast({
+        description: getApiErrorMessage(error),
+        title: 'Shift was not closed',
+        variant: 'error',
+      });
+    },
+    onSuccess() {
+      onLogOut();
+    },
+  });
+
   return (
-    <Modal
-      footer={
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button onClick={onLogOut} type="button" variant="ghost">
-            Log out anyway
-          </Button>
-          <Button onClick={onClose} type="button" variant="outline">
-            Stay signed in
-          </Button>
-          {shift?.hasTill ? (
-            <Button asChild>
-              <Link href="/pos/billing" onClick={onClose}>
-                Go to the POS
-              </Link>
-            </Button>
+    <Modal onClose={dismiss} open={shift !== null} title="Logout confirmation">
+      {asked === null ? (
+        <div className="grid gap-5 text-center">
+          <p className="font-semibold text-ds-status-bad-fg">
+            You are about to log out of this POS terminal. Please choose one of the following
+            options:
+          </p>
+          <div className="flex flex-wrap justify-center gap-8">
+            <Choice caption="Ends current session" onClick={() => setAsked('session')}>
+              End current shift
+            </Choice>
+            <Choice
+              caption="Closes shift for the day"
+              disabled={!shift?.hasTill}
+              onClick={() => setAsked('close')}
+            >
+              Close counter &amp; handover
+            </Choice>
+          </div>
+          {shift && !shift.hasTill ? (
+            <p className="text-sm text-ds-muted">
+              The counter at {shift.restaurantName} has no till, so its shift can’t be closed here.
+              Ask an admin to end it under POS &amp; payment machines.
+            </p>
           ) : null}
         </div>
-      }
-      onClose={onClose}
-      open={shift !== null}
-      title="End your shift before you log out"
-    >
-      {shift ? (
-        <OpenShiftCard
-          advice={
-            shift.hasTill
-              ? 'On that counter’s till, open End shift, count the cash, then Close sales, or Hand over to next person.'
-              : 'That counter has no till, so it can’t be ended there. Ask an admin to end it under POS & payment machines, on its POS device.'
-          }
-          heading="You still have a POS shift open."
-          lead="End it, or hand it over to the next cashier, before you log out."
-          shift={shift}
-        />
-      ) : null}
+      ) : (
+        <form
+          className="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (asked === 'session') onLogOut();
+            else if (countedCash !== null) closeShift.mutate();
+          }}
+        >
+          <p className="text-sm text-ds-text">
+            {asked === 'session'
+              ? 'Are you sure you want to end the current session?'
+              : 'Are you sure you want to close the shift for the day and hand over the remaining stock?'}
+          </p>
+          {asked === 'close' ? (
+            <div className="grid gap-1.5">
+              <Label htmlFor="logout-counted-cash">Cash counted in the till</Label>
+              <Input
+                aria-invalid={cash !== '' && countedCash === null}
+                autoFocus
+                id="logout-counted-cash"
+                inputMode="decimal"
+                onChange={(event) => setCash(event.target.value)}
+                placeholder="0"
+                value={cash}
+              />
+            </div>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setAsked(null)} type="button" variant="outline">
+              Cancel
+            </Button>
+            <Button
+              disabled={closeShift.isPending || (asked === 'close' && countedCash === null)}
+              type="submit"
+            >
+              {closeShift.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              OK
+            </Button>
+          </div>
+        </form>
+      )}
     </Modal>
   );
 }

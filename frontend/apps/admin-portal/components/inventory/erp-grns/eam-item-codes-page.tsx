@@ -95,7 +95,6 @@ export function EamItemCodesPage() {
       <AppPageHeader
         count={query.data?.meta.total}
         description="Each item code EAM sends on a GRN, and the F&B item it stands for. A code is mapped the first time a GRN brings it; one F&B never had becomes a new item in the location's Main Store."
-        eyebrow="Store"
         title="EAM item codes"
       />
 

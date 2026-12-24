@@ -36,10 +36,11 @@ const line = (patch: Partial<Transfer['lines'][number]>) =>
     ...patch,
   }) as Transfer['lines'][number];
 
+// A restaurant's return to the store.
 const transfer = (patch: Partial<Transfer> = {}): Transfer =>
   ({
-    destinationId: 'rest-1',
-    destinationType: 'RESTAURANT',
+    destinationId: 'store-1',
+    destinationType: 'STORE',
     hospital: ppg,
     id: 'tr-2',
     lines: [
@@ -57,9 +58,9 @@ const transfer = (patch: Partial<Transfer> = {}): Transfer =>
         sentQty: 4,
       }),
     ],
-    remarks: 'Lunch top-up',
-    sourceId: 'store-1',
-    sourceType: 'STORE',
+    remarks: 'Left over',
+    sourceId: 'rest-1',
+    sourceType: 'RESTAURANT',
     status: 'PENDING_ACKNOWLEDGEMENT',
     transferNumber: 'TR-002',
     updatedAt: new Date().toISOString(),
@@ -69,7 +70,8 @@ const transfer = (patch: Partial<Transfer> = {}): Transfer =>
 beforeEach(() => {
   vi.clearAllMocks();
   at('/inventory/transfers/tr-2/acknowledge');
-  signedIn(['TRANSFER_VIEW', 'TRANSFER_ACKNOWLEDGE', 'STORE_VIEW', 'RESTAURANT_VIEW']);
+  // A store keeper: may post GRNs, which is all counting a return in takes.
+  signedIn(['GRN_POST', 'STORE_VIEW', 'RESTAURANT_VIEW']);
   api.getLocationNames.mockReturnValue(
     reply({
       counters: [],
@@ -83,10 +85,10 @@ beforeEach(() => {
 });
 
 const accepted = (item: string) =>
-  screen.getByRole('spinbutton', { name: `accepted quantity of ${item}` });
+  screen.getByRole('spinbutton', { name: `actual count of ${item}` });
 
-describe('acknowledging a transfer', () => {
-  it('starts with everything accepted, and says the stock moves into the restaurant', async () => {
+describe('counting a return in', () => {
+  it('starts with everything counted, and says the stock moves into the store', async () => {
     renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
 
     expect(await screen.findByRole('heading', { name: /Acknowledge TR-002/ })).toBeInTheDocument();
@@ -96,7 +98,7 @@ describe('acknowledging a transfer', () => {
     expect(outcome.getByText('Accepted in full')).toBeInTheDocument();
     expect(
       await outcome.findByText(
-        'Everything arrived as sent. All 2 lines move into Cafeteria stock.',
+        'Everything came back as sent. All 2 lines move into Main Store stock.',
       ),
     ).toBeInTheDocument();
   });
@@ -134,27 +136,35 @@ describe('acknowledging a transfer', () => {
         transferId: 'tr-2',
       }),
     );
-    expect(router.push).toHaveBeenCalledWith('/inventory/transfers?id=tr-2');
+    // Back to the returns waiting to be counted.
+    expect(router.push).toHaveBeenCalledWith('/inventory/returns');
     expect(await screen.findByText('Transfer acknowledged')).toBeInTheDocument();
   });
 
-  it('needs a reason for what is rejected, then sends the split with the remarks', async () => {
+  it('needs a reason for what is missing, then sends the split with the remarks', async () => {
     const { user } = renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
     await screen.findByRole('heading', { name: /Acknowledge TR-002/ });
 
+    const headers = screen.getAllByRole('columnheader').map((cell) => cell.textContent);
+    expect(headers).toEqual(['Item · batch', 'Return count', 'Actual count', 'Missing', 'Reason']);
     await user.clear(accepted('Rice'));
     await user.type(accepted('Rice'), '7');
-    expect(screen.getByText('Accepted partially')).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Missing quantities go back to Cafeteria’s stock\./),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Confirm partial acceptance' }));
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Choose why the rest is rejected.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose why it is missing.');
     expect(api.createTransferAcknowledgement).not.toHaveBeenCalled();
 
     await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Rejection reason for Rice' }),
-      'Damaged in transit',
+      screen.getByRole('combobox', { name: 'Why Rice is missing' }),
+      'Short in the return',
     );
-    await user.type(screen.getByRole('textbox', { name: 'Remarks for the store' }), 'Bag torn');
+    await user.type(
+      screen.getByRole('textbox', { name: 'Remarks for the restaurant' }),
+      'Bag torn',
+    );
     await user.click(screen.getByRole('button', { name: 'Confirm partial acceptance' }));
 
     await waitFor(() => expect(api.createTransferAcknowledgement).toHaveBeenCalled());
@@ -163,7 +173,7 @@ describe('acknowledging a transfer', () => {
     expect(body.items[0]).toMatchObject({
       acceptedQty: 7,
       rejectedQty: 3,
-      rejectionReason: 'Damaged in transit',
+      rejectionReason: 'Short in the return',
     });
   });
 
@@ -176,18 +186,18 @@ describe('acknowledging a transfer', () => {
     expect(accepted('Oil')).toHaveValue(0);
     expect(screen.getByRole('button', { name: 'Confirm rejection' })).toBeInTheDocument();
     expect(
-      await screen.findByText('Nothing is accepted. All quantities return to Main Store.'),
+      await screen.findByText('Nothing is counted in. All of it goes back to Cafeteria’s stock.'),
     ).toBeInTheDocument();
   });
 
-  it('will not accept more than was sent', async () => {
+  it('will not count more than was sent', async () => {
     const { user } = renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
     await screen.findByRole('heading', { name: /Acknowledge TR-002/ });
 
     await user.clear(accepted('Oil'));
     await user.type(accepted('Oil'), '9');
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Accept between 0 and 4.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Count between 0 and 4.');
   });
 
   it('shows why the acknowledgement failed and stays on the page', async () => {
@@ -201,22 +211,37 @@ describe('acknowledging a transfer', () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
-  it('lets someone who may only view a transfer look but not confirm', async () => {
-    signedIn(['TRANSFER_VIEW']);
+  it('is confirmed only by store staff who post stock', async () => {
+    signedIn(['TRANSFER_VIEW', 'TRANSFER_ACKNOWLEDGE']);
     renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
 
     expect(await screen.findByRole('button', { name: 'Confirm — accept in full' })).toBeDisabled();
     expect(
-      screen.getByText('Your role can view this transfer but not acknowledge it.'),
+      screen.getByText('Only store staff who may post stock (Post GRN) can count a return in.'),
     ).toBeInTheDocument();
   });
 
-  it('lets restaurant staff accept another restaurant’s leftovers', async () => {
-    signedIn(['RESTAURANT_TRANSFER_RECEIVE']);
-    api.getTransfer.mockReturnValue(reply(transfer({ sourceType: 'RESTAURANT' })));
+  // The user, 2026-12-23: not even a Super Admin acknowledges a delivery away from the till.
+  it('sends anyone acknowledging a delivery to the till', async () => {
+    signedIn(['TRANSFER_VIEW', 'TRANSFER_ACKNOWLEDGE', 'GRN_POST'], ['Super Admin']);
+    api.getTransfer.mockReturnValue(
+      reply(
+        transfer({
+          destinationId: 'counter-1',
+          destinationType: 'COUNTER',
+          sourceId: 'store-1',
+          sourceType: 'STORE',
+        }),
+      ),
+    );
     renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
 
-    expect(await screen.findByRole('button', { name: 'Confirm — accept in full' })).toBeEnabled();
+    expect(await screen.findByText('TR-002 is acknowledged on the till')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Confirm/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open the transfer' })).toHaveAttribute(
+      'href',
+      '/inventory/transfers?id=tr-2',
+    );
   });
 
   it('has nothing to confirm on a transfer that is no longer pending', async () => {
@@ -240,103 +265,6 @@ describe('acknowledging a transfer', () => {
       'href',
       '/inventory/transfers?id=tr-2',
     );
-  });
-
-  describe('sent to a named operator', () => {
-    const forRavi = transfer({ receiverId: 'user-ravi', receiverName: 'Ravi Kumar' });
-
-    it('lets only that operator acknowledge it', async () => {
-      api.getTransfer.mockReturnValue(reply(forRavi));
-      renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
-
-      expect(
-        await screen.findByText('Sent to Ravi Kumar: only they can acknowledge it'),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole('spinbutton')).toBeNull();
-      expect(screen.queryByRole('button', { name: /^Confirm/ })).toBeNull();
-    });
-
-    it('is acknowledged by that operator as usual', async () => {
-      api.getTransfer.mockReturnValue(reply({ ...forRavi, receiverId: 'user-1' }));
-      renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
-
-      expect(await screen.findByRole('button', { name: 'Confirm — accept in full' })).toBeEnabled();
-    });
-
-    it('can be acknowledged by a Super Admin', async () => {
-      signedIn(['TRANSFER_VIEW', 'TRANSFER_ACKNOWLEDGE'], ['Super Admin']);
-      api.getTransfer.mockReturnValue(reply(forRavi));
-      renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
-
-      expect(await screen.findByRole('button', { name: 'Confirm — accept in full' })).toBeEnabled();
-    });
-  });
-
-  describe('a restaurant’s return to the store', () => {
-    const storeReturn = transfer({
-      destinationId: 'store-1',
-      destinationType: 'STORE',
-      sourceId: 'rest-1',
-      sourceType: 'RESTAURANT',
-    });
-
-    beforeEach(() => {
-      // A store keeper: may post GRNs, which is all counting a return in takes.
-      signedIn(['GRN_POST', 'STORE_VIEW', 'RESTAURANT_VIEW']);
-      api.getTransfer.mockReturnValue(reply(storeReturn));
-    });
-
-    it('is counted in: return count against actual count, a reason for anything missing', async () => {
-      const { user } = renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
-      await screen.findByRole('heading', { name: /Acknowledge TR-002/ });
-
-      const headers = screen.getAllByRole('columnheader').map((cell) => cell.textContent);
-      expect(headers).toEqual([
-        'Item · batch',
-        'Return count',
-        'Actual count',
-        'Missing',
-        'Reason',
-      ]);
-      const actual = screen.getByRole('spinbutton', { name: 'actual count of Rice' });
-      await user.clear(actual);
-      await user.type(actual, '7');
-      expect(
-        await screen.findByText(/Missing quantities go back to Cafeteria’s stock\./),
-      ).toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: 'Confirm partial acceptance' }));
-
-      expect(screen.getByRole('alert')).toHaveTextContent('Choose why it is missing.');
-      expect(api.createTransferAcknowledgement).not.toHaveBeenCalled();
-
-      await user.selectOptions(
-        screen.getByRole('combobox', { name: 'Why Rice is missing' }),
-        'Short in the return',
-      );
-      await user.click(screen.getByRole('button', { name: 'Confirm partial acceptance' }));
-
-      await waitFor(() => expect(api.createTransferAcknowledgement).toHaveBeenCalled());
-      expect(api.createTransferAcknowledgement.mock.calls[0]![0].items[0]).toMatchObject({
-        acceptedQty: 7,
-        rejectedQty: 3,
-        rejectionReason: 'Short in the return',
-        transferLineId: 'line-1',
-      });
-      // Back to the returns waiting to be counted.
-      expect(router.push).toHaveBeenCalledWith('/inventory/returns');
-    });
-
-    it('is counted only by store staff who post stock', async () => {
-      signedIn(['TRANSFER_VIEW', 'TRANSFER_ACKNOWLEDGE']);
-      renderScreen(<AcknowledgeTransferPageClient transferId="tr-2" />);
-
-      expect(
-        await screen.findByRole('button', { name: 'Confirm — accept in full' }),
-      ).toBeDisabled();
-      expect(
-        screen.getByText('Only store staff who may post stock (Post GRN) can count a return in.'),
-      ).toBeInTheDocument();
-    });
   });
 
   it('says the transfer was not found when it cannot be loaded', async () => {

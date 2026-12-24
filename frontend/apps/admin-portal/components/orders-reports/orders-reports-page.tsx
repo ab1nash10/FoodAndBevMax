@@ -270,9 +270,8 @@ function RefundsOwed() {
           Owed back: {items.length} online {items.length === 1 ? 'payment' : 'payments'} to refund
         </h2>
         <p className="text-xs">
-          The guest paid online, but no bill took the money or its bill was cancelled. Refund sends
-          a PayU or Razorpay payment back to the guest. Give a Pine Labs payment back in cash, then
-          mark it refunded. A refund waits for an approver unless you approve refunds yourself.
+          Refund sends a PayU or Razorpay payment back, once approved. Give a Pine Labs payment back
+          in cash, then mark it refunded.
         </p>
       </div>
       <DataTable
@@ -440,12 +439,12 @@ function YesNo({ label, yes }: Readonly<{ label: string; yes: boolean }>) {
   );
 }
 
-/** Label/value lines, as the History and Order Time Taken cells stack them. */
+/** Label/value lines, three to a column so a long history doesn't make the row tall. */
 function Lines({ lines }: Readonly<{ lines: Array<[string, string]> }>) {
   return (
-    <ul className="divide-y divide-ds-divider text-[12px]">
+    <ul className="grid w-max grid-flow-col grid-rows-[repeat(3,auto)] gap-x-4 text-[12px]">
       {lines.map(([label, value]) => (
-        <li className="whitespace-nowrap py-0.5" key={label}>
+        <li className="whitespace-nowrap" key={label}>
           {label} : <span className="font-semibold text-ds-text">{value}</span>
         </li>
       ))}

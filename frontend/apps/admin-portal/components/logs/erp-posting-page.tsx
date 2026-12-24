@@ -144,7 +144,6 @@ export function ErpPostingPageClient() {
     <section className="space-y-4">
       <AppPageHeader
         description="Each restaurant's day sent to the ERP: what was sent, what the ERP answered, and the files to check it."
-        eyebrow="Logs"
         title="ERP posting"
       />
 

@@ -173,12 +173,12 @@ describe("a restaurant's live orders", () => {
     expect(await screen.findByText('Orders could not be loaded')).toBeInTheDocument();
   });
 
-  it('sends a new order to the kitchen', async () => {
+  it('accepts a new order, which goes to the kitchen', async () => {
     api.listRestaurantOrders.mockImplementation(() => reply([order()]));
     api.setRestaurantOrderStatus.mockImplementation(() => reply(order({ status: 'PREPARING' })));
     const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
-    await user.click(await screen.findByRole('button', { name: 'Send to kitchen' }));
+    await user.click(await screen.findByRole('button', { name: 'Accept' }));
 
     await waitFor(() =>
       expect(api.setRestaurantOrderStatus).toHaveBeenCalledWith('o1', 'PREPARING'),
@@ -477,7 +477,7 @@ describe("a restaurant's live orders", () => {
     const { user } = renderScreen(<RestaurantOrdersPageClient restaurantId="rest-1" />);
 
     await screen.findByText('101');
-    expect(screen.queryByRole('button', { name: 'Send to kitchen' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Screens & links' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Kiosk orders are billed at')).not.toBeInTheDocument();
     await user.click(stage(/Delivery/));

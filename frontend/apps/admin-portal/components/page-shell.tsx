@@ -4,11 +4,10 @@ import { Input, Select } from '@/components/ui';
 
 interface PageShellProps {
   actionLabel?: string;
-  eyebrow: string;
   title: string;
 }
 
-export function PageShell({ actionLabel, eyebrow, title }: PageShellProps) {
+export function PageShell({ actionLabel, title }: PageShellProps) {
   return (
     <section className="space-y-5">
       <AppPageHeader
@@ -19,7 +18,6 @@ export function PageShell({ actionLabel, eyebrow, title }: PageShellProps) {
             </Button>
           ) : null
         }
-        eyebrow={eyebrow}
         title={title}
       />
       <DataTableWrapper

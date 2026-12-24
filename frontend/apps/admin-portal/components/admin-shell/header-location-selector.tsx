@@ -12,6 +12,7 @@ import {
 import { matches } from '@/components/select-search';
 import { Input } from '@/components/ui';
 import { cn } from '@/lib/utils';
+import { ClearSearchButton } from '@/components/clear-search-button';
 
 function getLocationMeta(location: HospitalSummary): string {
   return [location.city, location.state].filter(Boolean).join(', ') || 'Location';
@@ -127,10 +128,11 @@ export function HeaderLocationSelector({
       {isOpen ? (
         <div
           className={cn(
-            'absolute z-50 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-card border border-ds-border bg-ds-surface shadow-xl shadow-ds-text/10',
+            'absolute z-50 overflow-hidden rounded-card border border-ds-border bg-ds-surface shadow-xl shadow-ds-text/10',
+            // In the side menu: under the switcher, as wide as it, never off the screen's left edge.
             wide && !inHeader
-              ? 'left-0 top-full mt-2'
-              : 'fixed right-4 top-[calc(var(--app-header-h)+0.5rem)] nav:absolute nav:left-auto nav:right-0 nav:top-full nav:mt-2',
+              ? 'inset-x-0 top-full mt-2'
+              : 'w-[min(22rem,calc(100vw-2rem))] fixed right-4 top-[calc(var(--app-header-h)+0.5rem)] nav:absolute nav:left-auto nav:right-0 nav:top-full nav:mt-2',
           )}
         >
           <div className="border-b border-ds-divider px-4 py-3">
@@ -138,16 +140,23 @@ export function HeaderLocationSelector({
             <p className="mt-1 text-xs text-ds-muted">
               Choose a location to view location-specific data
             </p>
-            <Input
-              aria-label="Search locations"
-              autoComplete="off"
-              autoFocus
-              className="mt-3 h-9"
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search"
-              type="search"
-              value={query}
-            />
+            <div className="relative mt-3">
+              <Input
+                aria-label="Search locations"
+                autoComplete="off"
+                autoFocus
+                className="h-9 pr-10"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search"
+                type="search"
+                value={query}
+              />
+              <ClearSearchButton
+                className="absolute top-1/2 right-0.5 -translate-y-1/2"
+                onClear={() => setQuery('')}
+                value={query}
+              />
+            </div>
           </div>
           <div className="max-h-80 overflow-y-auto p-2">
             {canSelectAllLocations && matches('All locations', query) ? (

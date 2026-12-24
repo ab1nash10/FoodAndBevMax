@@ -192,25 +192,32 @@ describe('the transfer list', () => {
     expect(router.replace).toHaveBeenCalledWith('/inventory/transfers');
   });
 
-  it('offers Acknowledge on a pending transfer only to someone who may acknowledge', async () => {
-    const { unmount } = renderScreen(<TransfersPageClient />);
-    expect(await table().findByRole('link', { name: 'Acknowledge TR-002' })).toHaveAttribute(
-      'href',
-      '/inventory/transfers/tr-2/acknowledge',
-    );
-    unmount();
+  // The user, 2026-12-23: stock is acknowledged on the till only.
+  it('never offers Acknowledge, on the list or in the transfer', async () => {
+    at('/inventory/transfers', 'id=tr-2');
+    renderScreen(<TransfersPageClient />);
+    await table().findByRole('link', { name: 'TR-002' });
+    expect(await screen.findByRole('button', { name: 'Recall' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Acknowledge/ })).toBeNull();
+  });
 
+  it('offers New transfer only to someone who may send', async () => {
     signedIn(['TRANSFER_VIEW']);
     renderScreen(<TransfersPageClient />);
     await table().findByRole('link', { name: 'TR-002' });
-    expect(screen.queryByRole('link', { name: 'Acknowledge TR-002' })).toBeNull();
     expect(screen.queryByRole('button', { name: /new transfer/i })).toBeNull();
   });
 
   it('asks for the location in the header, then by status, source and date', async () => {
     const { user } = renderScreen(<TransfersPageClient />);
     await table().findByRole('link', { name: 'TR-001' });
-    expect(listRequests()[0]).toMatchObject({ hospitalId: ppg.id, page: 1, sortOrder: 'desc' });
+    // What the kitchen distributed is on its own screen.
+    expect(listRequests()[0]).toMatchObject({
+      hospitalId: ppg.id,
+      page: 1,
+      sortOrder: 'desc',
+      sourceType: 'STORE',
+    });
 
     await user.click(screen.getByRole('button', { name: /^Filters/ }));
     await user.selectOptions(
@@ -222,9 +229,7 @@ describe('the transfer list', () => {
     );
 
     await user.click(screen.getByRole('button', { name: /^Filters/ }));
-    await user.selectOptions(screen.getByRole('combobox', { name: 'From' }), 'STORE');
-    await user.click(screen.getByRole('button', { name: /^Filters/ }));
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Store' }), 'store-1');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'From' }), 'store-1');
     await user.click(screen.getByRole('button', { name: /^Filters/ }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Date' }), '7d');
 
@@ -239,7 +244,7 @@ describe('the transfer list', () => {
     expect(listRequests().at(-1)?.fromDate).toBeTruthy();
   });
 
-  // Store and kitchen stock goes to a restaurant's counter (2026-12-15): the list shows both,
+  // Store stock goes to a restaurant's counter (2026-12-15): the list shows both,
   // and "To" a restaurant takes in its counters.
   it('lists what went to restaurants and their counters, by restaurant', async () => {
     const { user } = renderScreen(<TransfersPageClient />);

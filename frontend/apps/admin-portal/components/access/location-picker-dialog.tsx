@@ -8,6 +8,7 @@ import { LoadingSkeleton } from '@/components/design-system';
 import { Input, Panel, Skeleton } from '@/components/ui';
 import { organizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
+import { ClearSearchButton } from '@/components/clear-search-button';
 
 const PAGE_SIZE = 20;
 
@@ -44,6 +45,7 @@ export function LocationPickerDialog({
     queryFn: async () =>
       (
         await organizationApi.listHospitals({
+          forAccess: true,
           isActive: true,
           limit: PAGE_SIZE,
           page,
@@ -90,12 +92,20 @@ export function LocationPickerDialog({
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-muted" />
             <Input
               aria-label="Search locations"
-              className="pl-9"
+              className="pr-10 pl-9"
               onChange={(event) => {
                 setSearch(event.target.value);
                 setPage(1);
               }}
               placeholder="Search by code, name, or city"
+              value={search}
+            />
+            <ClearSearchButton
+              className="absolute top-1/2 right-1 -translate-y-1/2"
+              onClear={() => {
+                setSearch('');
+                setPage(1);
+              }}
               value={search}
             />
           </div>

@@ -182,7 +182,7 @@ export function MultiRestaurantQrPageClient() {
         subtitle="One QR for several restaurants: guests order from any of them, pay once, and pick each order up at its restaurant."
         title="Multi-restaurant QR"
       />
-      <Panel>
+      <Panel className="overflow-hidden">
         <DataTable
           className="phone-cards min-w-160 table-fixed"
           columns={[

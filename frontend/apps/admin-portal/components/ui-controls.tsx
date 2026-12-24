@@ -4,6 +4,7 @@
 // static pieces (Panel, Field, Badge...) without being pulled into the client bundle.
 import { IconSwap, SlideIndicator, useSlidingIndicator } from '@/components/swiss-motion';
 import { matches } from '@/components/select-search';
+import { ClearSearchButton } from '@/components/clear-search-button';
 import { Input } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { usePathname, useRouter } from 'next/navigation';
@@ -289,7 +290,7 @@ export function Toggle({ ariaLabel, checked, disabled = false, id, label, onChan
       data-toggle=""
       aria-label={label ? undefined : ariaLabel}
       className={cn(
-        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ds-surface disabled:cursor-not-allowed disabled:opacity-60',
+        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ds-surface disabled:cursor-not-allowed disabled:opacity-60',
         checked ? 'border-ds-primary bg-ds-primary' : 'border-ds-input bg-ds-divider',
       )}
       disabled={disabled}
@@ -301,7 +302,8 @@ export function Toggle({ ariaLabel, checked, disabled = false, id, label, onChan
       <span
         className={cn(
           'toggle-knob inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs',
-          checked ? 'translate-x-[18px] origin-right' : 'translate-x-[2px] origin-left',
+          // Scaled units only: the track is spacing-based, so a pixel offset overshoots it.
+          checked ? 'translate-x-4 origin-right' : 'translate-x-0 origin-left',
         )}
       />
     </button>
@@ -325,6 +327,8 @@ interface FilterTabsProps<TValue extends string> {
   onChange: (value: TValue) => void;
   options: Array<{ count?: number; label: string; value: TValue }>;
   value: TValue;
+  /** Equal-width tabs on one soft track, the chosen one blue (the till's Orders screen). */
+  segmented?: boolean;
 }
 
 /**
@@ -335,11 +339,20 @@ export function FilterTabs<TValue extends string>({
   label,
   onChange,
   options,
+  segmented = false,
   value,
 }: FilterTabsProps<TValue>) {
   return (
     // Wraps rather than scrolls sideways, so every choice is visible on a phone.
-    <div aria-label={label} className="flex flex-wrap gap-2" role="group">
+    <div
+      aria-label={label}
+      className={
+        segmented
+          ? 'grid auto-cols-fr grid-flow-col gap-1 rounded-control-lg bg-ds-status-neutral-bg p-1'
+          : 'flex flex-wrap gap-2'
+      }
+      role="group"
+    >
       {options.map((option) => {
         const isActive = option.value === value;
 
@@ -351,6 +364,9 @@ export function FilterTabs<TValue extends string>({
               isActive
                 ? 'border-ds-primary bg-ds-primary text-white'
                 : 'border-ds-border bg-ds-surface text-ds-text-2 hover:bg-ds-subtle',
+              segmented &&
+                'justify-center rounded-control border-transparent pointer-coarse:min-h-11',
+              segmented && !isActive && 'bg-transparent hover:bg-ds-surface/70',
             )}
             key={option.value}
             onClick={() => onChange(option.value)}
@@ -361,7 +377,11 @@ export function FilterTabs<TValue extends string>({
               <span
                 className={cn(
                   'grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-xs font-bold',
-                  isActive ? 'bg-white/20 text-white' : 'bg-ds-subtle text-ds-text-3',
+                  isActive
+                    ? 'bg-white/20 text-white'
+                    : segmented
+                      ? 'bg-ds-surface text-ds-text-3'
+                      : 'bg-ds-subtle text-ds-text-3',
                 )}
               >
                 {option.count}
@@ -578,15 +598,22 @@ export function MultiSelectDropdown<TValue extends string>({
           <div className="min-h-0 flex-1 overflow-y-auto p-1">
             {options.length ? (
               // The user, 2026-12-14: every dropdown can be searched.
-              <Input
-                aria-label="Search options"
-                autoComplete="off"
-                className="mb-1 h-9"
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search"
-                type="search"
-                value={query}
-              />
+              <div className="relative mb-1">
+                <Input
+                  aria-label="Search options"
+                  autoComplete="off"
+                  className="h-9 pr-10"
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search"
+                  type="search"
+                  value={query}
+                />
+                <ClearSearchButton
+                  className="absolute top-1/2 right-0.5 -translate-y-1/2"
+                  onClear={() => setQuery('')}
+                  value={query}
+                />
+              </div>
             ) : null}
             {options.length && !shown.length ? (
               <p className="px-2.5 py-2 text-sm text-ds-muted">No matches</p>
@@ -1220,6 +1247,14 @@ export function FilterSearch({
         placeholder={placeholder}
         ref={inputRef}
         type="search"
+        value={value}
+      />
+      <ClearSearchButton
+        className="-mr-2"
+        onClear={() => {
+          onChange('');
+          inputRef.current?.focus();
+        }}
         value={value}
       />
       {shortcut && !value ? (
