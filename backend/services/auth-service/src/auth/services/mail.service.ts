@@ -102,11 +102,12 @@ export class MailService {
     try {
       return await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     } catch (error) {
-      logger.error(
-        { reason: error instanceof Error ? error.name : 'UnknownError' },
-        'mail_request_failed',
-      );
-      throw new ServiceUnavailableException('Could not send the OTP. Please try again.');
+      const reason = error instanceof Error ? error.name : 'UnknownError';
+
+      logger.error({ reason }, 'mail_request_failed');
+      throw new ServiceUnavailableException('Could not send the OTP. Please try again.', {
+        cause: `mail_request_failed ${reason}`,
+      });
     }
   }
 
@@ -117,7 +118,9 @@ export class MailService {
     const code = typeof body?.error === 'string' ? body.error : body?.error?.code;
 
     logger.error({ code, status: response.status }, event);
-    throw new ServiceUnavailableException('Could not send the OTP. Please try again.');
+    throw new ServiceUnavailableException('Could not send the OTP. Please try again.', {
+      cause: `${event} ${response.status} ${code ?? ''}`.trim(),
+    });
   }
 
   // Trimmed: a Secret made with `echo value | base64` carries a trailing newline.

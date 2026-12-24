@@ -43,9 +43,10 @@ const AsText = () =>
  * is every row with its grn_No; the GRN-wide fields repeat on each row. There is no transaction
  * number: AAHAR gives each request its own and returns it in the response.
  *
- * Every field may be left out or blank (the user, 2026-12-09); what is sent is still checked.
- * Stock cannot move without location, part_item_code, transaction_qty and grn_No, so the
- * service refuses a row missing one of them, naming it. The rest default: flag 0 (goods in),
+ * Every field but MRP is required (the user, 2026-12-24), checked by the service, not here: it
+ * refuses a row missing one, naming it, and lists the GRN on ERP GRN errors. A Super Admin may
+ * let the ERP leave out any but location, part_item_code, transaction_qty and grn_No, which
+ * stock cannot move without. Those left out default: flag 0 (goods in),
  * batch "*", no expiry, date = when it came, item name and HSN code from the Item master.
  */
 export class ErpGrnRowDto {

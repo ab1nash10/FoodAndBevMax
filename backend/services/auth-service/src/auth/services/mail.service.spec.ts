@@ -63,5 +63,11 @@ test('MailService sends the code through Graph, reuses its token, and fails clos
   assert.equal(calls.filter((call) => call.url.includes('/oauth2/')).length, 1);
 
   sendStatus = 403;
-  await assert.rejects(mail.sendOtp('user@example.com', '222222', 5), ServiceUnavailableException);
+  await assert.rejects(mail.sendOtp('user@example.com', '222222', 5), (error) => {
+    assert.ok(error instanceof ServiceUnavailableException);
+    // Why goes to the audit row, never to the person signing in.
+    assert.equal(error.cause, 'mail_otp_send_failed 403 ErrorAccessDenied');
+    assert.doesNotMatch(JSON.stringify(error.getResponse()), /ErrorAccessDenied/);
+    return true;
+  });
 });

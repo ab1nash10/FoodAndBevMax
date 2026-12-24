@@ -19,13 +19,6 @@ import { DisplayName } from '../../common/display-name.decorator';
 // live device codes (6th_Floor_Counter, MAX-LKO-POS-01) are allowed alongside letters and digits.
 const alphanumericPattern = /^[A-Za-z0-9][A-Za-z0-9 ._-]*$/;
 const alphanumericMessage = 'Use letters, numbers, spaces, dots, hyphens or underscores only.';
-// A host name as the network knows it (RFC 1123): dot-separated parts of letters, digits and
-// hyphens, each 1-63 characters and not starting or ending with a hyphen; 253 characters in all.
-// Empty clears a saved one. Kept in step with the portal's form (pos-devices-tab.tsx).
-export const hostNamePattern =
-  /^$|^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(?:\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*$/;
-const hostNameMessage =
-  'Enter a valid host name: letters, numbers and hyphens, with dots between parts (e.g. MAX-LKO-POS-01).';
 
 export class PosDeviceUserDto {
   @ApiProperty()
@@ -35,7 +28,6 @@ export class PosDeviceUserDto {
   @ApiProperty({ example: 'MAX-LKO-LT-042', description: 'The user’s own computer name.' })
   @IsString()
   @IsNotEmpty({ message: 'Enter the user’s computer name.' })
-  @Matches(hostNamePattern, { message: hostNameMessage })
   @MaxLength(253)
   hostName!: string;
 }
@@ -69,7 +61,6 @@ export class CreatePosDeviceDto {
   @ApiPropertyOptional({ example: 'MAX-LKO-POS-01' })
   @IsOptional()
   @IsString()
-  @Matches(hostNamePattern, { message: hostNameMessage })
   @MaxLength(253)
   hostName?: string;
 

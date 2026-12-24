@@ -103,7 +103,15 @@ export class AuthService {
       await this.otp.claimSendSlot(target);
       await this.otp.send(target);
     } catch (error) {
-      this.recordFailure('OTP_FAILED', target, failureReason(error), user.id);
+      // The mail sender's own status and error code, so a failed send is explained without the logs.
+      const cause = error instanceof HttpException ? error.cause : undefined;
+      this.recordFailure(
+        'OTP_FAILED',
+        target,
+        failureReason(error),
+        user.id,
+        typeof cause === 'string' ? cause : undefined,
+      );
       throw error;
     }
 
@@ -250,8 +258,14 @@ export class AuthService {
     target: { channel: 'email' | 'mobile'; value: string },
     reason: string,
     userId?: string,
+    cause?: string,
   ): void {
-    const details = { channel: target.channel, reason, target: shownTarget(target) };
+    const details = {
+      channel: target.channel,
+      reason,
+      target: shownTarget(target),
+      ...(cause ? { cause } : {}),
+    };
 
     // The address goes on the line so CloudWatch can count failures per IP; the row has its own column.
     logger.warn(

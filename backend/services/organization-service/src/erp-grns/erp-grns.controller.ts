@@ -62,6 +62,9 @@ export class ErpGrnsController {
   @Post('grns')
   @HttpCode(200)
   @ApiOperation({
+    description:
+      'Every field but MRP is required on every row, unless a Super Admin has changed which ' +
+      'fields are required. A row missing one is refused (422), naming it.',
     summary: 'Send a GRN: a JSON array of its rows, one per batch, all with the same grn_No',
   })
   @ApiBody({ type: [ErpGrnRowDto] })

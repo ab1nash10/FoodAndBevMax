@@ -103,7 +103,7 @@ export class CreatePaymentMachineDto {
   @ApiPropertyOptional({
     default: false,
     description:
-      'Marks this machine as the default terminal for its POS device. Only one live machine per POS device can hold it.',
+      'Marks this machine as the default terminal for its POS device. Only one live machine per POS device can hold it; the first one added always does.',
   })
   @IsBoolean()
   @IsOptional()

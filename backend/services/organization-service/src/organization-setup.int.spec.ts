@@ -802,14 +802,11 @@ describe.skipIf(!databaseUrl)(
           }),
         ),
       ).toEqual([400, 'One or more restaurants do not belong to selected location']);
-      expect(
-        err(
-          await h.api('POST', '/pos-devices', { ...body, hostName: 'bad_host', name: 'Till #1' }),
-        ),
-      ).toMatchInlineSnapshot(`
+      expect(err(await h.api('POST', '/pos-devices', { ...body, name: 'Till #1' })))
+        .toMatchInlineSnapshot(`
       [
         400,
-        "Use letters, numbers, spaces, dots, hyphens or underscores only., Enter a valid host name: letters, numbers and hyphens, with dots between parts (e.g. MAX-LKO-POS-01).",
+        "Use letters, numbers, spaces, dots, hyphens or underscores only.",
       ]
     `);
       expect(err(await h.api('POST', '/pos-devices', {}))).toMatchInlineSnapshot(`

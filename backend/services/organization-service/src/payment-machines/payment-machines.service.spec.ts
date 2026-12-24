@@ -44,6 +44,8 @@ function serviceWith(machines: StoredMachine[] = []) {
       machines.push(machine);
       return withRelations(machine);
     },
+    countForPosDevice: (posDeviceId: string) =>
+      machines.filter((stored) => !stored.deletedAt && stored.posDeviceId === posDeviceId).length,
     findActiveById: (id: string) => {
       const machine = machines.find((stored) => stored.id === id && !stored.deletedAt);
       return machine ? withRelations(machine) : null;
@@ -158,6 +160,17 @@ test('a new default machine takes over from the old default of the same POS devi
 
   assert.deepEqual(defaults(machines), ['other-device', created?.id]);
   assert.deepEqual(actions, ['PAYMENT_MACHINE_DEFAULT_CHANGE', 'PAYMENT_MACHINE_CREATE']);
+});
+
+test('the first machine of a POS device is its default, the next ones are not', async () => {
+  const { machines, service } = serviceWith([machine('other-device', 'pos-2', true)]);
+  const add = (name: string) =>
+    service.create({ hospitalId: 'saket', isDefault: false, name, posDeviceId: 'pos-1' }, actor);
+
+  const first = await add('First');
+  await add('Second');
+
+  assert.deepEqual(defaults(machines), ['other-device', first?.id]);
 });
 
 test('making a machine the default demotes the current one; it does not demote itself', async () => {

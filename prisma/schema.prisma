@@ -1779,7 +1779,7 @@ model GrnEntry {
   id                String         @id @default(uuid()) @map("grn_entry_id") @db.Uuid
   /// AAHAR's number for the request that sent this row (one per POST /erp/grns, given in its
   /// response): every row of one request has the same one.
-  transactionNumber String         @map("transaction_number")
+  transactionNumber String         @map("transaction_number") @db.VarChar(50)
   /// The ERP's GRN number, the same on every batch of one GRN.
   grnNumber         String         @map("grn_number")
   /// 0 = goods in (adds the accepted quantity to the store), 1 = return to vendor (takes it out).
@@ -1865,7 +1865,7 @@ model ErpGrnRefusal {
   /// the request that received it.
   fixedAt           DateTime? @map("fixed_at")
   fixedBy           String?   @map("fixed_by") @db.Uuid
-  transactionNumber String?   @map("transaction_number")
+  transactionNumber String?   @map("transaction_number") @db.VarChar(50)
 
   hospital Hospital? @relation(fields: [hospitalId], references: [id])
 

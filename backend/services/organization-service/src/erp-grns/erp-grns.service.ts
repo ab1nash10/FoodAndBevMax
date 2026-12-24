@@ -1163,12 +1163,16 @@ export class ErpGrnsService implements OnApplicationBootstrap, OnModuleDestroy, 
     );
   }
 
-  /** The optional fields a Super Admin made required, in the ERP sample's order. */
+  /**
+   * The optional fields the ERP must send, in the ERP sample's order: a Super Admin's choice, or
+   * all but MRP until one is saved (the user, 2026-12-24).
+   */
   async requiredFields(): Promise<OptionalGrnField[]> {
     const setting = await this.prisma.erpGrnSetting.findUnique({ where: { id: 1 } });
-    const chosen = new Set(setting?.requiredFields ?? []);
 
-    return OPTIONAL_GRN_FIELDS.filter((field) => chosen.has(field));
+    return OPTIONAL_GRN_FIELDS.filter((field) =>
+      setting ? setting.requiredFields.includes(field) : field !== 'MRP',
+    );
   }
 
   async saveRequiredFields(requiredFields: OptionalGrnField[], context: ActorContext) {

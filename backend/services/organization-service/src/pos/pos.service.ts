@@ -589,7 +589,7 @@ export class PosService {
     const device = listed ?? named;
     if (!device) {
       throw new BadRequestException(
-        'No POS device at your locations opens on this computer’s name for you. Check the name (Windows: Settings → System → About → Device name), or ask an admin to set it as the default hostname of the POS device under POS & Payment Machines.',
+        'No POS device at your locations opens on this computer’s name for you. Check the name (Windows: Settings → System → About → Device name), or ask an admin to set it as the hostname of the POS device under POS & Payment Machines.',
       );
     }
     const row =

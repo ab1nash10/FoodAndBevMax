@@ -78,6 +78,10 @@ export class PaymentMachinesRepository {
     });
   }
 
+  async countForPosDevice(posDeviceId: string, client: PaymentMachineClient): Promise<number> {
+    return client.paymentMachine.count({ where: { deletedAt: null, posDeviceId } });
+  }
+
   async findDefaultsForPosDevice(
     posDeviceId: string,
     excludeId: string | undefined,

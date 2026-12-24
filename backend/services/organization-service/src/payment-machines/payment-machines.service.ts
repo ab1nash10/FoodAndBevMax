@@ -152,7 +152,10 @@ export class PaymentMachinesService {
         await this.assertActiveHospital(dto.hospitalId, tx);
         await this.assertActivePosDevice(dto.posDeviceId, dto.hospitalId, tx);
 
-        const isDefault = dto.isDefault ?? false;
+        // The first machine of a POS device is its default without being asked (2026-12-24).
+        const isDefault =
+          dto.isDefault ||
+          (await this.paymentMachines.countForPosDevice(dto.posDeviceId, tx)) === 0;
 
         if (isDefault) {
           await this.releaseCurrentDefault(dto.posDeviceId, undefined, context, tx);

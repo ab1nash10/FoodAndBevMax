@@ -15,6 +15,7 @@ import {
   type Body,
   type Harness,
 } from '../testing/int-harness.js';
+import { OPTIONAL_GRN_FIELDS } from './dto/erp-grn.dto.js';
 import { formatErpTimestamp, sign, stringToSign } from './erp-signature.js';
 
 const apiKey = 'erp-test-key';
@@ -596,8 +597,8 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
       failed(['Every row must have the same grn_No: send one GRN at a time']),
     );
 
-    // Every field is optional (the user, 2026-12-09), but stock cannot move without its location,
-    // item code, quantity and GRN number: a row missing one, or with it blank, is refused naming
+    // Whatever the setting, stock cannot move without its location, item code, quantity and GRN
+    // number: a row missing one, or with it blank, is refused naming
     // it, and listed on ERP GRN errors.
     const [full] = grn(grnNumber, [{ batch: 'Z', qty: 1 }]);
     for (const field of ['location', 'part_item_code', 'transaction_qty', 'grn_No']) {
@@ -627,7 +628,27 @@ describe.skipIf(!databaseUrl)('ERP GRN API (integration)', { timeout: 30_000 }, 
     expect((await erp('GET', `/erp/grns/${grnNumber}`)).status).toBe(404);
   });
 
-  it('takes a row with only its location, item code, quantity and GRN number', async () => {
+  it('every field but MRP is required until a Super Admin chooses otherwise', async () => {
+    await h.rawQuery('DELETE FROM erp_grn_settings');
+    try {
+      const { requiredFields } = await h.ok('GET', '/grn-entries/settings');
+      expect(requiredFields).toEqual(OPTIONAL_GRN_FIELDS.filter((field) => field !== 'MRP'));
+
+      const grnNumber = newGrnNumber();
+      const [{ MRP: _mrp, ...full }] = grn(grnNumber, [{ batch: `ALL-${run}`, qty: 1 }]) as [Body];
+      for (const field of requiredFields as string[]) {
+        const { [field]: _left, ...rest } = full;
+        const without = await send([rest]);
+        expect([without.status, without.body]).toEqual([422, failed([`Row 1 has no ${field}`])]);
+      }
+      expect((await send([full])).status).toBe(200);
+    } finally {
+      await h.ok('PUT', '/grn-entries/settings', { requiredFields: [] });
+    }
+  });
+
+  it('with nothing made required, takes a row with only what stock needs', async () => {
+    await h.ok('PUT', '/grn-entries/settings', { requiredFields: [] });
     const grnNumber = newGrnNumber();
     const before = Date.now();
     const sent = await send([
