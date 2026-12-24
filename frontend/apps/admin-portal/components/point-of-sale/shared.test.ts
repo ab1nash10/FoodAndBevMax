@@ -146,7 +146,9 @@ test('the invoice lists lines at their price before discount, marking undiscount
     /Coke &lt;can&gt;<\/span> x 2<\/td><td class="code">996331<\/td><td class="num">₹130\.00<\/td><td class="num">₹260\.00/,
   );
   assert.ok(body.includes('<th>HSN/SAC</th>'));
-  assert.match(body, /Red Bull\*<\/span> x 1/);
+  assert.match(body, /Red Bull<\/span> x 1/);
+  // No mark or note about discounts on the slip (the user, 2026-12-24).
+  assert.doesNotMatch(body, /eligible for discounts/);
   assert.match(body, /Sandwich<\/span> x 1<small>no onion<\/small>/);
 });
 
@@ -331,7 +333,7 @@ test('a dine-in table order names its table on the invoice and on the order slip
   await printBill(atTable);
   assert.ok(printed().body.includes('<div>Table: Window 2</div>'));
   printKot(atTable);
-  assert.ok(printed().body.includes('<p class="service">TABLE Window 2</p>'));
+  assert.ok(printed().body.includes('<p class="service">Table: Window 2</p>'));
 });
 
 test('the order slip has the order number, room and bed, lines with notes, and instructions', () => {
@@ -339,11 +341,15 @@ test('the order slip has the order number, room and bed, lines with notes, and i
   const { body, title } = printed();
   assert.equal(title, 'Order A 12');
   assert.ok(!body.includes('Counter 1'));
-  assert.ok(body.includes('ROOM 512 / BED 4'));
-  assert.ok(body.includes('<span class="qty">2 x</span><span>Coke &lt;can&gt;</span>'));
-  assert.ok(body.includes('Sandwich<span class="note">— no onion</span>'));
+  // Laid out as the user's own KOT (2026-12-24): POS, order number, facts, items, instructions.
+  assert.ok(body.includes('<p class="pos">POS: Cafe</p>'));
+  assert.ok(body.includes('<p class="order-no">Your Order No. is<strong>A 12</strong></p>'));
+  assert.ok(body.includes('Room: 512 / Bed 4'));
+  assert.ok(body.includes('<p class="kot-line">2 x Coke &lt;can&gt;</p>'));
+  assert.ok(body.includes('1 x Sandwich<span class="note">no onion</span>'));
+  assert.ok(body.indexOf('Instructions:') > body.indexOf('Sandwich'));
   assert.ok(body.includes('<div>Operator ID: E100</div>'));
-  assert.ok(body.includes('Note: Less spicy'));
+  assert.ok(body.includes('Instructions: Less spicy'));
 });
 
 const titles = () => vi.mocked(printHtml).mock.calls.map(([title]) => title);

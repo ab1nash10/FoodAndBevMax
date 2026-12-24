@@ -28,7 +28,6 @@ import type {
   FoodType,
   OnlinePayment,
   OnlinePaymentInput,
-  OnlinePaymentProvider,
   PaymentMode,
   PosBill,
   PosBillInput,
@@ -42,6 +41,7 @@ import { useConfirm } from '@/components/confirm-provider';
 import { useToast } from '@/components/toast-provider';
 import { Input, Label, Panel, Skeleton } from '@/components/ui';
 import { Modal, Toggle } from '@/components/ui-controls';
+import { ClearSearchButton } from '@/components/clear-search-button';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { parseGs1, readScan } from '@/lib/gs1';
 import { stockLimitText } from '@/lib/kiosk';
@@ -63,8 +63,10 @@ import {
   printBill,
   printKot,
   printWhenPaid,
-  upiPayLink,
-  UpiQr,
+  ManualPayment,
+  noCardMachine,
+  type ManualMode,
+  tillBarButton,
   usePosCounter,
   usePosTill,
 } from './shared';
@@ -285,7 +287,17 @@ export function BillingPageClient() {
   } | null>(null);
   const [staffCode, setStaffCode] = useState('');
   const [isComplimentary, setIsComplimentary] = useState(false);
-  const [complimentaryReason, setComplimentaryReason] = useState('');
+  // As the old app (2026-12-23): for staff (by Employee ID) or a customer, approved at the till
+  // by a code sent to the approver picked.
+  const [complimentaryFor, setComplimentaryFor] = useState<'CUSTOMER' | 'STAFF'>('STAFF');
+  const [approverId, setApproverId] = useState('');
+  const [approverProof, setApproverProof] = useState<{
+    approverId: string;
+    otpId: string;
+    sentTo: string;
+    token?: string;
+  } | null>(null);
+  const [approverCode, setApproverCode] = useState('');
   const [chosenPaymentMode, setPaymentMode] = useState<PaymentMode>('CASH');
   // Pay later is a room order's only: back on the counter, cash.
   const paymentMode =
@@ -294,7 +306,10 @@ export function BillingPageClient() {
   // Cash the guest handed over, for the change due; never sent with the bill.
   const [cashReceived, setCashReceived] = useState(0);
   // UPI is taken on the restaurant's own QR (OWN) or online, through the provider picked here.
-  const [upiVia, setUpiVia] = useState<'OWN' | OnlinePaymentProvider | null>(null);
+  // "Other": which of the two it was, and its transaction ID (in paymentReference).
+  const [otherVia, setOtherVia] = useState<ManualMode | null>(null);
+  // UPI or Card was just tapped: the amount goes to the machine as soon as the bill is ready.
+  const [sendNow, setSendNow] = useState(false);
   // The bill waiting for its online payment; it is made once the provider confirms.
   const [onlinePayment, setOnlinePayment] = useState<{
     payload: PosBillInput;
@@ -327,13 +342,6 @@ export function BillingPageClient() {
   // Given up by the cashier: each must be refunded by hand.
   const toRefund = held.filter((entry) => entry.abandonedAt);
   const confirm = useConfirm();
-  const upiQrRef = useRef<HTMLDivElement>(null);
-
-  // The QR sits in the scrolling bill, above the pinned payment buttons: bring it into view
-  // when UPI is picked.
-  useEffect(() => {
-    if (paymentMode === 'UPI') upiQrRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [paymentMode]);
   const [clientOrderId, setClientOrderId] = useState(newClientOrderId);
   const [completed, setCompleted] = useState<PosBill | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -467,6 +475,40 @@ export function BillingPageClient() {
       ),
   });
 
+  // Every complimentary meal at the till names its approver, whoever bills it (the old app; the
+  // user, 2026-12-24). Picking one sends them the code.
+  const needsApprover = isComplimentary;
+  const approversQuery = useQuery({
+    enabled: Boolean(counter && needsApprover),
+    queryFn: async () => (await organizationApi.listComplimentaryApprovers(counter!.id)).data,
+    queryKey: ['pos-complimentary-approvers', counter?.id],
+  });
+  // Picking another approver drops the code sent to the one before.
+  const approval = approverProof?.approverId === approverId ? approverProof : null;
+  const sendApproverCode = useMutation({
+    mutationFn: async (id: string) => (await organizationApi.sendApproverOtp(counter!.id, id)).data,
+    onSuccess: ({ otpId, sentTo }, id) => {
+      setApproverCode('');
+      confirmApproverCode.reset();
+      setApproverProof({ approverId: id, otpId, sentTo });
+    },
+  });
+  const confirmApproverCode = useMutation({
+    mutationFn: async ({ code, otpId }: { code: string; otpId: string }) =>
+      (await organizationApi.verifyApproverOtp(counter!.id, otpId, code)).data,
+    onSuccess: ({ approverToken }, { otpId }) =>
+      setApproverProof((current) =>
+        current?.otpId === otpId ? { ...current, token: approverToken } : current,
+      ),
+  });
+  const forStaff = isComplimentary && complimentaryFor === 'STAFF';
+  // The bill's reason says whom it fed; the old app asked no more.
+  const complimentaryWho = forStaff
+    ? employee?.data
+      ? `Staff: ${employee.data.employeeName} (${employee.data.employeeCode})${employee.data.department ? `, ${employee.data.department}` : ''}`
+      : ''
+    : customerName.trim() && `Customer: ${customerName.trim()}`;
+
   const totals = previewBill(
     cart.map((line) => ({
       discountPercent: line.item.isDiscountable ? staffDiscount : 0,
@@ -477,37 +519,20 @@ export function BillingPageClient() {
     })),
   );
   const itemCount = cart.reduce((sum, line) => sum + line.quantity, 0);
-  const upiId = counter?.restaurant.upiId?.trim();
-  // Asked for only once UPI is picked, so opening the till costs no extra request.
-  const providersQuery = useQuery({
-    enabled: paymentMode === 'UPI' && Boolean(counter),
-    // The counter's location decides its gateway (its Online Payment Option).
-    queryFn: async () => (await organizationApi.listOnlinePaymentProviders(counter!.id)).data,
-    queryKey: queryKeys.posPaymentProviders(counter?.id),
-    staleTime: Infinity,
-  });
-  // Like the UPI providers, asked for only once Card or UPI is picked: the machine takes both.
+  const byMachine = paymentMode === 'CARD' || paymentMode === 'UPI';
+  // Asked for only once Card or UPI is picked, so opening the till costs no extra request.
   const cardMachineQuery = useQuery({
-    enabled: (paymentMode === 'CARD' || paymentMode === 'UPI') && Boolean(counter),
+    enabled: byMachine && Boolean(counter),
     queryFn: async () => (await organizationApi.getCardMachine(counter!.id)).data,
     queryKey: ['pos-card-machine', counter?.id],
     staleTime: 5 * 60_000,
   });
   const cardMachine = cardMachineQuery.data ?? null;
-  // The Pine Labs machine last, so a counter's usual first pick stays first.
-  const upiOptions: Array<'OWN' | OnlinePaymentProvider> = [
-    ...(providersQuery.data ?? []),
-    ...(upiId ? (['OWN'] as const) : []),
-    ...(cardMachine ? (['PINELABS'] as const) : []),
-  ];
-  const collectVia = upiVia && upiOptions.includes(upiVia) ? upiVia : (upiOptions[0] ?? 'OWN');
   const onlineVia = onlineProvider({
     cardMachine: Boolean(cardMachine),
     isComplimentary,
     paymentMode,
-    upiVia: collectVia,
   });
-  const collectsOnline = onlineVia !== null;
   const problems = [
     cart.length === 0 && 'Add at least one item.',
     channel === 'ROOM' && !roomNumber.trim() && 'Choose the bed.',
@@ -518,13 +543,29 @@ export function BillingPageClient() {
     offeredDiscount > 0 &&
       !proof?.token &&
       'Confirm the staff discount with the code sent to the employee’s mobile, or clear the Employee ID.',
-    isComplimentary && !complimentaryReason.trim() && 'Say why the meal is complimentary.',
-    // Not yet known whether a card machine or UPI gateway takes it: sent now, it would go as a
-    // typed card/UPI bill, which the server refuses where the counter collects online.
+    forStaff && !employee?.data && 'Enter the Employee ID of the staff member having the meal.',
+    isComplimentary &&
+      !forStaff &&
+      !customerName.trim() &&
+      'Enter the name of the customer having the meal.',
+    needsApprover &&
+      !approval?.token &&
+      'Select the approver and enter the code sent to them to approve the meal.',
+    // Not yet known whether the counter has a machine: never billed before it is.
     !isComplimentary &&
-      ((paymentMode === 'CARD' && cardMachineQuery.isPending) ||
-        (paymentMode === 'UPI' && (providersQuery.isPending || cardMachineQuery.isPending))) &&
-      'Checking how this counter takes the payment. Try again in a moment.',
+      byMachine &&
+      cardMachineQuery.isPending &&
+      'Checking the card machine. Try again in a moment.',
+    !isComplimentary &&
+      byMachine &&
+      !cardMachineQuery.isPending &&
+      !cardMachine &&
+      (cardMachineQuery.isError ? getApiErrorMessage(cardMachineQuery.error) : noCardMachine),
+    !isComplimentary && paymentMode === 'OTHER' && !otherVia && 'Choose UPI or Card.',
+    !isComplimentary &&
+      paymentMode === 'OTHER' &&
+      !paymentReference.trim() &&
+      'Enter the transaction ID.',
   ].filter((problem): problem is string => Boolean(problem));
   const takesCash = paymentMode === 'CASH' && !isComplimentary;
 
@@ -540,9 +581,14 @@ export function BillingPageClient() {
     setStaffProof(null);
     setStaffCode('');
     setIsComplimentary(false);
-    setComplimentaryReason('');
+    setComplimentaryFor('STAFF');
+    setApproverId('');
+    setApproverProof(null);
+    setApproverCode('');
     setPaymentMode('CASH');
     setPaymentReference('');
+    setOtherVia(null);
+    setSendNow(false);
     setCashReceived(0);
     setSubmitted(false);
     setClientOrderId(newClientOrderId());
@@ -755,30 +801,9 @@ export function BillingPageClient() {
     },
   });
 
-  const sendForApproval = useMutation({
-    mutationFn: async (payload: PosBillInput) =>
-      (await organizationApi.requestComplimentary(payload)).data,
-    onError: (error) => {
-      showToast({
-        description: getApiErrorMessage(error),
-        title: 'Not sent for approval',
-        variant: 'error',
-      });
-    },
-    onSuccess: () => {
-      showToast({
-        description:
-          'Nothing is billed or sent to the kitchen until an approver approves it. Follow it on Complimentary.',
-        title: 'Sent for approval',
-        variant: 'success',
-      });
-      resetBill();
-    },
-  });
-
   function complete() {
     setSubmitted(true);
-    if (problems.length > 0 || bill.isPending || sendForApproval.isPending || onlinePayment) {
+    if (problems.length > 0 || bill.isPending || onlinePayment) {
       return;
     }
 
@@ -786,7 +811,10 @@ export function BillingPageClient() {
       payload: {
         channel,
         clientOrderId,
-        complimentaryReason: isComplimentary ? complimentaryReason.trim() : undefined,
+        approverId: needsApprover ? approverId : undefined,
+        approverToken: needsApprover ? approval?.token : undefined,
+        complimentaryFor: isComplimentary ? complimentaryFor : undefined,
+        complimentaryReason: isComplimentary ? complimentaryWho.slice(0, 200) : undefined,
         counterId: counter!.id,
         customerMobile: customerMobile || undefined,
         customerName: customerName.trim() || undefined,
@@ -805,11 +833,13 @@ export function BillingPageClient() {
           note: line.note.trim() || undefined,
           quantity: line.quantity,
         })),
-        paymentMode: isComplimentary ? undefined : paymentMode,
+        paymentMode: isComplimentary
+          ? undefined
+          : paymentMode === 'OTHER'
+            ? otherVia!
+            : paymentMode,
         paymentReference:
-          isComplimentary || paymentMode === 'PAY_LATER'
-            ? undefined
-            : paymentReference.trim() || undefined,
+          !isComplimentary && paymentMode === 'OTHER' ? paymentReference.trim() : undefined,
         roomNumber: channel === 'ROOM' ? roomNumber.trim() : undefined,
         bedNumber: channel === 'ROOM' && bedNumber ? bedNumber : undefined,
       } satisfies PosBillInput,
@@ -856,21 +886,22 @@ export function BillingPageClient() {
           employeeToken,
           lines,
           // The Pine Labs machine shows its UPI QR instead of taking a card.
-          paymentMode: onlineVia === 'PINELABS' && paymentMode === 'UPI' ? 'UPI' : undefined,
+          paymentMode: paymentMode === 'UPI' ? 'UPI' : undefined,
           provider: onlineVia,
         },
       });
       return;
     }
 
-    // One who may add but not approve: nothing is billed or cooked until an approver approves it.
-    if (isComplimentary && !canApproveComplimentary) {
-      sendForApproval.mutate(order.payload);
-      return;
-    }
-
     bill.mutate(order);
   }
+
+  useEffect(() => {
+    if (!sendNow || cardMachineQuery.isPending) return;
+    setSendNow(false);
+    // Not ready (nothing on the bill, say): only picked; Complete order sends it.
+    if (problems.length === 0 && cardMachine && !paidOnline) complete();
+  });
 
   /** Gives up a paid payment no bill could take, leaving a note on the till to refund it. */
   async function abandonPayment(payment: OnlinePayment) {
@@ -974,7 +1005,9 @@ export function BillingPageClient() {
           description="Start your shift to open the till."
           title="Billing"
         />
-        <ShiftStartPanel counter={counter} key={counter.id} />
+        {/* Straight to billing: the shift opens by itself at the counter shown (the user,
+            2026-12-24, tills of several counters too). */}
+        <ShiftStartPanel autoOpen counter={counter} key={counter.id} />
       </section>
     );
   }
@@ -1005,7 +1038,9 @@ export function BillingPageClient() {
   const cashChange = Math.max(cashReceived - totals.grandTotal, 0);
 
   return (
-    <section className="space-y-3">
+    // On a wide screen the till is exactly the window below the top bar (less <main>'s padding):
+    // the menu and the bill each scroll in their own box.
+    <section className="space-y-3 lg:-mb-7 lg:flex lg:h-[calc(100dvh-var(--app-header-h)-2rem)] lg:min-h-[32rem] lg:flex-col">
       <AppPageHeader
         action={
           <div className="flex flex-wrap items-center gap-2">
@@ -1018,6 +1053,7 @@ export function BillingPageClient() {
                   ? document.exitFullscreen()
                   : document.documentElement.requestFullscreen())
               }
+              className={tillBarButton}
               size="sm"
               type="button"
               variant="outline"
@@ -1025,13 +1061,13 @@ export function BillingPageClient() {
               <Maximize className="h-4 w-4" />
               Full screen
             </Button>
-            <Button asChild size="sm" variant="outline">
+            <Button asChild className={tillBarButton} size="sm" variant="outline">
               <Link href="/pos/history">
                 <History className="h-4 w-4" />
                 History
               </Link>
             </Button>
-            <Button asChild size="sm" variant="outline">
+            <Button asChild className={tillBarButton} size="sm" variant="outline">
               <Link href="/pos/orders">
                 <ListOrdered className="h-4 w-4" />
                 Orders
@@ -1061,19 +1097,21 @@ export function BillingPageClient() {
         </p>
       ) : null}
       {/* One strip for what shapes the menu: order type, the room, food types and search. */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-card bg-ds-primary px-3 py-2.5 text-white shadow-md shadow-ds-primary/20">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-card border border-ds-border bg-ds-surface px-2.5 py-2 text-ds-text-2 shadow-card">
         {channels.length > 1 ? (
           <div
             aria-label="Order type"
-            className="flex rounded-control bg-white/15 p-0.5"
+            className="flex rounded-control bg-ds-status-neutral-bg p-0.5"
             role="group"
           >
             {channels.map((value) => (
               <button
                 aria-pressed={channel === value}
                 className={cn(
-                  'h-9 rounded-control px-3.5 text-sm font-semibold transition-colors duration-150',
-                  channel === value ? 'bg-white text-ds-link' : 'text-white/85 hover:text-white',
+                  'h-8 rounded-[9px] px-4 text-[13px] font-semibold transition-colors duration-150 pointer-coarse:h-11',
+                  channel === value
+                    ? 'bg-ds-primary text-white shadow-xs'
+                    : 'text-ds-text-3 hover:text-ds-text',
                 )}
                 key={value}
                 onClick={() => setChannel(value)}
@@ -1095,14 +1133,9 @@ export function BillingPageClient() {
             value={roomLabel({ bedId: bedNumber, roomName: roomNumber })}
           />
         ) : null}
-        {/* Green when on, as the blue of a switch would vanish into the strip. */}
-        <div
-          aria-label="Food types shown"
-          className="flex flex-wrap gap-4 [&_[role=switch][aria-checked=true]]:border-emerald-400 [&_[role=switch][aria-checked=true]]:bg-emerald-500 [&_[role=switch][aria-checked=true]]:bg-none"
-          role="group"
-        >
+        <div aria-label="Food types shown" className="flex flex-wrap gap-x-4 gap-y-2" role="group">
           {allFoodTypes.map((type) => (
-            <span className="inline-flex items-center gap-2 text-sm font-semibold" key={type}>
+            <span className="inline-flex items-center gap-2 text-[13px] font-medium" key={type}>
               {foodTypeLabels[type]}
               <Toggle
                 ariaLabel={`Show ${foodTypeLabels[type]}`}
@@ -1123,7 +1156,7 @@ export function BillingPageClient() {
           <span className="sr-only">Search the menu</span>
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ds-muted" />
           <Input
-            className="h-9 pl-9"
+            className="h-9 pr-10 pl-9"
             onChange={(event) => {
               setSearch(event.target.value);
               setSearchMessage('');
@@ -1139,6 +1172,15 @@ export function BillingPageClient() {
             }}
             placeholder="Search food items or code"
             ref={searchRef}
+            value={search}
+          />
+          <ClearSearchButton
+            className="absolute top-1/2 right-0.5 -translate-y-1/2"
+            onClear={() => {
+              setSearch('');
+              setSearchMessage('');
+              searchRef.current?.focus();
+            }}
             value={search}
           />
         </label>
@@ -1170,10 +1212,10 @@ export function BillingPageClient() {
       ) : null}
 
       {/* The menu and the bill take the whole width; the till's orders are a tap away (Orders). */}
-      <div className="flex flex-col items-stretch gap-3 lg:flex-row lg:items-start">
+      <div className="flex flex-col items-stretch gap-3 lg:min-h-0 lg:flex-1 lg:flex-row">
         <QrOrdersRail restaurantId={counter.restaurantId} />
-        <div className="grid min-w-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
-          <Panel className="min-w-0 bg-ds-subtle p-3">
+        <div className="grid min-w-0 flex-1 gap-3 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_380px]">
+          <Panel className="min-w-0 rounded-none border-0 bg-transparent p-0 pt-1.5 pl-1.5 shadow-none lg:overflow-y-auto lg:pr-1.5 lg:pb-3">
             {menuQuery.isLoading ? (
               <Skeleton className="h-72 w-full" />
             ) : menuQuery.isError ? (
@@ -1185,12 +1227,15 @@ export function BillingPageClient() {
                 {`Nothing on this restaurant's menu is sold for ${channel === 'ROOM' ? 'rooms' : 'the counter'}.`}
               </p>
             ) : browsing ? (
-              <ul aria-label="Categories" className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+              <ul
+                aria-label="Categories"
+                className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(11.5rem,1fr))]"
+              >
                 {[{ count: menu.length, id: ALL_ITEMS, name: 'All items' }, ...categories].map(
                   (category) => (
                     <li key={category.id || 'other'}>
                       <button
-                        className="flex h-full min-h-20 w-full items-center rounded-tile border border-ds-border bg-ds-surface p-4 text-left text-[17px] leading-snug font-bold text-ds-text shadow-xs transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary active:scale-[0.98]"
+                        className="flex h-full min-h-16 w-full items-center rounded-tile border border-ds-border bg-ds-surface px-4 py-3 text-left text-[15px] leading-snug font-semibold text-ds-text shadow-xs transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary active:scale-[0.98]"
                         onClick={() => setCategoryId(category.id)}
                         type="button"
                       >
@@ -1210,7 +1255,7 @@ export function BillingPageClient() {
                 <div className="flex items-center gap-2">
                   <button
                     aria-label="Back to categories"
-                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ds-text hover:bg-ds-surface focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-ds-border bg-ds-surface text-ds-text-2 hover:border-ds-primary-border hover:text-ds-link pointer-coarse:h-11 pointer-coarse:w-11 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
                     onClick={() => {
                       setCategoryId(null);
                       setSearch('');
@@ -1218,16 +1263,16 @@ export function BillingPageClient() {
                     }}
                     type="button"
                   >
-                    <ArrowLeft className="h-5 w-5" />
+                    <ArrowLeft className="h-4 w-4" />
                   </button>
-                  <h2 className="text-lg leading-snug font-bold text-ds-text">
+                  <h2 className="text-[15px] leading-snug font-semibold text-ds-text">
                     {term ? `Results for “${search.trim()}”` : (openCategory ?? 'All items')}
                   </h2>
                 </div>
                 {shown.length === 0 ? (
                   <p className="py-10 text-center text-sm text-ds-muted">No item matches.</p>
                 ) : (
-                  <ul className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+                  <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(11.5rem,1fr))]">
                     {shown.map((item) => {
                       const inCart = quantityInCart(item.id);
                       const reason = unavailableReason(item, inCart);
@@ -1236,36 +1281,50 @@ export function BillingPageClient() {
                       return (
                         <li
                           className={cn(
-                            'relative flex flex-col justify-between gap-3 rounded-tile border bg-ds-surface p-3 shadow-xs',
+                            'relative flex flex-col justify-between gap-2.5 rounded-tile border bg-ds-surface p-3 shadow-xs transition-colors duration-150',
                             inCart > 0
-                              ? 'border-ds-primary ring-1 ring-ds-primary ring-inset'
-                              : 'border-ds-border',
-                            reason && inCart === 0 && 'opacity-60',
+                              ? 'border-ds-primary bg-ds-primary-soft/40'
+                              : 'border-ds-border hover:border-ds-primary-border',
+                            reason && inCart === 0 && 'bg-ds-surface/60 shadow-none',
                           )}
                           key={item.id}
                         >
-                          {/* What is left to add, on the card's top left (the user, 2026-12-09). */}
+                          {/* What is left to add, on the card's top left (the user, 2026-12-09). Both marks sit on the
+                              top border within the card's width, so neighbours' never meet (2026-12-24). */}
                           {left === null ? null : (
                             <span
                               className={cn(
-                                'absolute -top-2 -left-2 grid h-6 min-w-6 place-items-center rounded-full px-1.5 font-mono text-[11.5px] font-bold text-white tabular-nums ring-2 ring-ds-page',
-                                left > 0 ? 'bg-ds-primary' : 'bg-ds-status-bad-fg',
+                                'absolute top-0 left-3 grid h-5 -translate-y-1/2 min-w-5 place-items-center rounded-full px-1.5 text-[11px] font-bold tabular-nums ring-2 ring-ds-page',
+                                left > 0
+                                  ? 'bg-ds-primary text-white'
+                                  : 'bg-ds-status-neutral-bg text-ds-muted',
                               )}
                             >
                               {left}
                               <span className="sr-only"> left</span>
                             </span>
                           )}
+                          {/* Takes a staff discount: the card's top right corner edged yellow (the user, 2026-12-24). */}
+                          {item.isDiscountable ? (
+                            <span
+                              className="absolute -top-px -right-px h-7 w-7 rounded-tr-tile border-t-3 border-r-3 border-yellow-400"
+                              title="Discountable"
+                            >
+                              <span className="sr-only">Discountable</span>
+                            </span>
+                          ) : null}
                           <div className="space-y-1">
                             <div className="flex items-start gap-2">
                               <span className="mt-0.5">
                                 <FoodTypeMarker type={item.foodType} />
                               </span>
-                              <span className="line-clamp-2 min-w-0 flex-1 text-[14px] leading-snug font-semibold text-ds-text">
+                              <span
+                                className={cn(
+                                  'line-clamp-2 min-w-0 flex-1 text-[13.5px] leading-snug font-semibold',
+                                  reason && inCart === 0 ? 'text-ds-muted' : 'text-ds-text',
+                                )}
+                              >
                                 {item.itemName}
-                              </span>
-                              <span className="shrink-0 font-mono text-[14px] font-semibold text-ds-text">
-                                {item.price === null ? '—' : formatMoney(item.price)}
                               </span>
                             </div>
                             {reason ? (
@@ -1274,58 +1333,67 @@ export function BillingPageClient() {
                               </p>
                             ) : null}
                           </div>
-                          {inCart > 0 ? (
-                            <div className="expand-in flex h-10 items-center justify-between rounded-control bg-ds-primary text-white">
-                              <button
-                                aria-label={`One less ${item.itemName}`}
-                                className="grid h-full w-12 place-items-center rounded-l-control hover:bg-ds-primary-hover"
-                                onClick={() => changeQuantity(lastLineOf(item.id), -1)}
-                                type="button"
-                              >
-                                <Minus className="h-4 w-4" />
-                              </button>
-                              <button
-                                aria-label={`Type how many ${item.itemName} (now ${inCart})`}
-                                className="grid h-full flex-1 place-items-center hover:bg-ds-primary-hover"
-                                onClick={() => setQuantityFor(item)}
-                                type="button"
-                              >
-                                {/* Keyed by the count, so each add pops it again. */}
-                                <span
-                                  className="pop font-mono text-sm font-bold tabular-nums"
-                                  key={inCart}
+                          {/* Price on the left, its button on the right: one short row. */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span
+                              className={cn(
+                                'text-[14px] font-semibold tabular-nums',
+                                reason && inCart === 0 ? 'text-ds-muted' : 'text-ds-text',
+                              )}
+                            >
+                              {item.price === null ? '—' : formatMoney(item.price)}
+                            </span>
+                            {inCart > 0 ? (
+                              <div className="expand-in flex h-8 w-27 items-center justify-between rounded-control bg-ds-primary text-white pointer-coarse:h-11 pointer-coarse:w-32">
+                                <button
+                                  aria-label={`One less ${item.itemName}`}
+                                  className="grid h-full w-9 place-items-center rounded-l-control pointer-coarse:w-11 hover:bg-ds-primary-hover"
+                                  onClick={() => changeQuantity(lastLineOf(item.id), -1)}
+                                  type="button"
                                 >
-                                  {inCart}
-                                </span>
-                              </button>
+                                  <Minus className="h-4 w-4" />
+                                </button>
+                                <button
+                                  aria-label={`Type how many ${item.itemName} (now ${inCart})`}
+                                  className="grid h-full flex-1 place-items-center hover:bg-ds-primary-hover"
+                                  onClick={() => setQuantityFor(item)}
+                                  type="button"
+                                >
+                                  {/* Keyed by the count, so each add pops it again. */}
+                                  <span className="pop text-sm font-bold tabular-nums" key={inCart}>
+                                    {inCart}
+                                  </span>
+                                </button>
+                                <button
+                                  aria-label={`Add ${item.itemName}`}
+                                  className={cn(
+                                    'grid h-full w-9 place-items-center rounded-r-control pointer-coarse:w-11 hover:bg-ds-primary-hover disabled:opacity-40',
+                                    isStockReason(reason) && 'opacity-40',
+                                  )}
+                                  disabled={Boolean(reason) && !isStockReason(reason)}
+                                  onClick={() => addItem(item)}
+                                  type="button"
+                                >
+                                  <Plus className="h-4 w-4" />
+                                </button>
+                              </div>
+                            ) : (
+                              // An MRP item goes on the bill by scanning its pack: its button says so.
                               <button
-                                aria-label={`Add ${item.itemName}`}
+                                aria-label={`${item.itemType === 'MRP' ? 'Scan' : 'Add'} ${item.itemName}`}
                                 className={cn(
-                                  'grid h-full w-12 place-items-center rounded-r-control hover:bg-ds-primary-hover disabled:opacity-40',
-                                  isStockReason(reason) && 'opacity-40',
+                                  'h-8 min-w-16 rounded-control border border-ds-primary-border bg-ds-primary-soft px-3 text-[12.5px] font-bold tracking-wide text-ds-link transition-colors duration-150 hover:border-ds-primary hover:bg-ds-primary hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary pointer-coarse:h-11 pointer-coarse:min-w-20 disabled:cursor-not-allowed',
+                                  reason &&
+                                    'border-ds-border bg-transparent text-ds-muted hover:border-ds-border hover:bg-ds-subtle hover:bg-none hover:text-ds-muted',
                                 )}
                                 disabled={Boolean(reason) && !isStockReason(reason)}
                                 onClick={() => addItem(item)}
                                 type="button"
                               >
-                                <Plus className="h-4 w-4" />
+                                {item.itemType === 'MRP' ? 'SCAN' : 'ADD'}
                               </button>
-                            </div>
-                          ) : (
-                            // An MRP item goes on the bill by scanning its pack: its button says so.
-                            <button
-                              aria-label={`${item.itemType === 'MRP' ? 'Scan' : 'Add'} ${item.itemName}`}
-                              className={cn(
-                                'h-10 w-full rounded-control border border-ds-border bg-ds-surface text-sm font-bold tracking-wide text-ds-status-ok-fg transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary disabled:cursor-not-allowed disabled:text-ds-muted',
-                                isStockReason(reason) && 'text-ds-muted',
-                              )}
-                              disabled={Boolean(reason) && !isStockReason(reason)}
-                              onClick={() => addItem(item)}
-                              type="button"
-                            >
-                              {item.itemType === 'MRP' ? 'SCAN' : 'ADD'}
-                            </button>
-                          )}
+                            )}
+                          </div>
                         </li>
                       );
                     })}
@@ -1341,7 +1409,7 @@ export function BillingPageClient() {
             <div className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 flex items-center gap-3 rounded-2xl bg-ds-text px-4 py-2.5 text-white shadow-2xl shadow-ds-text/30 nav:bottom-4 lg:hidden">
               <span className="min-w-0 flex-1 text-sm">
                 {itemCount} item{itemCount === 1 ? '' : 's'} ·{' '}
-                <span className="font-mono font-semibold">{formatMoney(totals.grandTotal)}</span>
+                <span className="font-semibold tabular-nums">{formatMoney(totals.grandTotal)}</span>
               </span>
               <Button
                 className="h-10"
@@ -1359,7 +1427,7 @@ export function BillingPageClient() {
           {/* One column, top to bottom as a bill is taken; it scrolls under its pinned foot (the
             total, Cancel and Complete order), which sticks below the shell header. */}
           <Panel
-            className="flex scroll-mt-[calc(var(--app-header-h)+1rem)] flex-col gap-3.5 p-4 pb-24 lg:sticky lg:top-[calc(var(--app-header-h)+1.5rem)] lg:max-h-[calc(100dvh-var(--app-header-h)-11rem)] lg:self-start lg:overflow-y-auto lg:pb-4"
+            className="flex scroll-mt-[calc(var(--app-header-h)+1rem)] flex-col gap-3 p-4 pb-24 lg:overflow-y-auto lg:pb-4"
             id="pos-bill"
           >
             <div>
@@ -1368,7 +1436,7 @@ export function BillingPageClient() {
                 <span className="font-normal text-ds-muted">(optional, max 200)</span>
               </Label>
               <textarea
-                className="mt-1 min-h-14 w-full rounded-control border border-ds-input bg-ds-surface px-3 py-2 text-sm text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary"
+                className="mt-1 field-sizing-content min-h-control w-full resize-none rounded-control border border-ds-input bg-ds-surface px-3.5 py-2 text-[14px] text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary"
                 id="pos-instructions"
                 maxLength={200}
                 onChange={(event) => setInstructions(event.target.value)}
@@ -1385,55 +1453,180 @@ export function BillingPageClient() {
               />
             ) : null}
             {isComplimentary ? (
-              <div>
-                <Label htmlFor="pos-comp-reason">
-                  Reason <span className="text-ds-status-bad-fg">*</span>
-                </Label>
-                <Input
-                  id="pos-comp-reason"
-                  maxLength={200}
-                  onChange={(event) => setComplimentaryReason(event.target.value)}
-                  placeholder="e.g. Duty doctor, patient attendant"
-                  value={complimentaryReason}
-                />
+              <div
+                aria-label="Complimentary for"
+                className="grid grid-cols-2 gap-1 rounded-control-lg bg-ds-subtle p-1"
+                role="group"
+              >
+                {(['STAFF', 'CUSTOMER'] as const).map((value) => (
+                  <button
+                    aria-pressed={complimentaryFor === value}
+                    className={cn(
+                      'h-10 rounded-xl text-[13px] font-semibold transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary pointer-coarse:h-11',
+                      complimentaryFor === value
+                        ? 'bg-ds-primary text-white shadow-md shadow-ds-primary/25'
+                        : 'text-ds-text-2 hover:bg-ds-surface hover:text-ds-text',
+                    )}
+                    key={value}
+                    onClick={() => setComplimentaryFor(value)}
+                    type="button"
+                  >
+                    {value === 'STAFF' ? 'For staff' : 'For customer'}
+                  </button>
+                ))}
               </div>
             ) : null}
 
             <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label htmlFor="pos-customer-name">Customer name</Label>
-                <Input
-                  autoComplete="off"
-                  id="pos-customer-name"
-                  maxLength={100}
-                  onChange={(event) => setCustomerName(event.target.value)}
-                  placeholder="Optional"
-                  value={customerName}
-                />
-              </div>
-              <div>
-                <Label htmlFor="pos-mobile">Customer mobile</Label>
-                <Input
-                  id="pos-mobile"
-                  inputMode="numeric"
-                  maxLength={10}
-                  onChange={(event) => setCustomerMobile(event.target.value.replace(/\D/g, ''))}
-                  placeholder="Optional"
-                  value={customerMobile}
-                />
-              </div>
-              <div>
-                <Label htmlFor="pos-employee">Employee ID</Label>
-                <Input
-                  id="pos-employee"
-                  maxLength={50}
-                  onChange={(event) => setEmployeeCode(event.target.value)}
-                  placeholder="Optional"
-                  value={employeeCode}
-                />
-              </div>
+              {forStaff ? null : (
+                <>
+                  <div>
+                    <Label htmlFor="pos-customer-name">
+                      Customer name
+                      {isComplimentary ? <span className="text-ds-status-bad-fg"> *</span> : null}
+                    </Label>
+                    <Input
+                      autoComplete="off"
+                      id="pos-customer-name"
+                      maxLength={100}
+                      onChange={(event) => setCustomerName(event.target.value)}
+                      placeholder={isComplimentary ? undefined : 'Optional'}
+                      value={customerName}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="pos-mobile">Customer mobile</Label>
+                    <Input
+                      id="pos-mobile"
+                      inputMode="numeric"
+                      maxLength={10}
+                      onChange={(event) => setCustomerMobile(event.target.value.replace(/\D/g, ''))}
+                      placeholder="Optional"
+                      value={customerMobile}
+                    />
+                  </div>
+                </>
+              )}
+              {isComplimentary && !forStaff ? null : (
+                <div>
+                  <Label htmlFor="pos-employee">
+                    Employee ID
+                    {forStaff ? <span className="text-ds-status-bad-fg"> *</span> : null}
+                  </Label>
+                  <Input
+                    id="pos-employee"
+                    maxLength={50}
+                    onChange={(event) => setEmployeeCode(event.target.value)}
+                    placeholder={forStaff ? 'e.g. M030634' : 'Optional'}
+                    value={employeeCode}
+                  />
+                </div>
+              )}
             </div>
-            {employee?.data ? (
+            {forStaff && employee?.data ? (
+              <dl className="-mt-1.5 grid grid-cols-2 gap-2 text-sm" role="status">
+                <div className="rounded-control bg-ds-subtle px-3 py-2">
+                  <dt className="text-xs text-ds-muted">Employee name</dt>
+                  <dd className="font-semibold text-ds-text">{employee.data.employeeName}</dd>
+                </div>
+                <div className="rounded-control bg-ds-subtle px-3 py-2">
+                  <dt className="text-xs text-ds-muted">Employee department</dt>
+                  <dd className="font-semibold text-ds-text">
+                    {employee.data.department ?? 'Not recorded'}
+                  </dd>
+                </div>
+              </dl>
+            ) : null}
+            {needsApprover ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="pos-approver">
+                  Select approver <span className="text-ds-status-bad-fg">*</span>
+                </Label>
+                <div className="flex gap-2">
+                  <select
+                    className="h-10 min-w-0 flex-1 rounded-control border border-ds-input bg-ds-surface px-3 text-sm text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary"
+                    id="pos-approver"
+                    onChange={(event) => {
+                      const id = event.target.value;
+                      setApproverId(id);
+                      sendApproverCode.reset();
+                      confirmApproverCode.reset();
+                      if (id) sendApproverCode.mutate(id);
+                    }}
+                    value={approverId}
+                  >
+                    <option value="">None</option>
+                    {(approversQuery.data ?? []).map((approver) => (
+                      <option key={approver.id} value={approver.id}>
+                        {approver.name}
+                      </option>
+                    ))}
+                  </select>
+                  {!approval?.token && (approval || sendApproverCode.isError) ? (
+                    <Button
+                      disabled={!approverId || sendApproverCode.isPending}
+                      onClick={() => sendApproverCode.mutate(approverId)}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      Send again
+                    </Button>
+                  ) : null}
+                </div>
+                {approval?.token ? (
+                  <p className="text-xs font-semibold text-ds-status-ok-fg" role="status">
+                    Approved by{' '}
+                    {approversQuery.data?.find((approver) => approver.id === approverId)?.name}.
+                  </p>
+                ) : approval ? (
+                  <div className="space-y-1.5 text-xs text-ds-text-3">
+                    <p role="status">Code sent to the approver on {approval.sentTo}.</p>
+                    <div className="flex items-end gap-2">
+                      <div>
+                        <Label htmlFor="pos-approver-code">Code from the approver</Label>
+                        <Input
+                          autoComplete="one-time-code"
+                          id="pos-approver-code"
+                          inputMode="numeric"
+                          maxLength={6}
+                          onChange={(event) =>
+                            setApproverCode(event.target.value.replace(/\D/g, ''))
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key !== 'Enter') return;
+                            event.preventDefault();
+                            if (approverCode.length === 6) {
+                              confirmApproverCode.mutate({
+                                code: approverCode,
+                                otpId: approval.otpId,
+                              });
+                            }
+                          }}
+                          value={approverCode}
+                        />
+                      </div>
+                      <Button
+                        disabled={approverCode.length !== 6 || confirmApproverCode.isPending}
+                        onClick={() =>
+                          confirmApproverCode.mutate({ code: approverCode, otpId: approval.otpId })
+                        }
+                        size="sm"
+                        type="button"
+                      >
+                        Confirm
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+                {sendApproverCode.isError || confirmApproverCode.isError ? (
+                  <p className="text-xs text-ds-status-bad-fg" role="alert">
+                    {getApiErrorMessage(sendApproverCode.error ?? confirmApproverCode.error)}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            {!forStaff && employee?.data ? (
               <p className="-mt-1.5 text-xs text-ds-text-3" role="status">
                 <span className="font-semibold text-ds-text">{employee.data.employeeName}</span>
                 {employee.data.employmentType
@@ -1529,10 +1722,12 @@ export function BillingPageClient() {
 
             {isComplimentary ? null : (
               <div className="space-y-2">
-                <p className="text-sm font-medium text-ds-text">Mode of payment</p>
+                <p className="text-[13px] leading-none font-semibold text-ds-text">
+                  Mode of payment
+                </p>
                 <div
                   aria-label="Payment mode"
-                  className="grid grid-cols-4 gap-1 rounded-control-lg bg-ds-subtle p-1"
+                  className="grid grid-cols-4 gap-1 rounded-control-lg bg-ds-status-neutral-bg p-1"
                   role="group"
                 >
                   {(channel === 'ROOM' ? roomPaymentModes : paymentModes).map((mode) => {
@@ -1542,7 +1737,7 @@ export function BillingPageClient() {
                       <button
                         aria-pressed={paymentMode === mode}
                         className={cn(
-                          'flex h-10 min-w-0 items-center justify-center gap-1.5 rounded-xl text-[13px] font-semibold transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary pointer-coarse:h-11',
+                          'flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-control text-[13px] font-semibold transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary pointer-coarse:h-11',
                           // A row of its own under the four ways to pay now.
                           mode === 'PAY_LATER' && 'col-span-4',
                           paymentMode === mode
@@ -1550,7 +1745,10 @@ export function BillingPageClient() {
                             : 'text-ds-text-2 hover:bg-ds-surface hover:text-ds-text',
                         )}
                         key={mode}
-                        onClick={() => setPaymentMode(mode)}
+                        onClick={() => {
+                          setPaymentMode(mode);
+                          setSendNow(mode === 'CARD' || mode === 'UPI');
+                        }}
                         type="button"
                       >
                         <Icon aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={1.9} />
@@ -1559,79 +1757,29 @@ export function BillingPageClient() {
                     );
                   })}
                 </div>
-                {paymentMode === 'UPI' && upiOptions.length > 1 ? (
-                  <CollectVia
-                    label="Collect UPI via"
-                    onPick={setUpiVia}
-                    options={upiOptions.map((option) => ({
-                      label:
-                        option === 'OWN'
-                          ? 'Own QR'
-                          : option === 'PINELABS'
-                            ? 'Pine Labs machine'
-                            : providerLabels[option],
-                      value: option,
-                    }))}
-                    value={collectVia}
-                  />
-                ) : null}
-                {paymentMode === 'CARD' && !isComplimentary && cardMachine ? (
-                  // A counter with a card machine takes cards on it only: never typed in.
+                {byMachine && cardMachine ? (
                   <p className="text-xs text-ds-text-3">Card machine · {cardMachine.name}</p>
-                ) : null}
-                {paymentMode === 'CASH' || paymentMode === 'PAY_LATER' || collectsOnline ? null : (
-                  <Input
-                    aria-label="Payment reference"
-                    className="h-9"
-                    maxLength={100}
-                    onChange={(event) => setPaymentReference(event.target.value)}
-                    placeholder={
-                      paymentMode === 'OTHER'
-                        ? 'How was it paid? (e.g. Sodexo)'
-                        : `${paymentModeLabels[paymentMode]} reference (optional)`
-                    }
-                    value={paymentReference}
+                ) : byMachine && cardMachineQuery.isSuccess ? (
+                  <p className="text-xs text-ds-status-bad-fg">{noCardMachine}</p>
+                ) : paymentMode === 'OTHER' ? (
+                  <ManualPayment
+                    onReference={setPaymentReference}
+                    onVia={setOtherVia}
+                    reference={paymentReference}
+                    via={otherVia}
                   />
-                )}
+                ) : null}
               </div>
             )}
 
-            {!isComplimentary &&
-            paymentMode === 'UPI' &&
-            collectVia === 'OWN' &&
-            upiId &&
-            totals.grandTotal > 0 ? (
-              <div
-                className="flex items-center gap-3 rounded-card border border-ds-primary-border bg-ds-primary-soft/50 p-3"
-                ref={upiQrRef}
-              >
-                <UpiQr
-                  link={upiPayLink({
-                    amount: totals.grandTotal,
-                    payee: counter.restaurant.legalName ?? counter.restaurant.restaurantName,
-                    upiId,
-                  })}
-                  size={112}
-                />
-                <p className="text-sm text-ds-text-2">
-                  Customer scans to pay{' '}
-                  <span className="font-semibold text-ds-text">
-                    {formatMoney(totals.grandTotal)}
-                  </span>{' '}
-                  to <span className="font-mono text-xs">{upiId}</span>. Enter the UPI reference
-                  above once paid.
-                </p>
-              </div>
-            ) : null}
-
             {/* What the guest handed over, note by note, and the change due: for the cashier only. */}
             {takesCash ? (
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 <div aria-label="Cash received" className="grid grid-cols-5 gap-1.5" role="group">
                   {cashNotes.map((note) => (
                     <button
                       aria-label={`₹${note}`}
-                      className="h-11 rounded-control border border-ds-status-ok-fg/20 bg-ds-status-ok-bg text-sm font-semibold text-ds-text tabular-nums transition-colors duration-150 hover:border-ds-status-ok-fg/50 active:scale-[0.97]"
+                      className="h-9 rounded-control border border-ds-border bg-ds-surface text-[13.5px] font-semibold text-ds-text tabular-nums transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft hover:text-ds-link active:scale-[0.97] pointer-coarse:h-11"
                       key={note}
                       onClick={() => setCashReceived((sum) => sum + note)}
                       type="button"
@@ -1640,7 +1788,7 @@ export function BillingPageClient() {
                     </button>
                   ))}
                   <button
-                    className="h-11 rounded-control border border-ds-primary-border bg-ds-primary-soft text-xs font-bold text-ds-link disabled:opacity-50"
+                    className="h-9 rounded-control border border-ds-primary-border bg-ds-primary-soft text-[12.5px] font-bold text-ds-link transition-colors duration-150 hover:border-ds-primary disabled:opacity-50 pointer-coarse:h-11"
                     disabled={totals.grandTotal === 0}
                     onClick={() => setCashReceived(totals.grandTotal)}
                     type="button"
@@ -1648,22 +1796,20 @@ export function BillingPageClient() {
                     Exact
                   </button>
                 </div>
-                <div className="flex items-end justify-between gap-3">
+                <div className="flex items-center justify-between gap-3 rounded-control bg-ds-subtle px-3 py-2">
                   <div>
-                    <p className="text-[11px] font-semibold tracking-wide text-ds-muted uppercase">
-                      Received
-                    </p>
-                    <p className="font-mono text-lg font-bold text-ds-text">
+                    <p className="text-[11px] font-medium text-ds-muted">Received</p>
+                    <p className="text-[16px] leading-tight font-bold text-ds-text tabular-nums">
                       {formatMoney(cashReceived)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] font-semibold tracking-wide text-ds-muted uppercase">
+                    <p className="text-[11px] font-medium text-ds-muted">
                       {cashChange > 0 ? 'Change' : 'Pending'}
                     </p>
                     <p
                       className={cn(
-                        'font-mono text-lg font-bold',
+                        'text-[16px] leading-tight font-bold tabular-nums',
                         cashChange > 0 ? 'text-ds-status-ok-fg' : 'text-ds-status-pending-fg',
                       )}
                     >
@@ -1758,7 +1904,7 @@ export function BillingPageClient() {
               </div>
             )}
 
-            <div className="space-y-2.5 lg:sticky lg:-bottom-4 lg:-mx-4 lg:-mb-4 lg:border-t lg:border-ds-divider lg:bg-ds-surface lg:px-4 lg:py-3">
+            <div className="space-y-2.5 lg:sticky lg:-bottom-4 lg:mt-auto lg:-mx-4 lg:-mb-4 lg:border-t lg:border-ds-divider lg:bg-ds-surface lg:px-4 lg:py-3">
               {submitted && problems.length > 0 ? (
                 <ul className="space-y-0.5 text-sm text-ds-status-bad-fg" role="alert">
                   {problems.map((problem) => (
@@ -1810,20 +1956,20 @@ export function BillingPageClient() {
                   </Button>
                 </div>
               ))}
-              <p className="flex items-baseline gap-2 text-ds-text">
+              <p className="flex flex-row-reverse items-baseline justify-between gap-2 text-ds-text">
                 <span
-                  className="pop inline-block font-mono text-xl font-bold"
+                  className="pop inline-block text-[22px] leading-none font-bold tracking-[-0.02em] tabular-nums"
                   key={totals.grandTotal}
                 >
                   {formatMoney(totals.grandTotal)}
                 </span>
-                <span className="text-xs font-semibold tracking-wide text-ds-muted uppercase">
+                <span className="text-[13px] font-medium text-ds-text-3">
                   Total ({itemCount} item{itemCount === 1 ? '' : 's'})
                 </span>
               </p>
               <div className="grid grid-cols-[auto_1fr] gap-2">
                 <Button
-                  className="h-12 px-5 text-ds-status-bad-fg hover:border-ds-status-bad-fg/40 hover:bg-ds-status-bad-bg hover:text-ds-status-bad-fg"
+                  className="h-11 px-5 text-ds-status-bad-fg pointer-coarse:h-12 hover:border-ds-status-bad-fg/40 hover:bg-ds-status-bad-bg hover:text-ds-status-bad-fg"
                   // A paid bill is not cleared away: it is completed, or its payment abandoned.
                   disabled={bill.isPending || cart.length === 0 || paidOnline !== null}
                   onClick={resetBill}
@@ -1833,20 +1979,18 @@ export function BillingPageClient() {
                   Cancel
                 </Button>
                 <Button
-                  className="h-12 text-[15px]"
-                  disabled={bill.isPending || sendForApproval.isPending}
+                  className="h-11 text-[15px] pointer-coarse:h-12"
+                  disabled={bill.isPending}
                   id="pos-complete"
                   onClick={complete}
                   type="button"
                 >
-                  {bill.isPending || sendForApproval.isPending ? (
+                  {bill.isPending ? (
                     <Loader2 className="h-5 w-5 animate-spin" />
                   ) : (
                     <CheckCircle2 className="h-5 w-5" />
                   )}
-                  {isComplimentary && !canApproveComplimentary
-                    ? 'Send for approval'
-                    : 'Complete order'}
+                  Complete order
                 </Button>
               </div>
             </div>
@@ -1956,42 +2100,4 @@ function paidThrough(payment: OnlinePayment) {
   const reference = payment.paidReference ? ` (${payment.paidReference})` : '';
 
   return `through ${providerLabels[payment.provider]}${reference}`;
-}
-
-/** How the picked payment mode is collected: one chip per way, the chosen one ticked. */
-function CollectVia<T extends string>({
-  label,
-  onPick,
-  options,
-  value,
-}: Readonly<{
-  label: string;
-  onPick: (value: T) => void;
-  options: Array<{ label: string; value: T }>;
-  value: T;
-}>) {
-  return (
-    <div aria-label={label} className="flex flex-wrap items-center gap-1.5" role="group">
-      <span className="mr-1 text-xs font-semibold text-ds-text-3">Collect via</span>
-      {options.map((option) => (
-        <button
-          aria-pressed={value === option.value}
-          className={cn(
-            'flex h-8 items-center gap-1 rounded-full border px-3 text-[12.5px] font-semibold transition pointer-coarse:h-11',
-            value === option.value
-              ? 'border-ds-primary-border bg-ds-primary-soft text-ds-link'
-              : 'border-ds-border text-ds-text-2 hover:bg-ds-subtle',
-          )}
-          key={option.value}
-          onClick={() => onPick(option.value)}
-          type="button"
-        >
-          {value === option.value ? (
-            <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
-          ) : null}
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
 }

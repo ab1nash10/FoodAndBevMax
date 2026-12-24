@@ -61,8 +61,6 @@ import type {
   EmployeeDiscount,
   EmployeeDiscountInput,
   EmployeeDiscountListQuery,
-  StaffDiscountInput,
-  StaffDiscountSettings,
   RestaurantOrder,
   Delivery,
   MachinePaymentState,
@@ -162,6 +160,7 @@ import type {
   PaymentMachine,
   PaymentMachineInput,
   PaymentMachineListQuery,
+  PaymentMachineLog,
   PosDevice,
   PosDeviceInput,
   PosDeviceListQuery,
@@ -765,6 +764,26 @@ export function createOrganizationApi(options: ApiClientOptions) {
         query: { code, counterId },
       });
     },
+    /** Who may approve a complimentary meal at the counter's location. */
+    listComplimentaryApprovers(counterId: string) {
+      return client.request<ApiResponse<Array<{ id: string; name: string }>>>(
+        '/pos/complimentary-approvers',
+        { query: { counterId } },
+      );
+    },
+    /** Texts the approver a code; read out at the till, it approves the complimentary meal. */
+    sendApproverOtp(counterId: string, approverId: string) {
+      return client.request<ApiResponse<{ otpId: string; sentTo: string }>>(
+        '/pos/complimentary-approvers/otp',
+        { body: { approverId, counterId }, method: 'POST' },
+      );
+    },
+    verifyApproverOtp(counterId: string, otpId: string, code: string) {
+      return client.request<ApiResponse<{ approverToken: string }>>(
+        '/pos/complimentary-approvers/verify',
+        { body: { code, counterId, otpId }, method: 'POST' },
+      );
+    },
     /** Texts the employee a code; the staff discount needs it read out at the till. */
     sendStaffDiscountOtp(counterId: string, employeeCode: string) {
       return client.request<ApiResponse<{ otpId: string; sentTo: string }>>('/pos/employee/otp', {
@@ -798,17 +817,6 @@ export function createOrganizationApi(options: ApiClientOptions) {
         body,
         method: 'PUT',
       });
-    },
-    getStaffDiscounts(restaurantId: string) {
-      return client.request<ApiResponse<StaffDiscountSettings>>(
-        `/pos/staff-discounts/${restaurantId}`,
-      );
-    },
-    setStaffDiscounts(restaurantId: string, body: StaffDiscountInput) {
-      return client.request<ApiResponse<StaffDiscountSettings>>(
-        `/pos/staff-discounts/${restaurantId}`,
-        { body, method: 'PUT' },
-      );
     },
     getPosStockSummary(counterId: string, date?: string) {
       return client.request<ApiResponse<PosStockSummary>>('/pos/stock-summary', {
@@ -1003,6 +1011,9 @@ export function createOrganizationApi(options: ApiClientOptions) {
     },
     savePaymentCodes(body: PaymentCodes) {
       return client.request<ApiResponse<PaymentCodes>>('/payment-codes', { body, method: 'PUT' });
+    },
+    getPaymentMachineLogs(id: string) {
+      return client.request<ApiResponse<PaymentMachineLog[]>>(`/payment-machines/${id}/logs`);
     },
     getPaymentMachine(id: string) {
       return client.request<ApiResponse<PaymentMachine>>(`/payment-machines/${id}`);

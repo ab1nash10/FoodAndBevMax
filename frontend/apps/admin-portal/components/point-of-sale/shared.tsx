@@ -139,6 +139,42 @@ export function usePosCounter() {
   return { counter, counters, query, setCounterId };
 }
 
+/**
+ * Stock on its way to any of this till's counters (or their restaurants) and not yet received:
+ * the count on the POS home's Receive inventory tile and beside each counter in the picker there.
+ */
+export function useWaitingTransfers() {
+  const { currentUser, roles } = useAuth();
+  // Stock distributed to an operator is theirs alone to receive; a Super Admin sees it all.
+  const forReceiverId = roles.includes('Super Admin') ? undefined : currentUser?.id;
+  const { counters } = usePosCounter();
+  const destinations = counters.flatMap((entry) => [entry.id, entry.restaurantId]);
+  const { data } = useQuery({
+    enabled: destinations.length > 0,
+    queryFn: async () =>
+      (
+        await organizationApi.listTransfers({
+          destinationId: destinations,
+          destinationType: ['COUNTER', 'RESTAURANT'],
+          forReceiverId,
+          limit: 100,
+          page: 1,
+          status: 'PENDING_ACKNOWLEDGEMENT',
+        })
+      ).data,
+    queryKey: queryKeys.transfers('waiting-at-till', destinations.join(), forReceiverId),
+    refetchInterval: 60_000,
+  });
+
+  return {
+    total: data?.meta.total ?? 0,
+    waitingAt: (counter: PosCounter) =>
+      (data?.items ?? []).filter(({ destinationId }) =>
+        [counter.id, counter.restaurantId].includes(destinationId),
+      ).length,
+  };
+}
+
 /** A counter on screen is its restaurant: its own name stays in the backend. */
 export function counterLabel(counter: Pick<PosCounter, 'restaurant'>): string {
   return counter.restaurant.restaurantName;
@@ -148,10 +184,13 @@ export function CounterPicker({
   counter,
   counters,
   onChange,
+  waitingAt,
 }: Readonly<{
   counter: PosCounter | null;
   counters: PosCounter[];
   onChange: (id: string) => void;
+  /** How many transfers wait at a counter, said beside its name. */
+  waitingAt?: (counter: PosCounter) => number;
 }>) {
   if (counters.length <= 1) {
     return counter ? (
@@ -162,18 +201,75 @@ export function CounterPicker({
   }
 
   return (
-    <Select
-      aria-label="Counter"
-      className="h-10 min-w-56"
-      onChange={(event) => onChange(event.target.value)}
-      value={counter?.id ?? ''}
-    >
-      {counters.map((entry) => (
-        <option key={entry.id} value={entry.id}>
-          {counterLabel(entry)}
-        </option>
-      ))}
-    </Select>
+    <div className="w-56">
+      <Select
+        aria-label="Counter"
+        className="h-10"
+        onChange={(event) => onChange(event.target.value)}
+        value={counter?.id ?? ''}
+      >
+        {counters.map((entry) => (
+          <option key={entry.id} value={entry.id}>
+            {counterLabel(entry)}
+            {waitingAt?.(entry) ? ` (${waitingAt(entry)} waiting)` : ''}
+          </option>
+        ))}
+      </Select>
+    </div>
+  );
+}
+
+/** A button in the till's blue bar: clear glass, so the bar reads as one piece. */
+export const tillBarButton =
+  'border-white/20 bg-white/10 text-white shadow-none hover:border-white/35 hover:bg-white/20 hover:text-white';
+
+export type ManualMode = 'CARD' | 'UPI';
+
+/** Said where UPI or card is picked at a counter with no card machine. */
+export const noCardMachine =
+  'This counter has no Pine Labs machine. Choose Other and enter the transaction ID.';
+
+/** "Other": paid by UPI or card away from the machine, so both are picked and typed in. */
+export function ManualPayment({
+  onReference,
+  onVia,
+  reference,
+  via,
+}: Readonly<{
+  onReference: (value: string) => void;
+  onVia: (value: ManualMode) => void;
+  reference: string;
+  via: ManualMode | null;
+}>) {
+  return (
+    <div className="space-y-2">
+      <div aria-label="Paid by" className="grid grid-cols-2 gap-2" role="group">
+        {(['UPI', 'CARD'] as const).map((value) => (
+          <button
+            aria-pressed={via === value}
+            className={`h-10 rounded-control border text-sm font-semibold transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary ${
+              via === value
+                ? 'border-ds-primary bg-ds-primary-soft text-ds-link'
+                : 'border-ds-border text-ds-text-2 hover:bg-ds-subtle'
+            }`}
+            key={value}
+            onClick={() => onVia(value)}
+            type="button"
+          >
+            {paymentModeLabels[value]}
+          </button>
+        ))}
+      </div>
+      <Input
+        aria-label="Transaction ID"
+        className="h-10"
+        maxLength={100}
+        onChange={(event) => onReference(event.target.value)}
+        placeholder="Transaction ID (required)"
+        required
+        value={reference}
+      />
+    </div>
   );
 }
 
@@ -382,7 +478,7 @@ export async function invoiceBody(bill: PosBill): Promise<string> {
     .map((line, index) => {
       const listPrice = line.taxableAmount + line.discountAmount;
 
-      return `<tr><td>${index + 1}.</td><td><span class="name">${escapeHtml(line.itemName)}${line.isDiscountable ? '' : '*'}</span> x ${line.quantity}${line.note ? `<small>${escapeHtml(line.note)}</small>` : ''}</td><td class="code">${escapeHtml(line.hsnCode ?? '')}</td><td class="num">${formatMoney(listPrice / line.quantity)}</td><td class="num">${formatMoney(listPrice)}</td></tr>`;
+      return `<tr><td>${index + 1}.</td><td><span class="name">${escapeHtml(line.itemName)}</span> x ${line.quantity}${line.note ? `<small>${escapeHtml(line.note)}</small>` : ''}</td><td class="code">${escapeHtml(line.hsnCode ?? '')}</td><td class="num">${formatMoney(listPrice / line.quantity)}</td><td class="num">${formatMoney(listPrice)}</td></tr>`;
     })
     .join('');
   const taxes = gstByRate(bill)
@@ -436,7 +532,7 @@ ${bill.roundOff ? row('Round off', formatMoney(bill.roundOff)) : ''}
 ${row('GRAND TOTAL', formatMoney(bill.grandTotal), 'grand')}
 </table>
 <p class="footer">Thanks &amp; Visit Again<br>Please mail us for feedback</p>
-<p class="fine">This invoice is system-generated and does not require any signature, and food items marked with "*" are not eligible for discounts.</p>`;
+<p class="fine">This invoice is system-generated and does not require any signature.</p>`;
 }
 
 /**
@@ -488,21 +584,24 @@ ${facts([
 }
 
 /**
- * The order slip (KOT): the customer's order number for pickup, and what the kitchen makes.
+ * The order slip (KOT), laid out as the user's own (2026-12-24): the POS, the customer's order
+ * number for pickup, what the kitchen makes, then the instructions typed at the counter.
  * Printed from a bill at the till, or from a kitchen printer's ticket (KitchenTicket).
  */
-export function printKot(bill: KitchenTicket) {
+export function printKot(bill: KitchenTicket & { restaurant: { restaurantName: string } }) {
   const placed = new Date(bill.placedAt);
   const lines = bill.lines
     .map(
       (line) =>
-        `<div class="kot-line"><span class="qty">${line.quantity} x</span><span>${escapeHtml(line.itemName)}${line.note ? `<span class="note">— ${escapeHtml(line.note)}</span>` : ''}</span></div>`,
+        `<p class="kot-line">${line.quantity} x ${escapeHtml(line.itemName)}${line.note ? `<span class="note">${escapeHtml(line.note)}</span>` : ''}</p>`,
     )
     .join('');
   const body = `
-<div class="order-no"><span>Your Order No. is</span><strong>${escapeHtml(bill.orderNumber)}</strong></div>
-${bill.tableName ? `<p class="service">TABLE ${escapeHtml(bill.tableName)}</p>` : ''}
-${bill.roomNumber ? `<p class="service">ROOM ${escapeHtml(bill.roomNumber)}${bill.bedNumber ? ` / BED ${escapeHtml(bill.bedNumber)}` : ''}</p>` : ''}
+<div class="kot">
+<p class="pos">POS: ${escapeHtml(bill.restaurant.restaurantName)}</p>
+<p class="order-no">Your Order No. is<strong>${escapeHtml(bill.orderNumber)}</strong></p>
+${bill.tableName ? `<p class="service">Table: ${escapeHtml(bill.tableName)}</p>` : ''}
+${bill.roomNumber ? `<p class="service">Room: ${escapeHtml(bill.roomNumber)}${bill.bedNumber ? ` / Bed ${escapeHtml(bill.bedNumber)}` : ''}</p>` : ''}
 ${facts([
   ['Time', siteTime.format(placed).toUpperCase()],
   ['Date', siteDate.format(placed)],
@@ -511,7 +610,8 @@ ${facts([
   ['Operator ID', bill.cashierCode],
 ])}
 <hr>${lines}
-${bill.instructions ? `<p class="kot-note">Note: ${escapeHtml(bill.instructions)}</p>` : ''}`;
+${bill.instructions ? `<p class="kot-note">Instructions: ${escapeHtml(bill.instructions)}</p>` : ''}
+</div>`;
 
   printHtml(`Order ${bill.orderNumber}`, body);
 }
@@ -610,10 +710,10 @@ export function BillSummary({ bill }: Readonly<{ bill: PosBill }>) {
                 {line.itemName}
                 {line.note ? <p className="text-xs text-ds-muted">{line.note}</p> : null}
               </td>
-              <td className="py-2 text-right font-mono">{line.quantity}</td>
-              <td className="py-2 text-right font-mono">{formatMoney(line.unitPrice)}</td>
-              <td className="py-2 text-right font-mono text-ds-muted">{line.gstPercent}%</td>
-              <td className="py-2 text-right font-mono">{formatMoney(line.lineTotal)}</td>
+              <td className="py-2 text-right tabular-nums">{line.quantity}</td>
+              <td className="py-2 text-right tabular-nums">{formatMoney(line.unitPrice)}</td>
+              <td className="py-2 text-right tabular-nums text-ds-muted">{line.gstPercent}%</td>
+              <td className="py-2 text-right tabular-nums">{formatMoney(line.lineTotal)}</td>
             </tr>
           ))}
         </tbody>
@@ -653,12 +753,12 @@ export function BillTotals({
     <dl className="space-y-1 text-sm">
       <div className="flex justify-between text-ds-text-3">
         <dt>Subtotal</dt>
-        <dd className="font-mono">{formatMoney(subtotal)}</dd>
+        <dd className="tabular-nums">{formatMoney(subtotal)}</dd>
       </div>
       {discountTotal ? (
         <div className="flex justify-between text-ds-status-ok-fg">
           <dt>Staff discount{discountPercent ? ` (${discountPercent}%)` : ''}</dt>
-          <dd className="font-mono">−{formatMoney(discountTotal)}</dd>
+          <dd className="tabular-nums">−{formatMoney(discountTotal)}</dd>
         </div>
       ) : null}
       <div className="flex justify-between text-ds-text-3">
@@ -671,17 +771,17 @@ export function BillTotals({
                 .join(' + ')})`
             : ''}
         </dt>
-        <dd className="font-mono">{formatMoney(gstTotal)}</dd>
+        <dd className="tabular-nums">{formatMoney(gstTotal)}</dd>
       </div>
       {roundOff ? (
         <div className="flex justify-between text-ds-text-3">
           <dt>Round off</dt>
-          <dd className="font-mono">{formatMoney(roundOff)}</dd>
+          <dd className="tabular-nums">{formatMoney(roundOff)}</dd>
         </div>
       ) : null}
       <div className="flex items-baseline justify-between border-t border-ds-border pt-2 text-base font-bold text-ds-text">
         <dt>Grand total</dt>
-        <dd className="font-mono text-xl">{formatMoney(grandTotal)}</dd>
+        <dd className="text-xl tabular-nums">{formatMoney(grandTotal)}</dd>
       </div>
     </dl>
   );

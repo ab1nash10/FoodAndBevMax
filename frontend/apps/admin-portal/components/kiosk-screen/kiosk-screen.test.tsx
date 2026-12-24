@@ -72,7 +72,6 @@ const menu = (patch: Partial<KioskMenu> = {}): KioskMenu => ({
   open: true,
   payWith: ['UPI', 'CARD'],
   restaurantName: 'Cafe Max',
-  staffDiscount: true,
   ...patch,
 });
 

@@ -11,6 +11,7 @@ import { useAuth } from '@/components/auth-provider';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import { DataTable } from '@/components/data-table';
 import { RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
+import { PageActions } from '@/components/page-actions';
 import { useLocationContext } from '@/components/location-context';
 import { useToast } from '@/components/toast-provider';
 import { Modal, Toggle } from '@/components/ui-controls';
@@ -654,12 +655,12 @@ export function PosDevicesTab() {
   return (
     <div className="space-y-5">
       {canCreate ? (
-        <div className="flex justify-end">
+        <PageActions>
           <Button onClick={openCreateForm} type="button">
             <Plus className="h-4 w-4" />
             New POS device
           </Button>
-        </div>
+        </PageActions>
       ) : null}
       <PosDeviceForm editingDevice={editingDevice} onClose={closeForm} open={isFormOpen} />
       <RestaurantAccessibilityModal

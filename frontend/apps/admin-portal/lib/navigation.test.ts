@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import {
   canOpenPath,
+  getPermittedPages,
   erpGrnHref,
   findPage,
   findSubRoute,
@@ -47,6 +48,7 @@ test('a kitchen operator’s POS menu is the old app’s: no Billing, no Day sum
   expect(
     pos.items.filter((page) => kitchen(page.permissions ?? [])).map((page) => page.label),
   ).toEqual([
+    'Home',
     'Orders',
     'Bill history',
     'Complimentary',
@@ -332,4 +334,20 @@ test('Logs lists the ERP GRN log (the ERP GRNs page) for whoever may view GRNs',
   expect(
     getStartPageOptions(() => true).filter((page) => page.href.endsWith('/erp-grns')),
   ).toHaveLength(2);
+});
+
+test('a POS Operator sees the POS screens and no other module (the user, 2026-12-24)', () => {
+  const role = OPERATIONAL_ROLES.find((candidate) => candidate.name === 'POS Operator')!;
+  const operator = holding('role:POS Operator', ...role.permissionCodes);
+
+  expect(getPermittedPages(operator).filter((page) => !page.href.startsWith('/pos'))).toEqual([]);
+  expect(canOpenPath('/pos/billing', operator)).toBe(true);
+  expect(canOpenPath('/pos/receive', operator)).toBe(true);
+  expect(canOpenPath('/dashboard', operator)).toBe(false);
+  expect(canOpenPath('/masters/items', operator)).toBe(false);
+  expect(canOpenPath('/inventory/returns/new', operator)).toBe(false);
+  expect(homeHref(operator, '/dashboard')).toBe('/pos/billing');
+  // A supervisor who also bills keeps their own modules.
+  const both = holding('role:POS Operator', 'role:Store Supervisor', 'STOCK_VIEW', 'ITEM_VIEW');
+  expect(canOpenPath('/masters/items', both)).toBe(true);
 });

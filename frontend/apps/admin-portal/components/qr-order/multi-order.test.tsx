@@ -55,7 +55,6 @@ const menuOf = (restaurantName: string, items: QrMenuItem[]): QrMenu => ({
   pickupCounter: null,
   restaurantName,
   roomDelivery: false,
-  staffDiscount: false,
 });
 
 const court: QrMulti = {

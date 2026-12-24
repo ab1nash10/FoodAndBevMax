@@ -55,7 +55,6 @@ test('a kiosk order needs the guest confirmed by OTP; an employee is discounted;
       open: true,
       payWith: ['UPI'],
       restaurantName: 'Cafe',
-      staffDiscount: true,
     }),
   );
   await page.route('**/qr/restaurant-1/guest-otp?*', (route) => {

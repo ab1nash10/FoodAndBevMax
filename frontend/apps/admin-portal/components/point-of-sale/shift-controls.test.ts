@@ -32,6 +32,7 @@ test('a shift not counted yet (or with nothing expected) has no difference to sh
 test('an open shift at another counter: where to end it, and never a till’s name', () => {
   const elsewhere = {
     counterName: 'Cafeteria Counter 1',
+    id: 'shift-1',
     openedAt: '2026-10-28T07:40:50.776Z',
     restaurantName: 'Test Restaurant',
   };

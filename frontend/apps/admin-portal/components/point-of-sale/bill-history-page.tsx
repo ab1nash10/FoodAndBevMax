@@ -412,7 +412,7 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
                   </p>
                 </>
               ),
-              className: 'w-40',
+              className: 'w-48',
               header: 'Bill',
               key: 'bill',
               sort: 'billNumber',

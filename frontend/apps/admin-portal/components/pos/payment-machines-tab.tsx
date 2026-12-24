@@ -2,7 +2,7 @@
 
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Pencil, Plus } from 'lucide-react';
+import { Loader2, Pencil, Plus, ScrollText } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -11,6 +11,7 @@ import { useAuth } from '@/components/auth-provider';
 import { confirmStatusChange, useConfirm } from '@/components/confirm-provider';
 import { DataTable } from '@/components/data-table';
 import { RecordAvatar, RowAction, tableStyles } from '@/components/design-system';
+import { PageActions } from '@/components/page-actions';
 import { useLocationContext } from '@/components/location-context';
 import { useToast } from '@/components/toast-provider';
 import { Modal, PasswordInput, Toggle } from '@/components/ui-controls';
@@ -86,6 +87,74 @@ const paymentMachineSchema = z.object({
 });
 
 type PaymentMachineFormValues = z.infer<typeof paymentMachineSchema>;
+
+const logStatus = {
+  CANCELLED: { label: 'Cancelled', tone: 'text-ds-muted' },
+  EXPIRED: { label: 'Expired', tone: 'text-ds-muted' },
+  PAID: { label: 'Paid', tone: 'text-ds-status-ok-fg' },
+  PENDING: { label: 'Waiting', tone: 'text-ds-status-pending-fg' },
+  REFUSED: { label: 'Refused', tone: 'text-ds-status-bad-fg' },
+} as const;
+
+const logTime = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+
+/** What was sent to the machine: asked for only once its Logs are opened. */
+function MachineLogs({
+  machine,
+  onClose,
+}: Readonly<{ machine: PaymentMachine | null; onClose: () => void }>) {
+  const query = useQuery({
+    enabled: Boolean(machine),
+    queryFn: async () => (await organizationApi.getPaymentMachineLogs(machine!.id)).data,
+    queryKey: queryKeys.paymentMachines('logs', machine?.id),
+  });
+
+  return (
+    <Modal
+      description="Payments sent to this machine, newest first (the last 50)."
+      onClose={onClose}
+      open={Boolean(machine)}
+      side
+      title={`Logs of ${machine?.name ?? ''}`}
+    >
+      {query.isLoading ? (
+        <p className="text-sm text-ds-muted">Loading…</p>
+      ) : query.isError ? (
+        <p className="text-sm text-ds-status-bad-fg">{getApiErrorMessage(query.error)}</p>
+      ) : !query.data?.length ? (
+        <p className="text-sm text-ds-muted">Nothing has been sent to this machine yet.</p>
+      ) : (
+        <ul className="divide-y divide-ds-divider text-sm">
+          {query.data.map((entry) => (
+            <li className="py-3" key={`${entry.at}-${entry.reference ?? entry.status}`}>
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="font-semibold tabular-nums text-ds-text">
+                  ₹{entry.amount.toFixed(2)}
+                  {entry.mode ? ` · ${entry.mode === 'UPI' ? 'UPI' : 'Card'}` : ''}
+                </span>
+                <span className={cn('text-xs font-bold', logStatus[entry.status].tone)}>
+                  {logStatus[entry.status].label}
+                </span>
+              </div>
+              <p className="text-xs text-ds-muted">
+                {[
+                  logTime.format(new Date(entry.at)),
+                  entry.reference && `PTRN ${entry.reference}`,
+                  entry.billNumber && `Bill ${entry.billNumber}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+              {entry.error ? (
+                <p className="mt-1 text-xs text-ds-status-bad-fg">{entry.error}</p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Modal>
+  );
+}
 
 function formatUpiProvider(value: PrimaryUpiProvider | null | undefined): string {
   if (!value) return 'Not set';
@@ -443,6 +512,7 @@ export function PaymentMachinesTab() {
   ]);
   const [editingMachine, setEditingMachine] = useState<PaymentMachine | undefined>();
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [logsOf, setLogsOf] = useState<PaymentMachine | null>(null);
   const [limit, setLimit] = useState(defaultPageLimit);
   const [page, setPage] = useUrlNumberParam('page');
   // Queries and the URL wait for a pause in typing; the box updates at once.
@@ -527,13 +597,14 @@ export function PaymentMachinesTab() {
   return (
     <div className="space-y-5">
       {canCreate ? (
-        <div className="flex justify-end">
+        <PageActions>
           <Button onClick={openCreateForm} type="button">
             <Plus className="h-4 w-4" />
             New payment machine
           </Button>
-        </div>
+        </PageActions>
       ) : null}
+      <MachineLogs machine={logsOf} onClose={() => setLogsOf(null)} />
       <PaymentMachineForm editingMachine={editingMachine} onClose={closeForm} open={isFormOpen} />
       <Panel>
         <FilterBar
@@ -639,7 +710,12 @@ export function PaymentMachinesTab() {
             },
             {
               cell: (machine) => (
-                <span className="flex justify-end">
+                <span className="flex justify-end gap-0.5">
+                  <RowAction
+                    icon={ScrollText}
+                    label={`Logs of ${machine.name}`}
+                    onClick={() => setLogsOf(machine)}
+                  />
                   {canEdit ? (
                     <RowAction
                       icon={Pencil}
@@ -653,7 +729,7 @@ export function PaymentMachinesTab() {
                 </span>
               ),
               cellClassName: 'pr-3',
-              className: 'w-14',
+              className: 'w-24',
               header: 'Actions',
               hideHeader: true,
               key: 'actions',

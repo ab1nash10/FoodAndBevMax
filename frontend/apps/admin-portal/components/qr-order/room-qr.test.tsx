@@ -56,7 +56,6 @@ const menuOf = (restaurantName: string, items: QrMenuItem[]): QrMenu => ({
   pickupCounter: null,
   restaurantName,
   roomDelivery: true,
-  staffDiscount: false,
 });
 
 const room = (patch: Partial<QrRoom> = {}): QrRoom => ({

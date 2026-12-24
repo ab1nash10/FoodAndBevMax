@@ -61,9 +61,10 @@ const firstViews: Record<string, FirstView> = {
             page: 1,
             sortBy: 'createdAt',
             sortOrder: 'desc',
+            sourceType: 'STORE',
           })
         ).data,
-      queryKey: queryKeys.transfers(1, '', hospitalId, '', '', '', '', '', '', 'desc'),
+      queryKey: queryKeys.transfers(1, '', hospitalId, '', '', '', '', 'desc'),
     };
   },
   '/masters/employees': (scopedHospitalId) => ({

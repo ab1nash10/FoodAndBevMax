@@ -177,6 +177,22 @@
   }
 }
 
+/* Compact portal (2026-12-23): inside the signed-in shell, with a mouse, every padding, gap and
+   height is 7/8 of its Tailwind size (--spacing is the unit they all multiply) and controls and
+   corners shrink to match. Type keeps its size. Touch screens (tills, tablets, phones) keep
+   finger-sized targets, and the kiosk, QR and TV screens have no shell, so they never change. */
+@media screen and (min-width: 640px) and (pointer: fine) {
+  :root:has(.app-canvas) {
+    --spacing: 3.5px;
+    --spacing-control: 36px;
+    --spacing-cta: 40px;
+    --radius-card: 16px;
+    --radius-control: 10px;
+    --radius-control-lg: 12px;
+    --radius-tile: 12px;
+  }
+}
+
 /*
   The default border color has changed to `currentcolor` in Tailwind CSS v4,
   so we've added these compatibility styles to make sure everything still
@@ -699,6 +715,15 @@
   --radius-control: 12px;
 }
 
+/* With a mouse the panels are compact too, a touch roomier than the lists. */
+@media (min-width: 640px) and (pointer: fine) {
+  :root:has(.app-canvas) [role='dialog'][data-side] {
+    --spacing-control: 38px;
+    --spacing-cta: 40px;
+    --radius-control: 10px;
+  }
+}
+
 /* On phones the side panel is a bottom sheet (ui-controls Modal): it slides up instead. */
 @media (max-width: 639.98px) {
   [role='dialog'][data-side] {
@@ -893,16 +918,16 @@
   }
 }
 
-/* The sticky header's height, for panels that stick below it: the top bar (64 + border), and from
-   900px the module's page tabs under it (40 + border). admin-shell keeps it at the measured height
+/* The sticky header's height, for panels that stick below it: the top bar (56 + border), and from
+   900px the module's page tabs under it (48). admin-shell keeps it at the measured height
    once it renders (the tabs can wrap); these are the values until then. */
 :root {
-  --app-header-h: 65px;
+  --app-header-h: 57px;
 }
 
 @media (width >= 900px) {
   :root {
-    --app-header-h: 118px;
+    --app-header-h: 105px;
   }
 }
 
@@ -1292,12 +1317,12 @@ button:has(.animate-spin)::after {
 
 @media screen and (min-width: 900px) {
   :has(> .overflow-x-auto > table) {
-    --list-room: calc(100dvh - var(--app-header-h) - 4rem); /* main's nav:pb-12, and a gap */
+    --list-room: calc(100dvh - var(--app-header-h) - 4.25rem); /* main's padding, and a gap */
   }
 
   .overflow-x-auto:has(> table),
   .freeze-pane {
-    max-height: calc(100dvh - var(--app-header-h) - 4rem);
+    max-height: calc(100dvh - var(--app-header-h) - 4.25rem);
   }
 }
 
@@ -1436,4 +1461,9 @@ button:has(.animate-spin)::after {
   .kiosk-pop-in {
     animation-duration: 1ms;
   }
+}
+
+/* Search boxes draw their own × (ClearSearchButton); the browser's small one would be a second. */
+input[type='search']::-webkit-search-cancel-button {
+  appearance: none;
 }

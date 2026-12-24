@@ -5,14 +5,14 @@ import { useState } from 'react';
 import type { RestaurantOrder } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useAuth } from '@/components/auth-provider';
-import { AppPageHeader, EmptyState } from '@/components/design-system';
+import { AppPageHeader } from '@/components/design-system';
 import { OrderBoard, useRestaurantOrders } from '@/components/organization/restaurant-orders-page';
 import { Panel, Skeleton } from '@/components/ui';
-import { FilterSearch, FilterTabs } from '@/components/ui-controls';
+import { FilterSearch, Toggle } from '@/components/ui-controls';
 import { getApiErrorMessage } from '@/lib/api';
 import { useUrlParam } from '@/lib/use-url-state';
 import { RoomDeliveriesRail } from './room-deliveries';
-import { CounterPicker, NoCounter, usePosCounter } from './shared';
+import { CounterPicker, NoCounter, tillBarButton, usePosCounter } from './shared';
 
 type OrderView = 'all' | 'counter' | 'online' | 'room' | 'table';
 
@@ -40,6 +40,8 @@ export function PosOrdersPageClient() {
   const { counter, counters, query: countersQuery, setCounterId } = usePosCounter();
   const [view, setView] = useUrlParam<OrderView>('view', 'all', views);
   const [search, setSearch] = useState('');
+  // The board's own tab: the restaurant's room deliveries show under Delivery.
+  const [stage] = useUrlParam('stage', 'active', ['active', 'kitchen', 'delivery']);
   const { hasPermission } = useAuth();
   const ordersQuery = useRestaurantOrders(counter?.restaurantId);
   const handles = (kind: Exclude<OrderView, 'all'>) => hasPermission(kindPermission[kind]);
@@ -54,10 +56,7 @@ export function PosOrdersPageClient() {
         (order.roomNumber ?? '').toLowerCase().includes(term) ||
         (order.tableName ?? '').toLowerCase().includes(term)),
   );
-  const count = (which: Exclude<OrderView, 'all'>) =>
-    orders.filter((order) => viewOf(order) === which).length;
-
-  // Room deliveries sit beside the orders only where the restaurant delivers to rooms.
+  // Room deliveries only where the restaurant delivers to rooms.
   const rooms = Boolean(counter?.restaurant.inRoomDiningEnabled) && handles('room');
 
   if (!counter) {
@@ -69,81 +68,80 @@ export function PosOrdersPageClient() {
     );
   }
 
+  const kinds = (
+    [
+      ['all', 'All orders'],
+      ['room', 'Room orders'],
+      ['counter', 'POS orders'],
+      ['online', 'Online orders'],
+      ['table', 'Table orders'],
+    ] as const
+  ).filter(([kind]) => kind === 'all' || handles(kind));
+  const filters = (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+      <div className="w-full sm:w-72">
+        <FilterSearch
+          label="Search orders"
+          onChange={setSearch}
+          placeholder="Order no., bill no., room or table"
+          value={search}
+        />
+      </div>
+      <div
+        aria-label="Order source"
+        className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2"
+        role="group"
+      >
+        {kinds.map(([kind, label]) => (
+          <label
+            className="flex items-center gap-2 text-[13px] font-medium text-ds-text-2"
+            key={kind}
+          >
+            {label}
+            {/* One at a time; turning the chosen one off shows everything again. */}
+            <Toggle
+              ariaLabel={label}
+              checked={view === kind}
+              onChange={(on) => setView(on ? kind : 'all')}
+            />
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+  const state = ordersQuery.isLoading ? (
+    <Panel className="p-4">
+      <Skeleton className="h-40 w-full" />
+    </Panel>
+  ) : ordersQuery.isError ? (
+    <Panel className="p-4 text-sm text-ds-muted">{getApiErrorMessage(ordersQuery.error)}</Panel>
+  ) : undefined;
+
   return (
     <section className="space-y-4">
+      {/* The till's bar shows these, beside the back arrow and the title. */}
       <AppPageHeader
         action={
           <div className="flex flex-wrap items-center gap-2">
             {hasPermission('POS_ORDER_HISTORY') ? (
-              <Button asChild variant="outline">
+              <Button asChild className={tillBarButton} size="sm" variant="outline">
                 <Link href="/pos/history">History</Link>
               </Button>
             ) : null}
             {hasPermission('POS_ORDER_CREATE') ? (
-              <Button asChild variant="outline">
+              <Button asChild className={tillBarButton} size="sm" variant="outline">
                 <Link href="/pos/billing">POS</Link>
               </Button>
             ) : null}
             <CounterPicker counter={counter} counters={counters} onChange={setCounterId} />
           </div>
         }
-        count={orders.length}
-        description={`Open orders at ${counter.restaurant.restaurantName}, newest last. Pending and ready numbers also show on the TV board.`}
         title="Orders"
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <FilterTabs
-          label="Order source"
-          onChange={setView}
-          options={[
-            { count: orders.length, label: 'All', value: 'all' as const },
-            ...(
-              [
-                { count: count('room'), label: 'Room', value: 'room' },
-                { count: count('counter'), label: 'POS', value: 'counter' },
-                { count: count('online'), label: 'Online', value: 'online' },
-                { count: count('table'), label: 'Table', value: 'table' },
-              ] as const
-            ).filter((option) => handles(option.value)),
-          ]}
-          value={view}
-        />
-        <div className="ml-auto w-full sm:w-72">
-          <FilterSearch
-            label="Search orders"
-            onChange={setSearch}
-            placeholder="Order no., bill no., room or table"
-            value={search}
-          />
-        </div>
-      </div>
-      {/* The orders first; a restaurant that delivers to rooms has its deliveries in a narrow
-          column beside them (under them on smaller screens). */}
-      <div
-        className={rooms ? 'grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]' : undefined}
-      >
-        <div className="min-w-0">
-          {ordersQuery.isLoading ? (
-            <Panel className="p-4">
-              <Skeleton className="h-40 w-full" />
-            </Panel>
-          ) : ordersQuery.isError ? (
-            <Panel className="p-4 text-sm text-ds-muted">
-              {getApiErrorMessage(ordersQuery.error)}
-            </Panel>
-          ) : shown.length === 0 ? (
-            <Panel>
-              <EmptyState
-                description="Bills completed at the counter appear here at once, as do orders from kiosks, QR ordering and other apps."
-                title="No open orders"
-              />
-            </Panel>
-          ) : (
-            <OrderBoard orders={shown} restaurantId={counter.restaurantId} />
-          )}
-        </div>
-        {rooms ? <RoomDeliveriesRail restaurantId={counter.restaurantId} /> : null}
-      </div>
+      <OrderBoard frame={{ filters, state }} orders={shown} restaurantId={counter.restaurantId} />
+      {rooms && stage === 'delivery' ? (
+        <RoomDeliveriesRail restaurantId={counter.restaurantId} />
+      ) : null}
     </section>
   );
 }

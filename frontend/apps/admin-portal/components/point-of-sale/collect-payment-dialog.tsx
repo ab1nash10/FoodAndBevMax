@@ -9,15 +9,20 @@ import type {
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { Input } from '@/components/ui';
+import { useEffect, useMemo, useState } from 'react';
 import { Modal } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
-import { queryKeys } from '@/lib/query-keys';
 import { cn } from '@/lib/utils';
-import { OnlinePaymentDialog, providerLabels } from './online-payment-dialog';
+import { OnlinePaymentDialog } from './online-payment-dialog';
 import { onlineProvider } from './payment-collection';
-import { formatMoney, paymentModeLabels, UpiQr, upiPayLink, usePosCounter } from './shared';
+import {
+  formatMoney,
+  ManualPayment,
+  noCardMachine,
+  paymentModeLabels,
+  usePosCounter,
+  type ManualMode,
+} from './shared';
 
 type CollectMode = Exclude<PaymentMode, 'PAY_LATER'>;
 
@@ -25,8 +30,8 @@ const modes: CollectMode[] = ['CASH', 'UPI', 'CARD', 'OTHER'];
 
 /**
  * Takes a Pay later room bill's payment at this till, into its open shift (the user,
- * 2026-11-26). As at billing: UPI on the restaurant's own QR where it has one, else through the
- * location's gateway; a card on the counter's card machine where it has one; else typed in.
+ * 2026-11-26). As at billing: UPI and card go to the counter's card machine as soon as they are
+ * picked; "Other" is UPI or card paid elsewhere, with its transaction ID.
  */
 export function CollectPaymentDialog({
   bill,
@@ -40,29 +45,33 @@ export function CollectPaymentDialog({
   const { counter, query: countersQuery } = usePosCounter();
   const [mode, setMode] = useState<CollectMode>('CASH');
   const [reference, setReference] = useState('');
+  const [otherVia, setOtherVia] = useState<ManualMode | null>(null);
+  // UPI or Card was just tapped: the amount goes to the machine once it is known.
+  const [sendNow, setSendNow] = useState(false);
   // The gateway or card machine taking it right now.
   const [taking, setTaking] = useState<OnlinePaymentProvider | null>(null);
-  const providersQuery = useQuery({
-    enabled: mode === 'UPI' && Boolean(counter),
-    queryFn: async () => (await organizationApi.listOnlinePaymentProviders(counter!.id)).data,
-    queryKey: queryKeys.posPaymentProviders(counter?.id),
-    staleTime: Infinity,
-  });
+  const byMachine = mode === 'UPI' || mode === 'CARD';
   const cardMachineQuery = useQuery({
-    enabled: mode === 'CARD' && Boolean(counter),
+    enabled: byMachine && Boolean(counter),
     queryFn: async () => (await organizationApi.getCardMachine(counter!.id)).data,
     queryKey: ['pos-card-machine', counter?.id],
     staleTime: 5 * 60_000,
   });
-  const upiId = counter?.restaurant.upiId?.trim();
   const via = onlineProvider({
     cardMachine: Boolean(cardMachineQuery.data),
     isComplimentary: false,
     paymentMode: mode,
-    upiVia: upiId ? 'OWN' : (providersQuery.data?.[0] ?? 'OWN'),
   });
-  const checking =
-    (mode === 'UPI' && providersQuery.isPending) || (mode === 'CARD' && cardMachineQuery.isPending);
+  const checking = byMachine && cardMachineQuery.isPending;
+  // What stops Collect: said under the choices.
+  const problem =
+    byMachine && !checking && !via
+      ? cardMachineQuery.isError
+        ? getApiErrorMessage(cardMachineQuery.error)
+        : noCardMachine
+      : mode === 'OTHER' && !(otherVia && reference.trim())
+        ? 'Choose UPI or Card and enter the transaction ID.'
+        : null;
   const collect = useMutation({
     mutationFn: async (body: Omit<PosCollectInput, 'counterId'>) =>
       (await organizationApi.collectPosBillPayment(bill.id, { counterId: counter!.id, ...body }))
@@ -78,6 +87,12 @@ export function CollectPaymentDialog({
   const shiftOpen = Boolean(counter?.shift.open);
   const ready = Boolean(counter) && shiftOpen;
 
+  useEffect(() => {
+    if (!sendNow || cardMachineQuery.isPending) return;
+    setSendNow(false);
+    if (via && ready) setTaking(via);
+  }, [cardMachineQuery.isPending, ready, sendNow, via]);
+
   return (
     <>
       <Modal
@@ -89,15 +104,16 @@ export function CollectPaymentDialog({
             </Button>
             {ready ? (
               <Button
-                disabled={checking || collect.isPending}
+                disabled={checking || collect.isPending || Boolean(problem)}
                 onClick={() => {
                   if (via) {
                     setTaking(via);
                   } else {
-                    collect.mutate({
-                      paymentMode: mode,
-                      paymentReference: mode === 'CASH' ? undefined : reference.trim() || undefined,
-                    });
+                    collect.mutate(
+                      mode === 'OTHER'
+                        ? { paymentMode: otherVia!, paymentReference: reference.trim() }
+                        : { paymentMode: mode },
+                    );
                   }
                 }}
                 type="button"
@@ -139,43 +155,31 @@ export function CollectPaymentDialog({
                       : 'text-ds-text-2 hover:bg-ds-surface hover:text-ds-text',
                   )}
                   key={option}
-                  onClick={() => setMode(option)}
+                  onClick={() => {
+                    setMode(option);
+                    setSendNow(option === 'UPI' || option === 'CARD');
+                  }}
                   type="button"
                 >
                   {paymentModeLabels[option]}
                 </button>
               ))}
             </div>
-            {mode === 'UPI' && !via && upiId ? (
-              <UpiQr
-                link={upiPayLink({
-                  amount: bill.grandTotal,
-                  payee: counter.restaurant.legalName ?? counter.restaurant.restaurantName,
-                  reference: bill.billNumber,
-                  upiId,
-                })}
-                size={112}
+            {mode === 'OTHER' ? (
+              <ManualPayment
+                onReference={setReference}
+                onVia={setOtherVia}
+                reference={reference}
+                via={otherVia}
               />
             ) : null}
             {via ? (
               <p className="text-sm text-ds-text-2">
-                {via === 'PINELABS'
-                  ? 'The amount goes to the counter’s card machine.'
-                  : `The guest pays by UPI through ${providerLabels[via]}.`}
+                The amount goes to the counter’s card machine.
               </p>
-            ) : mode === 'CASH' ? null : (
-              <Input
-                aria-label="Payment reference"
-                maxLength={100}
-                onChange={(event) => setReference(event.target.value)}
-                placeholder={
-                  mode === 'OTHER'
-                    ? 'How was it paid? (e.g. Sodexo)'
-                    : `${paymentModeLabels[mode]} reference (optional)`
-                }
-                value={reference}
-              />
-            )}
+            ) : problem ? (
+              <p className="text-sm text-ds-text-2">{problem}</p>
+            ) : null}
             {collect.error ? (
               <p className="text-sm text-ds-status-bad-fg" role="alert">
                 {getApiErrorMessage(collect.error)}

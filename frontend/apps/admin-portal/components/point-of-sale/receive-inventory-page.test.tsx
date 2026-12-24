@@ -4,7 +4,7 @@ import {
   type Transfer,
   type TransferLine,
 } from '@aahar/api-client';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signedIn } from '@/test/auth';
 import { renderScreen, reply } from '@/test/harness';
@@ -60,6 +60,8 @@ const transfer = (patch: Partial<Transfer> = {}) =>
   ({
     acknowledgedAt: null,
     createdByName: 'Store Keeper',
+    destinationId: 'counter-1',
+    destinationType: 'COUNTER',
     id: 't1',
     lines: [
       line('l1', 'Samosa', 20, { batchNumber: 'B-7', expiryDate: '2026-11-21' }),
@@ -104,8 +106,9 @@ describe('receiving stock at the counter', () => {
     expect(row).toHaveTextContent('Store Keeper');
     expect(api.listTransfers).toHaveBeenCalledWith(
       expect.objectContaining({
-        destinationId: 'counter-1',
-        destinationType: 'COUNTER',
+        // Its own, and leftovers another restaurant sent to this one.
+        destinationId: ['counter-1', 'r1'],
+        destinationType: ['COUNTER', 'RESTAURANT'],
         sortOrder: 'asc',
         status: 'PENDING_ACKNOWLEDGEMENT',
       }),
@@ -122,12 +125,13 @@ describe('receiving stock at the counter', () => {
     expect(within(panel).getByText('Paneer').closest('tr')).toHaveTextContent('No batch');
   });
 
-  it('accepts every line in full unless told otherwise', async () => {
+  it('accepts the whole transfer, with no quantity to change', async () => {
     api.createTransferAcknowledgement.mockImplementation(() => reply({} as never));
     const { user } = renderScreen(<ReceiveInventoryPageClient />);
 
     await user.click(await screen.findByRole('button', { name: 'Receive' }));
-    await user.click(screen.getByRole('button', { name: 'Receive stock' }));
+    expect(within(screen.getByRole('dialog')).queryByRole('spinbutton')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Accept all' }));
 
     expect(api.createTransferAcknowledgement).toHaveBeenCalledWith({
       items: [
@@ -147,50 +151,69 @@ describe('receiving stock at the counter', () => {
     });
     expect(await screen.findByText('Stock received')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Receive TRF-0009' })).not.toBeInTheDocument();
-  });
-
-  it('sends the rest back only with a reason', async () => {
-    api.createTransferAcknowledgement.mockImplementation(() => reply({} as never));
-    const { user } = renderScreen(<ReceiveInventoryPageClient />);
-    await user.click(await screen.findByRole('button', { name: 'Receive' }));
-    const panel = screen.getByRole('dialog', { name: 'Receive TRF-0009' });
-    const samosa = within(panel).getByText('Samosa').closest('li')!;
-
-    await user.clear(within(samosa).getByLabelText('Accepted'));
-    await user.type(within(samosa).getByLabelText('Accepted'), '18');
-    expect(within(samosa).getByText('Rejected').lastElementChild).toHaveTextContent('2');
-    await user.click(within(panel).getByRole('button', { name: 'Receive stock' }));
-    expect(within(samosa).getByRole('alert')).toHaveTextContent('Say why the rest is sent back.');
-    expect(api.createTransferAcknowledgement).not.toHaveBeenCalled();
-
-    await user.type(within(samosa).getByLabelText('Why Samosa is sent back'), 'Damaged');
-    await user.click(within(panel).getByRole('button', { name: 'Receive stock' }));
-
-    expect(api.createTransferAcknowledgement).toHaveBeenCalledWith(
-      expect.objectContaining({
-        items: expect.arrayContaining([
-          expect.objectContaining({
-            acceptedQty: 18,
-            rejectedQty: 2,
-            rejectionReason: 'Damaged',
-            transferLineId: 'l1',
-          }),
-        ]) as unknown,
-      }),
+    // Then straight to what came in (the user, 2026-12-24).
+    await waitFor(() =>
+      expect(api.listTransfers).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'ACKNOWLEDGED' }),
+      ),
+    );
+    expect(screen.getByRole('button', { name: 'Received' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
   });
 
-  it('will not accept more than was sent', async () => {
+  it('rejects the whole transfer, only with a reason', async () => {
+    api.createTransferAcknowledgement.mockImplementation(() => reply({} as never));
     const { user } = renderScreen(<ReceiveInventoryPageClient />);
     await user.click(await screen.findByRole('button', { name: 'Receive' }));
-    const paneer = screen.getByText('Paneer', { selector: 'p' }).closest('li')!;
+    const panel = within(screen.getByRole('dialog', { name: 'Receive TRF-0009' }));
 
-    await user.clear(within(paneer).getByLabelText('Accepted'));
-    await user.type(within(paneer).getByLabelText('Accepted'), '6');
-    await user.click(screen.getByRole('button', { name: 'Receive stock' }));
-
-    expect(within(paneer).getByRole('alert')).toHaveTextContent('Accept between 0 and 5.');
+    await user.click(panel.getByRole('button', { name: 'Reject all' }));
+    expect(panel.queryByRole('button', { name: 'Accept all' })).toBeNull();
+    await user.click(panel.getByRole('button', { name: 'Reject all and send back' }));
+    expect(panel.getByRole('alert')).toHaveTextContent('Say why it is sent back.');
     expect(api.createTransferAcknowledgement).not.toHaveBeenCalled();
+
+    await user.type(panel.getByLabelText(/Why is it all sent back/), 'Damaged');
+    await user.click(panel.getByRole('button', { name: 'Reject all and send back' }));
+
+    expect(api.createTransferAcknowledgement).toHaveBeenCalledWith({
+      items: [
+        expect.objectContaining({
+          acceptedQty: 0,
+          rejectedQty: 20,
+          rejectionReason: 'Damaged',
+          transferLineId: 'l1',
+        }),
+        expect.objectContaining({
+          acceptedQty: 0,
+          rejectedQty: 5,
+          rejectionReason: 'Damaged',
+          transferLineId: 'l2',
+        }),
+      ],
+      transferId: 't1',
+    });
+    expect(await screen.findByText('Stock rejected')).toBeInTheDocument();
+  });
+
+  it('receives another restaurant’s leftovers here, by those who may', async () => {
+    const leftovers = transfer({
+      destinationId: 'r1',
+      destinationType: 'RESTAURANT',
+      sourceId: 'r2',
+      sourceType: 'RESTAURANT',
+    });
+    api.listTransfers.mockImplementation(() => list([leftovers]));
+    const { unmount } = renderScreen(<ReceiveInventoryPageClient />);
+    await screen.findByText('TRF-0009');
+    expect(screen.queryByRole('button', { name: 'Receive' })).toBeNull();
+    unmount();
+
+    signedIn(['COUNTER_STOCK_RECEIVE', 'RESTAURANT_TRANSFER_RECEIVE']);
+    renderScreen(<ReceiveInventoryPageClient />);
+    expect(await screen.findByRole('button', { name: 'Receive' })).toBeInTheDocument();
   });
 
   it('shows why the stock was not received', async () => {
@@ -200,7 +223,7 @@ describe('receiving stock at the counter', () => {
     const { user } = renderScreen(<ReceiveInventoryPageClient />);
 
     await user.click(await screen.findByRole('button', { name: 'Receive' }));
-    await user.click(screen.getByRole('button', { name: 'Receive stock' }));
+    await user.click(screen.getByRole('button', { name: 'Accept all' }));
 
     expect(await screen.findByText('Already received.')).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Receive TRF-0009' })).toBeInTheDocument();

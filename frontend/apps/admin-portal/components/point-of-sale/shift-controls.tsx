@@ -13,7 +13,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { useToast } from '@/components/toast-provider';
 import { Input, Label, Panel } from '@/components/ui';
@@ -56,11 +56,15 @@ export function cashDifference(shift: Pick<PosShift, 'countedCash' | 'expectedCa
 }
 
 /** "12.50" → 12.5; anything that is not a sum of money → null. */
-function cashValue(text: string): number | null {
+export function cashValue(text: string): number | null {
   const trimmed = text.trim();
 
   return /^\d{1,8}(\.\d{1,2})?$/.test(trimmed) ? Number(trimmed) : null;
 }
+
+// Counters whose shift was ended in this browser tab: they don't open again by themselves, or a
+// shift could never be ended at the till.
+const endedHere = new Set<string>();
 
 function useRefreshShift() {
   const queryClient = useQueryClient();
@@ -116,8 +120,14 @@ function HandoverCard({ shift }: Readonly<{ shift: PosShift }>) {
 /**
  * Shown on the till while no shift is open at the counter: billing needs one. It opens with the
  * cash in the till, taking on a handover when the last cashier passed theirs on.
+ *
+ * With `autoOpen` (the till) it opens by itself with ₹0 (the user, 2026-12-23),
+ * except where there is something to see first: a handover, a shift open elsewhere, a closed day.
  */
-export function ShiftStartPanel({ counter }: Readonly<{ counter: PosCounter }>) {
+export function ShiftStartPanel({
+  autoOpen = false,
+  counter,
+}: Readonly<{ autoOpen?: boolean; counter: PosCounter }>) {
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
   const refresh = useRefreshShift();
@@ -129,7 +139,7 @@ export function ShiftStartPanel({ counter }: Readonly<{ counter: PosCounter }>) 
   );
   const openingCash = cashValue(cash);
   const openMutation = useMutation({
-    mutationFn: () => organizationApi.openPosShift(counter.id, openingCash ?? 0),
+    mutationFn: (amount: number) => organizationApi.openPosShift(counter.id, amount),
     onError(error) {
       showToast({
         description: getApiErrorMessage(error),
@@ -144,6 +154,29 @@ export function ShiftStartPanel({ counter }: Readonly<{ counter: PosCounter }>) 
       showToast({ title: 'Shift opened. You can bill now.', variant: 'success' });
     },
   });
+  const opensItself =
+    autoOpen &&
+    hasPermission('POS_SHIFT_MANAGE') &&
+    !handover &&
+    !elsewhere &&
+    !dayClosed &&
+    !endedHere.has(counter.id);
+  const tried = useRef(false);
+  useEffect(() => {
+    if (!opensItself || tried.current) return;
+    tried.current = true;
+    openMutation.mutate(0);
+  }, [openMutation, opensItself]);
+
+  // Refused: the form below, to see why and try again.
+  if (opensItself && !openMutation.isError) {
+    return (
+      <Panel className="flex items-center gap-2 p-4 text-sm text-ds-muted" role="status">
+        <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+        Opening your shift…
+      </Panel>
+    );
+  }
 
   return (
     <Panel aria-label="Open a shift" className="p-4 sm:p-5" role="region">
@@ -168,7 +201,7 @@ export function ShiftStartPanel({ counter }: Readonly<{ counter: PosCounter }>) 
             className="flex w-full flex-col gap-3 lg:w-[360px]"
             onSubmit={(event) => {
               event.preventDefault();
-              if (openingCash !== null && !elsewhere) openMutation.mutate();
+              if (openingCash !== null && !elsewhere) openMutation.mutate(openingCash);
             }}
           >
             {elsewhere ? <ShiftElsewhereCard elsewhere={elsewhere} /> : null}
@@ -237,6 +270,7 @@ export function ShiftChip({ counter }: Readonly<{ counter: PosCounter }>) {
     // nothing on the server, so then the till refreshes at once rather than bill a closed shift.
     // (`isOpen` is current here: React Query hands a pending mutation each render's options.)
     onSuccess(response) {
+      endedHere.add(counter.id);
       if (isOpen) {
         setEnded(response.data);
         return;
@@ -273,18 +307,18 @@ export function ShiftChip({ counter }: Readonly<{ counter: PosCounter }>) {
   return (
     <>
       <button
-        className="inline-flex h-10 items-center gap-2 rounded-control-lg border border-ds-border bg-ds-surface px-3 text-sm font-semibold text-ds-text hover:bg-ds-subtle disabled:cursor-default disabled:hover:bg-ds-surface"
+        className="inline-flex h-9 items-center gap-2 rounded-control border border-white/20 bg-white/10 px-3 text-[13px] font-semibold text-white transition-colors duration-150 hover:bg-white/20 disabled:cursor-default disabled:hover:bg-white/10 pointer-coarse:h-11"
         disabled={!mayEnd}
         onClick={() => setIsOpen(true)}
         title={mayEnd ? 'End this shift' : undefined}
         type="button"
       >
-        <span aria-hidden className="h-2 w-2 rounded-full bg-ds-status-ok-fg" />
+        <span aria-hidden className="h-2 w-2 rounded-full bg-emerald-400" />
         <span className="max-w-[180px] truncate">
           {shift.name ? `${shift.name} · ` : ''}
           {shift.openedByName ?? 'Shift'} · since {timeOf(shift.openedAt)}
         </span>
-        {mayEnd ? <span className="text-ds-link">End shift</span> : null}
+        {mayEnd ? <span className="border-l border-white/25 pl-2">End shift</span> : null}
       </button>
       <Modal
         description={`Opened by ${shift.openedByName ?? '—'} at ${timeOf(shift.openedAt)} with ${formatMoney(shift.openingCash)}`}

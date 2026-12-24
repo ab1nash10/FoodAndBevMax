@@ -230,6 +230,20 @@ export const navigationGroups: NavGroup[] = [
   {
     icon: Receipt,
     items: [
+      // The module's tile screen (the user, 2026-12-23, as on the old app).
+      {
+        href: '/pos',
+        icon: LayoutGrid,
+        label: 'Home',
+        permissions: [
+          'POS_ORDER_CREATE',
+          'ORDER_VIEW',
+          'POS_ORDER_HISTORY',
+          'POS_ORDER_VIEW',
+          'COUNTER_STOCK_VIEW',
+          'COUNTER_STOCK_RECEIVE',
+        ],
+      },
       {
         href: '/pos/billing',
         icon: Receipt,
@@ -624,7 +638,25 @@ const allPages = navigationGroups.flatMap((group) =>
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const noParams: SearchParamsLike = { get: () => null };
 
-function canOpen(permissions: string[] | undefined, hasPermission: HasPermission): boolean {
+// ponytail: the seeded desk roles by name; a custom role beside POS Operator is held to the till too.
+const deskRoles = ['Super Admin', 'Store Supervisor', 'Kitchen Supervisor', 'Auditor'].map(
+  (name) => `role:${name}`,
+);
+
+/**
+ * Whether the user may open a page. A login that only operates a till sees the POS screens and no
+ * other module (the user, 2026-12-24), though the till needs permissions other modules share.
+ */
+export function canOpen(
+  { href, permissions }: { href: string; permissions?: string[] },
+  hasPermission: HasPermission,
+): boolean {
+  const tillOnly = hasPermission('role:POS Operator') && !hasPermission(deskRoles);
+
+  if (tillOnly && href !== '/pos' && !href.startsWith('/pos/')) {
+    return false;
+  }
+
   return !permissions || permissions.length === 0 || hasPermission(permissions);
 }
 
@@ -638,7 +670,7 @@ export function findSubRoute(pattern: string): SubRoute | undefined {
 
 /** Sidebar pages the user may open, in sidebar order, with their group. */
 export function getPermittedPages(hasPermission: HasPermission) {
-  return allPages.filter((page) => !page.hidden && canOpen(page.permissions, hasPermission));
+  return allPages.filter((page) => !page.hidden && canOpen(page, hasPermission));
 }
 
 /**
@@ -706,12 +738,14 @@ export function canOpenPath(href: string, hasPermission: HasPermission): boolean
   const page = findPage(path);
 
   if (page) {
-    return canOpen(page.permissions, hasPermission);
+    return canOpen(page, hasPermission);
   }
 
   const route = subRoutes.find((candidate) => matchPattern(candidate.pattern, path));
 
-  return route ? canOpen(route.permissions, hasPermission) : false;
+  return route
+    ? canOpen({ href: route.pattern, permissions: route.permissions }, hasPermission)
+    : false;
 }
 
 /**
@@ -788,7 +822,7 @@ function matchPattern(pattern: string, pathname: string): { id?: string } | null
 }
 
 function pageCrumb(page: (typeof allPages)[number], hasPermission: HasPermission): Crumb {
-  return canOpen(page.permissions, hasPermission)
+  return canOpen(page, hasPermission)
     ? { href: page.href, label: page.label }
     : { label: page.label };
 }
@@ -810,7 +844,7 @@ function recordCrumb(
     return { label: '', loading: true };
   }
 
-  if (!canOpen(page.permissions, hasPermission)) {
+  if (!canOpen(page, hasPermission)) {
     return { label };
   }
 

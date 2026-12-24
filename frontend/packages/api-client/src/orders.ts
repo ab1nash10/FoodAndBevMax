@@ -159,8 +159,6 @@ export interface PosCounter {
     legalName: string | null;
     restaurantCode: string;
     restaurantName: string;
-    /** Whether the restaurant gives staff discount at all. */
-    staffDiscountApplicable: boolean;
     /** Where UPI payments go: the till and the bill show a QR for it. */
     upiId: string | null;
   };
@@ -208,6 +206,8 @@ export interface PosOwnShift {
   counterName: string;
   /** Whether a till reaches that counter; if none does, only an admin can end the shift. */
   hasTill: boolean;
+  /** The shift's. */
+  id: string;
   openedAt: string;
   restaurantName: string;
 }
@@ -292,6 +292,11 @@ export interface PosBillInput {
   /** The till's own id for this bill, made once per bill: a retry returns the same bill. */
   clientOrderId: string;
   complimentaryReason?: string;
+  /** Whom a complimentary meal is for (the old app, 2026-12-23). */
+  complimentaryFor?: 'CUSTOMER' | 'STAFF';
+  /** The approver picked, and the token their code gave (POST /pos/complimentary-approvers/verify). */
+  approverId?: string;
+  approverToken?: string;
   counterId: string;
   customerMobile?: string;
   /** Who paid (optional); sent to Razorpay with an online payment, kept on the bill. */
@@ -608,6 +613,7 @@ export interface PosStockSummary {
 
 /** Who an Employee ID entered at the till belongs to, and the staff discount they get there. */
 export interface PosEmployee {
+  department: string | null;
   /** The Employee Discount rule that applies now; null when none does. */
   discountName: string | null;
   /** 0 when the restaurant gives none, the employee is not eligible, or no rule applies now. */
@@ -660,18 +666,6 @@ export interface EmployeeDiscountListQuery extends ListQuery {
   restaurantId?: string;
 }
 
-export interface StaffDiscountSettings {
-  rates: Array<{ discountPercent: number; employmentType: EmploymentType }>;
-  restaurantId: string;
-  restaurantName: string;
-  staffDiscountApplicable: boolean;
-}
-
-export interface StaffDiscountInput {
-  rates: Array<{ discountPercent: number; employmentType: EmploymentType }>;
-  staffDiscountApplicable: boolean;
-}
-
 /** What the self-service kiosk sells right now, at the counter price. */
 export interface KioskMenu {
   items: KioskMenuItem[];
@@ -681,8 +675,6 @@ export interface KioskMenu {
   /** How the guest can pay at the kiosk: UPI (a QR for the amount) and/or the counter's card machine. */
   payWith: Array<'CARD' | 'UPI'>;
   restaurantName: string;
-  /** Whether staff get a discount here. */
-  staffDiscount: boolean;
 }
 
 export interface KioskPaidOrderInput {
@@ -839,8 +831,6 @@ export interface QrMenu {
   restaurantName: string;
   /** In Room Dining: it delivers to rooms. Without it, pickup at the counter only. */
   roomDelivery: boolean;
-  /** Whether staff get a discount here (Employee ID + OTP). */
-  staffDiscount: boolean;
 }
 
 /**

@@ -355,7 +355,8 @@ export interface TransferInput {
 export interface TransferListQuery extends ListQuery {
   /** Adds meta.statusCounts: every status tab's count in the same request. */
   statusCounts?: boolean;
-  destinationId?: string;
+  /** One place, or several (a counter and its restaurant). */
+  destinationId?: string | string[];
   /** One type, or several (sent as RESTAURANT,COUNTER). */
   destinationType?: InventoryLocationType | InventoryLocationType[];
   fromDate?: string;

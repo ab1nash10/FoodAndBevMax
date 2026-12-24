@@ -1,19 +1,16 @@
-import type { OnlinePaymentProvider, PaymentMode } from '@aahar/api-client';
+import type { PaymentMode } from '@aahar/api-client';
 
 /**
- * Who takes a bill's payment before the bill is made, or null when the cashier just records it:
- * a card on the counter's Pine Labs machine (the only way a counter with one takes cards; the
- * server refuses a typed card there), or UPI through the online provider picked.
+ * Who takes a bill's payment before the bill is made, or null when the cashier records it: UPI
+ * and card go to the counter's Pine Labs machine (the user, 2026-12-24). Cash, and "Other" (paid
+ * elsewhere, its transaction ID typed in), need none.
  */
 export function onlineProvider(bill: {
   cardMachine: boolean;
   isComplimentary: boolean;
   paymentMode: PaymentMode;
-  upiVia: 'OWN' | OnlinePaymentProvider;
-}): OnlinePaymentProvider | null {
-  if (bill.isComplimentary) return null;
-  if (bill.paymentMode === 'CARD') return bill.cardMachine ? 'PINELABS' : null;
-  if (bill.paymentMode === 'UPI' && bill.upiVia !== 'OWN') return bill.upiVia;
+}): 'PINELABS' | null {
+  const onMachine = bill.paymentMode === 'CARD' || bill.paymentMode === 'UPI';
 
-  return null;
+  return !bill.isComplimentary && onMachine && bill.cardMachine ? 'PINELABS' : null;
 }

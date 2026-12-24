@@ -109,6 +109,19 @@ export interface PaymentMachine {
   updatedAt: string;
 }
 
+/** One thing sent to a payment machine: a payment, or a send Pine Labs refused. */
+export interface PaymentMachineLog {
+  amount: number;
+  at: string;
+  billNumber: string | null;
+  /** Pine Labs' reason, for a refused send. */
+  error: string | null;
+  mode: string | null;
+  /** Pine Labs' transaction number (PTRN). */
+  reference: string | null;
+  status: 'CANCELLED' | 'EXPIRED' | 'PAID' | 'PENDING' | 'REFUSED';
+}
+
 export interface PaymentMachineInput {
   hospitalId: string;
   isActive?: boolean;

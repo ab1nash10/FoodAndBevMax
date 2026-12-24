@@ -72,6 +72,7 @@ import { newClientId } from '@/lib/client-id';
 import { paymentCheckEvery } from '@/lib/payment-checks';
 import { loadRazorpay, openRazorpayCheckout } from '@/lib/razorpay-checkout';
 import { cn } from '@/lib/utils';
+import { ClearSearchButton } from '@/components/clear-search-button';
 
 const rupees = new Intl.NumberFormat('en-IN', {
   currency: 'INR',
@@ -517,6 +518,7 @@ export function MenuStep({
   table?: string;
 }>) {
   const [search, setSearch] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
   const [only, setOnly] = useState<FoodType[]>([]);
   const [seen, setSeen] = useState('');
   const tabBar = useRef<HTMLElement>(null);
@@ -598,7 +600,16 @@ export function MenuStep({
             className="min-w-0 flex-1 bg-transparent text-base text-ds-text outline-hidden placeholder:text-ds-muted"
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Search dishes"
+            ref={searchRef}
             type="search"
+            value={search}
+          />
+          <ClearSearchButton
+            className="-mr-1.5 h-9 w-9"
+            onClear={() => {
+              setSearch('');
+              searchRef.current?.focus();
+            }}
             value={search}
           />
         </label>

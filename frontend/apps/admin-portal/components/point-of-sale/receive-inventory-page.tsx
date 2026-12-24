@@ -16,9 +16,11 @@ import {
   formatDateTime,
   NoCounter,
   usePosCounter,
+  useWaitingTransfers,
 } from '@/components/point-of-sale/shared';
 import { useToast } from '@/components/toast-provider';
-import { Input, Panel } from '@/components/ui';
+import { Panel } from '@/components/ui';
+import { Textarea } from '@/components/organization/shared/form-controls';
 import { Modal, SegmentedControl } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { invalidateTransferQueries } from '@/lib/query-invalidation';
@@ -29,13 +31,17 @@ import { useListLimit } from '@/lib/list-limit';
 
 type ReceiveView = 'ACKNOWLEDGED' | 'PENDING_ACKNOWLEDGEMENT';
 
-/** Transfers sent to this counter: the ones waiting to be checked in, and those already in. */
+/**
+ * Transfers sent to this counter, and leftovers sent to its restaurant: the ones waiting to be
+ * checked in, and those already in. The only place stock is acknowledged (the user, 2026-12-23).
+ */
 export function ReceiveInventoryPageClient() {
   const { currentUser, hasPermission, roles } = useAuth();
   // Stock distributed to an operator is theirs alone to receive; a Super Admin sees it all.
   const forReceiverId = roles.includes('Super Admin') ? undefined : currentUser?.id;
   const locationName = useLocationNames(hasPermission);
   const { counter, counters, query: countersQuery, setCounterId } = usePosCounter();
+  const { waitingAt } = useWaitingTransfers();
   const [view, setView] = useUrlParam<ReceiveView>('view', 'PENDING_ACKNOWLEDGEMENT', [
     'ACKNOWLEDGED',
     'PENDING_ACKNOWLEDGEMENT',
@@ -44,7 +50,11 @@ export function ReceiveInventoryPageClient() {
   const [limit, setLimit] = useListLimit(setPage);
   const [receiving, setReceiving] = useState<Transfer | null>(null);
   const [viewing, setViewing] = useState<Transfer | null>(null);
-  const canReceive = hasPermission(['COUNTER_STOCK_RECEIVE', 'TRANSFER_ACKNOWLEDGE']);
+  // As the server: a cashier receives at the counter, restaurant staff another one's leftovers.
+  const canReceive = (transfer: Transfer) =>
+    hasPermission('TRANSFER_ACKNOWLEDGE') ||
+    (transfer.destinationType === 'COUNTER' && hasPermission('COUNTER_STOCK_RECEIVE')) ||
+    (transfer.sourceType === 'RESTAURANT' && hasPermission('RESTAURANT_TRANSFER_RECEIVE'));
   const counterId = counter?.id;
 
   const transfersQuery = useQuery({
@@ -52,8 +62,8 @@ export function ReceiveInventoryPageClient() {
     queryFn: async () =>
       (
         await organizationApi.listTransfers({
-          destinationId: counterId,
-          destinationType: 'COUNTER',
+          destinationId: [counter!.id, counter!.restaurantId],
+          destinationType: ['COUNTER', 'RESTAURANT'],
           forReceiverId,
           limit,
           page,
@@ -78,10 +88,11 @@ export function ReceiveInventoryPageClient() {
               setCounterId(id);
               setPage(1);
             }}
+            waitingAt={waitingAt}
           />
         }
         count={transfersQuery.data?.meta.total}
-        description="Check in stock sent to this counter. Accepted quantities become counter stock; the rest goes back."
+        description="Check in stock sent to this counter. Accept all of a transfer, or reject all of it and it goes back."
         title="Receive inventory"
       />
       {counter ? (
@@ -102,15 +113,15 @@ export function ReceiveInventoryPageClient() {
             <RefreshButton onClick={() => void transfersQuery.refetch()} />
           </ListToolbar>
           <div className="overflow-x-auto">
-            <table className={cn(tableStyles.table, 'phone-cards min-w-200 table-fixed')}>
+            <table className={cn(tableStyles.table, 'phone-cards sm:min-w-[1000px] table-fixed')}>
               <thead className={tableStyles.head}>
                 <tr>
-                  <th className={cn(tableStyles.th, 'w-[16%]')}>Reference no</th>
-                  <th className={cn(tableStyles.th, 'w-[16%]')}>From</th>
-                  <th className={cn(tableStyles.th, 'w-[22%]')}>Status</th>
-                  <th className={cn(tableStyles.th, 'w-[14%]')}>Distributed by</th>
+                  <th className={cn(tableStyles.th, 'w-[14%]')}>Reference no</th>
+                  <th className={cn(tableStyles.th, 'w-[14%]')}>From</th>
+                  <th className={cn(tableStyles.th, 'w-[20%]')}>Status</th>
+                  <th className={cn(tableStyles.th, 'w-[12%]')}>Distributed by</th>
                   <th className={cn(tableStyles.th, 'w-[14%]')}>Distributed at</th>
-                  <th className={cn(tableStyles.th, 'w-[18%]')} />
+                  <th className={cn(tableStyles.th, 'w-[26%]')} />
                 </tr>
               </thead>
               <tbody>
@@ -161,7 +172,7 @@ export function ReceiveInventoryPageClient() {
                           >
                             View items
                           </Button>
-                          {transfer.status === 'PENDING_ACKNOWLEDGEMENT' && canReceive ? (
+                          {transfer.status === 'PENDING_ACKNOWLEDGEMENT' && canReceive(transfer) ? (
                             <Button onClick={() => setReceiving(transfer)} type="button">
                               Receive
                             </Button>
@@ -205,7 +216,15 @@ export function ReceiveInventoryPageClient() {
       ) : (
         <NoCounter isLoading={countersQuery.isLoading} />
       )}
-      <ReceivePanel onClose={() => setReceiving(null)} transfer={receiving} />
+      <ReceivePanel
+        onClose={() => setReceiving(null)}
+        // Accepted: straight to what came in (the user, 2026-12-24).
+        onReceived={() => {
+          setView('ACKNOWLEDGED');
+          setPage(1);
+        }}
+        transfer={receiving}
+      />
       <ItemsPanel onClose={() => setViewing(null)} transfer={viewing} />
     </section>
   );
@@ -279,107 +298,120 @@ function ItemsPanel({
   );
 }
 
-/** Line by line: how much arrived in good order; the rest goes back with a reason. */
+/** What was sent, to accept whole or reject whole with a reason; nothing in between. */
 function ReceivePanel({
   onClose,
+  onReceived,
   transfer,
-}: Readonly<{ onClose: () => void; transfer: Transfer | null }>) {
+}: Readonly<{ onClose: () => void; onReceived: () => void; transfer: Transfer | null }>) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  // Typed values by line id; a line not typed in yet is accepted in full.
-  const [accepted, setAccepted] = useState<Record<string, string>>({});
-  const [reasons, setReasons] = useState<Record<string, string>>({});
-  const [triedSubmit, setTriedSubmit] = useState(false);
+  const [isRejecting, setIsRejecting] = useState(false);
+  const [reason, setReason] = useState('');
+  const [triedReject, setTriedReject] = useState(false);
   const [openFor, setOpenFor] = useState<string | null>(null);
 
-  // Start fresh for each transfer opened.
-  if (transfer && openFor !== transfer.id) {
-    setOpenFor(transfer.id);
-    setAccepted({});
-    setReasons({});
-    setTriedSubmit(false);
+  // Start fresh each time a transfer is opened.
+  if (openFor !== (transfer?.id ?? null)) {
+    setOpenFor(transfer?.id ?? null);
+    setIsRejecting(false);
+    setReason('');
+    setTriedReject(false);
   }
 
-  const rows = (transfer?.lines ?? []).map((line) => {
-    const raw = accepted[line.id] ?? String(line.sentQty);
-    const value = Number(raw);
-    const isValid = raw.trim() !== '' && value >= 0 && value <= line.sentQty + 0.0005;
-    const acceptedQty = isValid ? Math.min(value, line.sentQty) : 0;
-    const rejectedQty = Number((line.sentQty - acceptedQty).toFixed(3));
-    const reason = (reasons[line.id] ?? '').trim();
-
-    return {
-      acceptedQty,
-      error: !isValid
-        ? `Accept between 0 and ${formatQuantity(line.sentQty)}.`
-        : rejectedQty > 0 && !reason
-          ? 'Say why the rest is sent back.'
-          : null,
-      isValid,
-      line,
-      raw,
-      reason,
-      rejectedQty,
-    };
-  });
-
   const receive = useMutation({
-    mutationFn: () =>
+    mutationFn: ({ accept }: { accept: boolean }) =>
       organizationApi.createTransferAcknowledgement({
-        items: rows.map((row) => ({
-          acceptedQty: row.acceptedQty,
-          batchNumber: row.line.batchNumber ?? undefined,
-          expiryDate: row.line.expiryDate ?? undefined,
-          itemId: row.line.itemId,
-          rejectedQty: row.rejectedQty,
-          rejectionReason: row.rejectedQty > 0 ? row.reason : undefined,
-          sentQty: row.line.sentQty,
-          transferLineId: row.line.id,
+        items: transfer!.lines.map((line) => ({
+          acceptedQty: accept ? line.sentQty : 0,
+          batchNumber: line.batchNumber ?? undefined,
+          expiryDate: line.expiryDate ?? undefined,
+          itemId: line.itemId,
+          rejectedQty: accept ? 0 : line.sentQty,
+          rejectionReason: accept ? undefined : reason.trim(),
+          sentQty: line.sentQty,
+          transferLineId: line.id,
         })),
         transferId: transfer!.id,
       }),
-    onError: (error) =>
+    onError: (error, { accept }) =>
       showToast({
         description: getApiErrorMessage(error),
-        title: 'Stock was not received',
+        title: accept ? 'Stock was not received' : 'Stock was not rejected',
         variant: 'error',
       }),
-    onSuccess: () => {
+    onSuccess: (_response, { accept }) => {
       invalidateTransferQueries(queryClient);
       showToast({
-        description: `${transfer!.transferNumber} is now counter stock.`,
+        description: accept
+          ? `${transfer!.transferNumber} is now in stock.`
+          : `All of ${transfer!.transferNumber} went back to where it came from.`,
         recordId: transfer!.id,
-        title: 'Stock received',
+        title: accept ? 'Stock received' : 'Stock rejected',
         variant: 'success',
       });
+      if (accept) onReceived();
       onClose();
     },
   });
 
-  function submit() {
-    setTriedSubmit(true);
-
-    if (rows.every((row) => !row.error)) {
-      receive.mutate();
-    }
+  function reject() {
+    setTriedReject(true);
+    if (reason.trim()) receive.mutate({ accept: false });
   }
+
+  const spinner = <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />;
 
   return (
     <Modal
       description={transfer ? `Sent ${formatDateTime(transfer.transferDate)}` : undefined}
       footer={
         <div className="flex flex-wrap gap-3">
-          <Button disabled={receive.isPending} onClick={submit} type="button">
-            {receive.isPending ? (
-              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
-            ) : (
-              <PackageCheck aria-hidden="true" className="h-4 w-4" />
-            )}
-            Receive stock
-          </Button>
-          <Button onClick={onClose} type="button" variant="outline">
-            Cancel
-          </Button>
+          {isRejecting ? (
+            <>
+              <Button
+                className="bg-[#d92d20] text-white shadow-none hover:bg-[#b42318]"
+                disabled={receive.isPending}
+                onClick={reject}
+                type="button"
+              >
+                {receive.isPending ? spinner : null}
+                Reject all and send back
+              </Button>
+              <Button
+                disabled={receive.isPending}
+                onClick={() => setIsRejecting(false)}
+                type="button"
+                variant="outline"
+              >
+                Back
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                disabled={receive.isPending}
+                onClick={() => receive.mutate({ accept: true })}
+                type="button"
+              >
+                {receive.isPending ? (
+                  spinner
+                ) : (
+                  <PackageCheck aria-hidden="true" className="h-4 w-4" />
+                )}
+                Accept all
+              </Button>
+              <Button
+                className="text-ds-status-bad-fg hover:text-ds-status-bad-fg"
+                disabled={receive.isPending}
+                onClick={() => setIsRejecting(true)}
+                type="button"
+                variant="outline"
+              >
+                Reject all
+              </Button>
+            </>
+          )}
         </div>
       }
       onClose={onClose}
@@ -388,74 +420,48 @@ function ReceivePanel({
       title={transfer ? `Receive ${transfer.transferNumber}` : 'Receive'}
     >
       <ul className="divide-y divide-ds-divider">
-        {rows.map((row) => (
-          <li className="space-y-2.5 py-3.5" key={row.line.id}>
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-ds-text">
-                  {row.line.item.itemName}
-                </p>
-                <p className="truncate text-xs text-ds-muted">
-                  <span className="font-mono">
-                    {row.line.batchNumber ?? row.line.item.itemCode}
-                  </span>
-                  {row.line.expiryDate ? ` · exp ${formatDateOnly(row.line.expiryDate)}` : null}
-                </p>
-              </div>
-              <span className="shrink-0 text-right text-xs text-ds-muted">
-                Sent
-                <span className="block font-mono text-sm font-semibold text-ds-text">
-                  {formatQuantity(row.line.sentQty)}
-                </span>
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1 text-xs font-semibold text-ds-text-2">
-                Accepted
-                <Input
-                  aria-invalid={triedSubmit && !row.isValid ? true : undefined}
-                  inputMode="decimal"
-                  max={row.line.sentQty}
-                  min={0}
-                  onChange={(event) =>
-                    setAccepted((current) => ({ ...current, [row.line.id]: event.target.value }))
-                  }
-                  step="any"
-                  type="number"
-                  value={row.raw}
-                />
-              </label>
-              <span className="flex flex-col gap-1 text-xs font-semibold text-ds-text-2">
-                Rejected
-                <span
-                  className={cn(
-                    'flex h-control items-center font-mono text-sm',
-                    row.rejectedQty > 0 ? 'font-semibold text-ds-status-bad-fg' : 'text-ds-muted',
-                  )}
-                >
-                  {formatQuantity(row.rejectedQty)}
-                </span>
-              </span>
-            </div>
-            {row.rejectedQty > 0 ? (
-              <Input
-                aria-label={`Why ${row.line.item.itemName} is sent back`}
-                maxLength={200}
-                onChange={(event) =>
-                  setReasons((current) => ({ ...current, [row.line.id]: event.target.value }))
-                }
-                placeholder="Why is the rest sent back? e.g. Damaged in transit"
-                value={reasons[row.line.id] ?? ''}
-              />
-            ) : null}
-            {triedSubmit && row.error ? (
-              <p className="text-xs font-semibold text-ds-status-bad-fg" role="alert">
-                {row.error}
+        {(transfer?.lines ?? []).map((line) => (
+          <li className="flex items-start justify-between gap-3 py-3.5" key={line.id}>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-ds-text">{line.item.itemName}</p>
+              <p className="truncate text-xs text-ds-muted">
+                <span className="font-mono">{line.batchNumber ?? line.item.itemCode}</span>
+                {line.expiryDate ? ` · exp ${formatDateOnly(line.expiryDate)}` : null}
               </p>
-            ) : null}
+            </div>
+            <span className="shrink-0 text-right text-xs text-ds-muted">
+              Sent
+              <span className="block font-mono text-sm font-semibold text-ds-text">
+                {formatQuantity(line.sentQty)}
+              </span>
+            </span>
           </li>
         ))}
       </ul>
+      {isRejecting ? (
+        <label className="mt-3 flex flex-col gap-1.5 text-xs font-semibold text-ds-text-2">
+          Why is it all sent back?
+          <Textarea
+            aria-describedby={triedReject && !reason.trim() ? 'reject-reason-error' : undefined}
+            aria-invalid={triedReject && !reason.trim() ? true : undefined}
+            autoFocus
+            className="min-h-20 font-normal"
+            maxLength={200}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="e.g. Damaged in transit"
+            value={reason}
+          />
+          {triedReject && !reason.trim() ? (
+            <span className="text-ds-status-bad-fg" id="reject-reason-error" role="alert">
+              Say why it is sent back.
+            </span>
+          ) : null}
+        </label>
+      ) : (
+        <p className="mt-3 text-xs text-ds-muted">
+          Something missing or damaged? Reject the whole transfer, and the sender sends it again.
+        </p>
+      )}
     </Modal>
   );
 }

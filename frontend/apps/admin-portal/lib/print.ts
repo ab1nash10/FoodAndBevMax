@@ -59,14 +59,16 @@ tr, .facts div, .kot-line, .kot-note { break-inside: avoid; }
 .grand td { padding: 5px 0 4px; border-top: 2px solid #000; border-bottom: 2px solid #000; font-size: 17px; font-weight: 800; }
 .footer { margin-top: 8px; font-size: 11px; text-align: center; }
 .fine { margin-top: 5px; font-size: 9.5px; line-height: 1.3; text-align: center; }
-.order-no { margin: 4px 0 6px; padding: 4px 0 6px; border: 2.5px solid #000; border-radius: 6px; text-align: center; }
-.order-no span { display: block; font-size: 12px; font-weight: 700; }
-.order-no strong { display: block; font-size: 44px; font-weight: 900; line-height: 1.05; letter-spacing: 0.02em; }
-.service { margin: 0 0 6px; padding: 3px 0; border: 2px solid #000; font-size: 18px; font-weight: 900; text-align: center; }
-.kot-line { display: flex; gap: 8px; padding: 4px 0; border-bottom: 1px dotted #000; font-size: 14px; font-weight: 700; }
-.kot-line .qty { flex: none; min-width: 12mm; font-size: 20px; font-weight: 900; line-height: 1; }
-.kot-line .note { display: block; margin-top: 1px; font-size: 12.5px; font-weight: 800; }
-.kot-note { margin-top: 6px; padding: 4px 6px; border: 2px solid #000; font-size: 13px; font-weight: 800; }
+/* The KOT: plain and left-aligned, the order number and the items bold. */
+.kot .pos { font-size: 14px; }
+.order-no { margin: 8px 0 12px; font-size: 19px; line-height: 1.5; }
+.order-no strong { display: block; font-size: 21px; font-weight: 800; }
+.kot .facts div { font-size: 13px; }
+.kot hr { border-top-style: solid; margin: 8px 0; }
+.service { margin: 0 0 8px; font-size: 16px; font-weight: 800; }
+.kot-line { padding: 3px 0; font-size: 15px; font-weight: 800; overflow-wrap: anywhere; }
+.kot-line .note { display: block; font-size: 13px; }
+.kot-note { margin-top: 8px; font-size: 14px; font-weight: 800; overflow-wrap: anywhere; }
 /*
  * A 58 mm roll: 48 mm of print, about 30 characters a line. Each invoice line takes two rows, as
  * 58 mm POS receipts print it: the item and quantity across, then HSN, rate and price beneath.
@@ -91,9 +93,12 @@ tr, .facts div, .kot-line, .kot-note { break-inside: avoid; }
   .invoice-lines th:not(:nth-child(2)) { padding-bottom: 3px; border-bottom: 1px solid #000; }
   .invoice-lines td:nth-child(4) { white-space: normal; overflow-wrap: anywhere; }
   .grand td { font-size: 15px; }
-  .order-no strong { font-size: 40px; }
-  .service { font-size: 16px; }
+  .order-no { font-size: 16px; }
+  .order-no strong { font-size: 19px; }
+  .kot .facts div { font-size: 11.5px; }
+  .service { font-size: 14px; }
   .kot-line { font-size: 13px; }
+  .kot-line .note, .kot-note { font-size: 12px; }
 }
 `;
 

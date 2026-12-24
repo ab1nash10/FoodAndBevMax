@@ -87,7 +87,6 @@ test('a bed QR orders to that bed: restaurants, menu, order, a last check, progr
       pickupCounter: 'Counter1',
       restaurantName: 'Room Service',
       roomDelivery: true,
-      staffDiscount: false,
     }),
   );
   let otpAsked: Record<string, unknown> | undefined;

@@ -79,7 +79,6 @@ const menu = (patch: Partial<QrMenu> = {}): QrMenu => ({
   pickupCounter: 'Counter 1',
   restaurantName: 'Cafe Max',
   roomDelivery: true,
-  staffDiscount: true,
   ...patch,
 });
 

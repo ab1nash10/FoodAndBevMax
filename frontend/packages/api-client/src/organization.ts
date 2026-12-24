@@ -112,6 +112,8 @@ export interface LocationOwned {
 
 export interface HospitalListQuery extends ListQuery {
   city?: string;
+  /** Every location, not just their own: a Super Admin ticking what a user reaches. */
+  forAccess?: boolean;
   onlinePaymentOption?: OnlinePaymentOption;
   state?: string;
 }

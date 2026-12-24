@@ -21,6 +21,7 @@ type Client = typeof ApiModule.organizationApi;
 // The API calls the screen makes, each a typed stand-in.
 const api = vi.hoisted(() => ({
   createPaymentMachine: vi.fn<Client['createPaymentMachine']>(),
+  getPaymentMachineLogs: vi.fn<Client['getPaymentMachineLogs']>(),
   listHospitals: vi.fn<Client['listHospitals']>(),
   listPaymentMachines: vi.fn<Client['listPaymentMachines']>(),
   listPosDevices: vi.fn<Client['listPosDevices']>(),
@@ -233,5 +234,43 @@ describe('the Payment machines tab', () => {
       expect(api.updatePaymentMachine).toHaveBeenCalledWith('m1', { isDefault: true }),
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('POS device is inactive');
+  });
+});
+
+describe('a machine’s logs (the user, 2026-12-23)', () => {
+  it('lists what was sent to it, a refused send with Pine Labs’ reason', async () => {
+    api.listPaymentMachines.mockImplementation(() => page([machine()]));
+    api.getPaymentMachineLogs.mockImplementation(() =>
+      reply([
+        {
+          amount: 105,
+          at: '2026-12-23T05:00:00Z',
+          billNumber: null,
+          error: 'ERROR (-15)',
+          mode: 'UPI',
+          reference: null,
+          status: 'REFUSED',
+        },
+        {
+          amount: 80,
+          at: '2026-12-22T05:00:00Z',
+          billNumber: 'PPG/000012',
+          error: null,
+          mode: 'CARD',
+          reference: '823486',
+          status: 'PAID',
+        },
+      ]),
+    );
+    const { user } = renderScreen(<PaymentMachinesTab />);
+
+    await user.click(await screen.findByRole('button', { name: 'Logs of Pine Labs 1' }));
+
+    const logs = within(await screen.findByRole('dialog'));
+    expect(await logs.findByText('ERROR (-15)')).toBeInTheDocument();
+    expect(logs.getByText('Refused')).toBeInTheDocument();
+    expect(logs.getByText(/PPG\/000012/)).toBeInTheDocument();
+    expect(logs.getByText(/823486/)).toBeInTheDocument();
+    expect(api.getPaymentMachineLogs).toHaveBeenCalledWith('m1');
   });
 });

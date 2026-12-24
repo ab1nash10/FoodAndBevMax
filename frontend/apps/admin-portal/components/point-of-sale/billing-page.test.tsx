@@ -6,7 +6,7 @@ import {
   type PosMenuItem,
   type PosShift,
 } from '@aahar/api-client';
-import { act, screen, within } from '@testing-library/react';
+import { screen, within, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signedIn } from '@/test/auth';
@@ -53,7 +53,9 @@ const api = vi.hoisted(() => ({
   openPosShift: vi.fn<Client['openPosShift']>(),
   posWhoAmI: vi.fn<Client['posWhoAmI']>(),
   sendStaffDiscountOtp: vi.fn<Client['sendStaffDiscountOtp']>(),
-  requestComplimentary: vi.fn<Client['requestComplimentary']>(),
+  listComplimentaryApprovers: vi.fn<Client['listComplimentaryApprovers']>(),
+  sendApproverOtp: vi.fn<Client['sendApproverOtp']>(),
+  verifyApproverOtp: vi.fn<Client['verifyApproverOtp']>(),
   startOnlinePayment: vi.fn<Client['startOnlinePayment']>(),
   verifyStaffDiscountOtp: vi.fn<Client['verifyStaffDiscountOtp']>(),
 }));
@@ -100,7 +102,6 @@ const counter = (patch: Partial<PosCounter> = {}): PosCounter => ({
     legalName: null,
     restaurantCode: 'R1',
     restaurantName: 'Cafe Max',
-    staffDiscountApplicable: true,
     upiId: null,
   },
   restaurantId: 'r1',
@@ -203,20 +204,18 @@ const paidOnline: OnlinePayment = {
   paidReference: 'pay_123',
   paymentMode: 'UPI',
   paymentUrl: 'https://rzp.io/l/abc',
-  provider: 'RAZORPAY',
+  provider: 'PINELABS',
   status: 'PAID',
 };
 
-/** Two sandwiches by UPI through Razorpay; the guest pays at once and the bill is sent. */
+/** Two sandwiches by UPI on the machine; the guest pays at once and the bill is sent. */
 async function payOnline(user: User) {
-  api.listOnlinePaymentProviders.mockImplementation(() => reply(['RAZORPAY']));
+  api.getCardMachine.mockImplementation(() => reply({ name: 'Till 1 card machine' }));
   api.startOnlinePayment.mockImplementation(() => reply({ ...paidOnline, status: 'PENDING' }));
   api.checkOnlinePayment.mockImplementation(() => reply(paidOnline));
   await addTwoSandwiches(user);
+  // Picking UPI sends it: no Complete order to press.
   await user.click(screen.getByRole('button', { name: 'UPI' }));
-  await vi.waitFor(() => expect(api.listOnlinePaymentProviders).toHaveBeenCalled());
-  await act(() => new Promise((done) => setTimeout(done, 20)));
-  await complete(user);
 }
 
 const priceChanged = new ApiClientError(
@@ -243,9 +242,32 @@ describe('the till before billing', () => {
     expect(await screen.findByText('This computer is no till.')).toBeInTheDocument();
   });
 
-  it('asks for a shift to be opened before billing, with the cash in the till', async () => {
+  it('opens the shift itself, with ₹0 in the till (the user, 2026-12-23)', async () => {
     api.listPosCounters.mockImplementation(() =>
       reply([counter({ shift: { dayClosed: false, handover: null, open: null } })]),
+    );
+    api.openPosShift.mockImplementation(() => reply(shift));
+    renderScreen(<BillingPageClient />);
+
+    await waitFor(() => expect(api.openPosShift).toHaveBeenCalledWith('counter-1', 0));
+    expect(api.openPosShift).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the shift itself on a till of two counters too, at the counter shown', async () => {
+    const closed = { dayClosed: false, handover: null, open: null };
+    api.listPosCounters.mockImplementation(() =>
+      reply([counter({ shift: closed }), counter({ id: 'counter-2', shift: closed })]),
+    );
+    api.openPosShift.mockImplementation(() => reply(shift));
+    renderScreen(<BillingPageClient />);
+
+    await waitFor(() => expect(api.openPosShift).toHaveBeenCalledTimes(1));
+    expect(api.openPosShift).toHaveBeenCalledWith(expect.stringMatching(/^counter-[12]$/), 0);
+  });
+
+  it('asks for the cash in the till where the day is closed, rather than open by itself', async () => {
+    api.listPosCounters.mockImplementation(() =>
+      reply([counter({ shift: { dayClosed: true, handover: null, open: null } })]),
     );
     api.openPosShift.mockImplementation(() => reply(shift));
     const { user } = renderScreen(<BillingPageClient />);
@@ -256,6 +278,7 @@ describe('the till before billing', () => {
     await user.click(screen.getByRole('button', { name: 'Open shift' }));
 
     expect(api.openPosShift).toHaveBeenCalledWith('counter-1', 500);
+    expect(api.openPosShift).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -332,6 +355,17 @@ describe('the till menu', () => {
     expect(screen.getByText('Veg Sandwich').closest('li')).not.toHaveTextContent(/\d+ left/);
   });
 
+  it('marks a discountable item’s card, and no other (the user, 2026-12-24)', async () => {
+    api.getPosMenu.mockImplementation(() =>
+      reply({ counter: counter(), items: [sandwich, { ...chai, isDiscountable: false }] }),
+    );
+    const { user } = renderScreen(<BillingPageClient />);
+    await user.click(await screen.findByRole('button', { name: 'All items (2)' }));
+
+    expect(screen.getByText('Veg Sandwich').closest('li')).toHaveTextContent('Discountable');
+    expect(screen.getByText('Masala Chai').closest('li')).not.toHaveTextContent('Discountable');
+  });
+
   it('hides a food type switched off', async () => {
     const { user } = renderScreen(<BillingPageClient />);
     await openAllItems(user);
@@ -352,6 +386,20 @@ describe('the till menu', () => {
     expect(
       within(screen.getByRole('list', { name: 'Items on the bill' })).getByText('1 × Masala Chai'),
     ).toBeInTheDocument();
+  });
+
+  it('clears the search in one click, back to the menu', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
+    const search = await screen.findByPlaceholderText('Search food items or code');
+
+    await user.type(search, 'coffee');
+    expect(await screen.findByText(/Results for/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+
+    expect(search).toHaveValue('');
+    expect(search).toHaveFocus();
+    expect(screen.queryByText(/Results for/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
   });
 
   it('says when a typed code matches nothing, or an item that cannot be sold', async () => {
@@ -646,7 +694,7 @@ describe('the bill', () => {
 
     expect(await screen.findByText(/was paid, but the bill now comes to/)).toBeInTheDocument();
     expect(screen.getByText(/already received/)).toHaveTextContent(
-      '₹210.00 already received through Razorpay (pay_123). Complete order bills it; the guest does not pay again.',
+      '₹210.00 already received through Pine Labs (pay_123). Complete order bills it; the guest does not pay again.',
     );
     await complete(user);
 
@@ -675,7 +723,7 @@ describe('the bill', () => {
     expect(screen.queryByText(/already received/)).not.toBeInTheDocument();
     const note = screen.getByText(/refund the guest/);
     expect(note).toHaveTextContent(
-      '₹210.00 paid through Razorpay (pay_123) was not billed: refund the guest.',
+      '₹210.00 paid through Pine Labs (pay_123) was not billed: refund the guest.',
     );
     await user.click(screen.getByRole('button', { name: 'Refunded' }));
     expect(screen.queryByText(/refund the guest/)).not.toBeInTheDocument();
@@ -691,7 +739,7 @@ describe('the bill', () => {
 
     const { user } = renderScreen(<BillingPageClient />);
     expect(await screen.findByText(/already received/)).toHaveTextContent(
-      '₹210.00 already received through Razorpay (pay_123).',
+      '₹210.00 already received through Pine Labs (pay_123).',
     );
     await addTwoSandwiches(user);
     await complete(user);
@@ -712,7 +760,7 @@ describe('the bill', () => {
     const { user } = renderScreen(<BillingPageClient />);
 
     expect(await screen.findByText(/waits for Ravi/)).toHaveTextContent(
-      '₹210.00 received through Razorpay (pay_123) waits for Ravi to sign in on this till and bill it.',
+      '₹210.00 received through Pine Labs (pay_123) waits for Ravi to sign in on this till and bill it.',
     );
     expect(screen.queryByRole('button', { name: 'Abandon payment' })).not.toBeInTheDocument();
     await addTwoSandwiches(user);
@@ -727,6 +775,7 @@ describe('the bill', () => {
   const staffEmployee = () =>
     api.lookupPosEmployee.mockImplementation(() =>
       reply({
+        department: null,
         discountName: null,
         discountPercent: 10,
         employeeCode: 'E100',
@@ -800,91 +849,58 @@ describe('the bill', () => {
     expect(api.createPosBill).not.toHaveBeenCalled();
   });
 
-  it('shows the restaurant’s own UPI QR for the total, with a reference to fill in', async () => {
-    api.listPosCounters.mockImplementation(() =>
-      reply([counter({ restaurant: { ...counter().restaurant, upiId: 'cafemax@upi' } })]),
-    );
-    const { user } = renderScreen(<BillingPageClient />);
-    await addTwoSandwiches(user);
-
-    await user.click(screen.getByRole('button', { name: 'UPI' }));
-
-    expect(await screen.findByAltText('UPI payment QR')).toBeInTheDocument();
-    expect(screen.getByText(/Customer scans to pay/)).toHaveTextContent(
-      'Customer scans to pay ₹210.00 to cafemax@upi.',
-    );
-    await user.type(screen.getByLabelText('Payment reference'), 'UTR123');
-    await complete(user);
-    expect(api.createPosBill).toHaveBeenCalledWith(
-      expect.objectContaining({ paymentMode: 'UPI', paymentReference: 'UTR123' }),
-    );
-  });
-
-  it('takes UPI through the location’s gateway before the bill is made', async () => {
-    api.listOnlinePaymentProviders.mockImplementation(() => reply(['RAZORPAY']));
+  it.each([
+    ['UPI', 'UPI'],
+    ['Card', undefined],
+  ])('sends %s to the Pine Labs machine as soon as it is picked', async (mode, sentAs) => {
+    api.getCardMachine.mockImplementation(() => reply({ name: 'Till 1 card machine' }));
     api.startOnlinePayment.mockReturnValue(new Promise(() => undefined));
     const { user } = renderScreen(<BillingPageClient />);
     await addTwoSandwiches(user);
 
-    await user.click(screen.getByRole('button', { name: 'UPI' }));
-    await vi.waitFor(() => expect(api.listOnlinePaymentProviders).toHaveBeenCalled());
-    await act(() => new Promise((done) => setTimeout(done, 20)));
-    await complete(user);
+    await user.click(screen.getByRole('button', { name: mode }));
 
     expect(await screen.findByRole('dialog', { name: 'Waiting for payment' })).toHaveTextContent(
-      'Getting a payment QR from Razorpay…',
+      'Sending the amount to the card machine…',
     );
-    expect(api.startOnlinePayment).toHaveBeenCalledWith({
-      channel: 'COUNTER',
-      counterId: 'counter-1',
-      customerMobile: undefined,
-      customerName: undefined,
-      employeeCode: undefined,
-      lines: [{ menuId: 'm1', note: undefined, quantity: 2 }],
-      provider: 'RAZORPAY',
-    });
+    expect(api.startOnlinePayment).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMode: sentAs, provider: 'PINELABS' }),
+    );
+    expect(screen.queryByLabelText(/reference/i)).not.toBeInTheDocument();
     expect(api.createPosBill).not.toHaveBeenCalled();
   });
 
-  it('takes UPI on the counter’s Pine Labs machine when picked, and bills it as UPI', async () => {
-    api.listOnlinePaymentProviders.mockImplementation(() => reply(['RAZORPAY']));
-    api.getCardMachine.mockImplementation(() => reply({ name: 'Till 1 card machine' }));
-    const onMachine: OnlinePayment = {
-      ...paidOnline,
-      machineReference: '1057032456',
-      paidReference: '633712345678',
-      paymentUrl: '',
-      provider: 'PINELABS',
-    };
-    api.startOnlinePayment.mockImplementation(() => reply({ ...onMachine, status: 'PENDING' }));
-    api.checkOnlinePayment.mockImplementation(() => reply(onMachine));
+  it('records UPI or card paid elsewhere under Other, only with its transaction ID', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
+    await addTwoSandwiches(user);
+
+    await user.click(screen.getByRole('button', { name: 'Other' }));
+    await complete(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose UPI or Card.');
+    const paidBy = within(screen.getByRole('group', { name: 'Paid by' }));
+    await user.click(paidBy.getByRole('button', { name: 'Card' }));
+    await complete(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter the transaction ID.');
+    expect(api.createPosBill).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Transaction ID'), 'TXN-9');
+    await complete(user);
+    expect(api.createPosBill).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMode: 'CARD', paymentReference: 'TXN-9' }),
+    );
+    expect(api.startOnlinePayment).not.toHaveBeenCalled();
+  });
+
+  it('points to Other where the counter has no card machine', async () => {
     const { user } = renderScreen(<BillingPageClient />);
     await addTwoSandwiches(user);
 
     await user.click(screen.getByRole('button', { name: 'UPI' }));
-    const via = await screen.findByRole('group', { name: 'Collect UPI via' });
-    // The location's gateway stays the first pick; the machine is one more.
-    expect(within(via).getByRole('button', { name: 'Razorpay' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await user.click(within(via).getByRole('button', { name: 'Pine Labs machine' }));
+    expect(await screen.findByText(/This counter has no Pine Labs machine/)).toBeInTheDocument();
     await complete(user);
 
-    await vi.waitFor(() =>
-      expect(api.startOnlinePayment).toHaveBeenCalledWith(
-        expect.objectContaining({ paymentMode: 'UPI', provider: 'PINELABS' }),
-      ),
-    );
-    await vi.waitFor(() =>
-      expect(api.createPosBill).toHaveBeenCalledWith(
-        expect.objectContaining({
-          onlinePaymentId: 'pay-1',
-          paymentMode: 'UPI',
-          paymentReference: '633712345678',
-        }),
-      ),
-    );
+    expect(api.createPosBill).not.toHaveBeenCalled();
+    expect(api.startOnlinePayment).not.toHaveBeenCalled();
   });
 });
 
@@ -1029,8 +1045,23 @@ describe('what the till offers by the cashier’s rights', () => {
     expect(api.getPosMenu).toHaveBeenLastCalledWith('counter-1', 'COUNTER');
   });
 
-  it('makes a complimentary bill only with a reason, and with no payment', async () => {
+  it('makes a complimentary bill for staff by Employee ID, with no payment (the old app, 2026-12-23)', async () => {
     signedIn([...tillAccess, 'POS_COMPLIMENTARY_APPROVE']);
+    api.lookupPosEmployee.mockImplementation(() =>
+      reply({
+        department: 'Information Technology',
+        discountName: null,
+        discountPercent: 0,
+        employeeCode: 'M030634',
+        employeeName: 'Sitam Singh',
+        employmentType: 'ON_ROLL',
+      }),
+    );
+    api.listComplimentaryApprovers.mockImplementation(() =>
+      reply([{ id: 'approver-1', name: 'Dr Mehta' }]),
+    );
+    api.sendApproverOtp.mockImplementation(() => reply({ otpId: 'otp-9', sentTo: '******4321' }));
+    api.verifyApproverOtp.mockImplementation(() => reply({ approverToken: 'approver-token' }));
     api.createPosBill.mockImplementation(() =>
       reply(savedBill({ isComplimentary: true, paymentMode: null })),
     );
@@ -1042,15 +1073,36 @@ describe('what the till offers by the cashier’s rights', () => {
       within(screen.getByText('Complimentary meal').parentElement!).getByRole('switch'),
     );
     expect(screen.queryByRole('group', { name: 'Payment mode' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'For staff' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    // Those who may approve pick an approver too (the user, 2026-12-24).
+    expect(screen.getByLabelText(/Select approver/)).toBeInTheDocument();
     await complete(user);
-    expect(screen.getByRole('alert')).toHaveTextContent('Say why the meal is complimentary.');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Enter the Employee ID of the staff member having the meal.',
+    );
 
-    await user.type(screen.getByLabelText(/Reason/), 'Duty doctor');
+    await user.type(screen.getByLabelText(/Employee ID/), 'M030634');
+    expect(await screen.findByText('Sitam Singh')).toBeInTheDocument();
+    expect(screen.getByText('Information Technology')).toBeInTheDocument();
+    // No code to the employee: only the approver gets one, as soon as they are picked.
+    await screen.findByRole('option', { name: 'Dr Mehta' });
+    await user.selectOptions(screen.getByLabelText(/Select approver/), 'approver-1');
+    await user.type(await screen.findByLabelText('Code from the approver'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText(/Approved by Dr Mehta/)).toBeInTheDocument();
+    expect(api.sendStaffDiscountOtp).not.toHaveBeenCalled();
     await complete(user);
 
     expect(api.createPosBill).toHaveBeenCalledWith(
       expect.objectContaining({
-        complimentaryReason: 'Duty doctor',
+        approverId: 'approver-1',
+        approverToken: 'approver-token',
+        complimentaryFor: 'STAFF',
+        complimentaryReason: 'Staff: Sitam Singh (M030634), Information Technology',
+        employeeCode: 'M030634',
         isComplimentary: true,
         paymentMode: undefined,
       }),
@@ -1081,24 +1133,15 @@ describe('the operator’s access ticks', () => {
     ).toBeInTheDocument();
   });
 
-  it('sends a complimentary meal for approval when the operator may add but not approve one', async () => {
+  it('bills a complimentary meal once the approver picked reads out the code sent to them', async () => {
     signedIn([...tillAccess, 'POS_COMPLIMENTARY_ADD']);
-    api.requestComplimentary.mockImplementation(() =>
-      reply({
-        channel: 'COUNTER',
-        createdAt: '2026-12-07T10:00:00Z',
-        decidedAt: null,
-        decidedBy: null,
-        id: 'cr-1',
-        items: [{ name: 'Veg Sandwich', quantity: 2 }],
-        orderId: null,
-        reason: 'Duty doctor',
-        rejectReason: null,
-        requestedBy: 'Asha',
-        restaurantName: 'Cafe Max',
-        roomNumber: null,
-        status: 'PENDING',
-      }),
+    api.listComplimentaryApprovers.mockImplementation(() =>
+      reply([{ id: 'approver-1', name: 'Dr Mehta' }]),
+    );
+    api.sendApproverOtp.mockImplementation(() => reply({ otpId: 'otp-9', sentTo: '******4321' }));
+    api.verifyApproverOtp.mockImplementation(() => reply({ approverToken: 'approver-token' }));
+    api.createPosBill.mockImplementation(() =>
+      reply(savedBill({ isComplimentary: true, paymentMode: null })),
     );
     const { user } = renderScreen(<BillingPageClient />);
     await addTwoSandwiches(user);
@@ -1106,15 +1149,37 @@ describe('the operator’s access ticks', () => {
     await user.click(
       within(screen.getByText('Complimentary meal').parentElement!).getByRole('switch'),
     );
-    await user.type(screen.getByLabelText(/Reason/), 'Duty doctor');
-    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
-
-    expect(api.requestComplimentary).toHaveBeenCalledWith(
-      expect.objectContaining({ complimentaryReason: 'Duty doctor', isComplimentary: true }),
+    await user.click(screen.getByRole('button', { name: 'For customer' }));
+    expect(screen.queryByLabelText(/Employee ID/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Customer name/), 'Ravi Kumar');
+    await complete(user);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Select the approver and enter the code sent to them to approve the meal.',
     );
     expect(api.createPosBill).not.toHaveBeenCalled();
-    expect(await screen.findByText('Sent for approval')).toBeInTheDocument();
-    expect(screen.getByText('No items yet. Tap ADD on the menu.')).toBeInTheDocument();
+
+    await screen.findByRole('option', { name: 'Dr Mehta' });
+    await user.selectOptions(screen.getByLabelText(/Select approver/), 'approver-1');
+    // Picking them sends it: there is no button to press.
+    expect(screen.queryByRole('button', { name: 'Send code' })).not.toBeInTheDocument();
+    expect(api.sendApproverOtp).toHaveBeenCalledWith('counter-1', 'approver-1');
+    expect(await screen.findByText(/Code sent to the approver on \*+4321/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Code from the approver'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText(/Approved by Dr Mehta/)).toBeInTheDocument();
+    await complete(user);
+
+    expect(api.verifyApproverOtp).toHaveBeenCalledWith('counter-1', 'otp-9', '123456');
+    expect(api.createPosBill).toHaveBeenCalledWith(
+      expect.objectContaining({
+        approverId: 'approver-1',
+        approverToken: 'approver-token',
+        complimentaryFor: 'CUSTOMER',
+        complimentaryReason: 'Customer: Ravi Kumar',
+        customerName: 'Ravi Kumar',
+        isComplimentary: true,
+      }),
+    );
   });
 
   it('prints only what is ticked: no print buttons, nothing printed by itself', async () => {

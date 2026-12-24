@@ -51,7 +51,6 @@ test('a table QR opens the menu with the table fixed, and the order is served th
       pickupCounter: 'Counter1',
       restaurantName: 'Cafe Max',
       roomDelivery: false,
-      staffDiscount: false,
     });
   });
   // Signed in on this phone before.

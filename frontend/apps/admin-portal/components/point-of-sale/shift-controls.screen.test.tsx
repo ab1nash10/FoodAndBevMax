@@ -122,6 +122,7 @@ describe('opening a shift', () => {
         counter={counter({
           elsewhere: {
             counterName: 'Counter 2',
+            id: 'shift-1',
             hasTill: false,
             openedAt: '2026-11-18T03:30:00.000Z',
             restaurantName: 'Juice Bar',

@@ -42,7 +42,6 @@ test("the restaurant's QR is pickup at the counter only, with no room offered or
       pickupCounter: 'Counter1',
       restaurantName: 'Cafe',
       roomDelivery: true,
-      staffDiscount: false,
     });
   });
   // Signed in on this phone before, with an employee's registered mobile.

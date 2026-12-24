@@ -78,8 +78,8 @@ describe('collecting a Pay later bill at the till', () => {
     expect(onCollected).toHaveBeenCalled();
   });
 
-  it('takes UPI through the location’s gateway, then collects with that payment', async () => {
-    api.listOnlinePaymentProviders.mockImplementation(() => reply(['RAZORPAY']));
+  it('sends UPI to the card machine as soon as it is picked, then collects that payment', async () => {
+    api.getCardMachine.mockImplementation(() => reply({ name: 'Till 1 card machine' }));
     api.startOnlinePayment.mockImplementation(() => reply(paid({ status: 'PENDING' })));
     api.checkOnlinePayment.mockImplementation(() => reply(paid()));
     const { user } = renderScreen(
@@ -87,14 +87,15 @@ describe('collecting a Pay later bill at the till', () => {
     );
 
     await user.click(await dialog().findByRole('button', { name: 'UPI' }));
-    await user.click(await dialog().findByRole('button', { name: 'Collect ₹210.00' }));
 
     // The bill's own total, from the server: no lines to price.
-    expect(api.startOnlinePayment).toHaveBeenCalledWith({
-      counterId: 'counter-1',
-      orderId: 'bill-1',
-      provider: 'RAZORPAY',
-    });
+    await vi.waitFor(() =>
+      expect(api.startOnlinePayment).toHaveBeenCalledWith({
+        counterId: 'counter-1',
+        orderId: 'bill-1',
+        provider: 'PINELABS',
+      }),
+    );
     await vi.waitFor(() =>
       expect(api.collectPosBillPayment).toHaveBeenCalledWith('bill-1', {
         counterId: 'counter-1',
@@ -103,18 +104,23 @@ describe('collecting a Pay later bill at the till', () => {
     );
   });
 
-  it('takes a typed card reference where the counter has no card machine', async () => {
+  it('takes UPI or card paid elsewhere under Other, with its transaction ID', async () => {
     const { user } = renderScreen(
       <CollectPaymentDialog bill={bill} onClose={vi.fn()} onCollected={vi.fn()} />,
     );
 
-    await user.click(await dialog().findByRole('button', { name: 'Card' }));
-    await user.type(dialog().getByLabelText('Payment reference'), 'SLIP-77');
-    await user.click(dialog().getByRole('button', { name: 'Collect ₹210.00' }));
+    await user.click(await dialog().findByRole('button', { name: 'Other' }));
+    const collect = dialog().getByRole('button', { name: 'Collect ₹210.00' });
+    expect(collect).toBeDisabled();
+    const paidBy = within(dialog().getByRole('group', { name: 'Paid by' }));
+    await user.click(paidBy.getByRole('button', { name: 'Card' }));
+    await user.click(paidBy.getByRole('button', { name: 'UPI' }));
+    await user.type(dialog().getByLabelText('Transaction ID'), 'SLIP-77');
+    await user.click(collect);
 
     expect(api.collectPosBillPayment).toHaveBeenCalledWith('bill-1', {
       counterId: 'counter-1',
-      paymentMode: 'CARD',
+      paymentMode: 'UPI',
       paymentReference: 'SLIP-77',
     });
   });

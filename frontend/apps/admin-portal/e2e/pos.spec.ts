@@ -126,7 +126,9 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
       await page.goto(path);
       // The error page has its own title, so this also fails when the screen crashes.
       // Some titles carry a count badge once their list loads ("Orders 8").
-      await expect.soft(title, `${path}: its title shows`).toHaveText(new RegExp(`^${name}\\d*$`));
+      await expect
+        .soft(title, `${path}: its title shows`)
+        .toHaveText(new RegExp(`^${name}\\s*\\d*$`));
     });
   }
 
@@ -144,7 +146,25 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
       openedShift = true;
     }
     await allItems.click();
-    const sellable = page.locator('button[aria-label^="Add "]:not([disabled])').first();
+    // A card's marks (stock count, discountable dot) stay within its width, so the cards beside
+    // it never meet them (the user, 2026-12-24).
+    await expect(page.getByRole('button', { name: 'Back to categories' })).toBeVisible();
+    const strays = await page.locator('ul > li.relative').evaluateAll((cards) =>
+      cards.flatMap((card) => {
+        const box = card.getBoundingClientRect();
+        return [...card.querySelectorAll(':scope > span.absolute')]
+          .map((mark) => mark.getBoundingClientRect())
+          .filter((mark) => mark.left < box.left || mark.right > box.right)
+          .map(() => card.textContent?.trim().slice(0, 30));
+      }),
+    );
+    expect(strays, 'marks sticking out of their cards').toEqual([]);
+    // A made-to-order dish (no stock count on its card): never runs out, however often this runs.
+    const sellable = page
+      .getByRole('listitem')
+      .filter({ hasNotText: /^\s*\d/ })
+      .locator('button[aria-label^="Add "]:not([disabled])')
+      .first();
     await expect(sellable, 'the counter has an item it can sell now').toBeVisible();
     const itemName = (await sellable.getAttribute('aria-label'))!.replace(/^Add /, '');
     await sellable.click();
@@ -211,17 +231,20 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
   // was already open, the test billed on theirs and has none of its own: Log out rightly signs
   // straight out, so there is nothing to check.
   if (openedShift) {
-    await test.step('logging out with the shift open asks to end or hand it over first', async () => {
-      await page.goto('pos/billing');
+    await test.step('logging out with the shift open asks what to do with it', async () => {
+      // The till's screens have no account menu: it is in the tiles' menu.
+      await page.goto('pos');
+      await page.getByRole('button', { name: 'All modules' }).click();
       await page.locator('summary[aria-label^="Account menu"]:visible').first().click();
       await page.locator('[role="menuitem"]:visible', { hasText: 'Log out' }).click();
 
-      const asked = page.getByRole('dialog', { name: 'End your shift before you log out' });
+      const asked = page.getByRole('dialog', { name: 'Logout confirmation' });
       await expect(asked).toBeVisible();
-      await expect(asked.getByText('You still have a POS shift open.')).toBeVisible();
-      await asked.getByRole('button', { name: 'Stay signed in' }).click();
+      await expect(asked.getByRole('button', { name: 'End current shift' })).toBeVisible();
+      await asked.getByRole('button', { exact: true, name: 'Close' }).click();
       await expect(asked).toHaveCount(0);
-      // Still signed in, on the till.
+      // Still signed in, and back on the till.
+      await page.goto('pos/billing');
       await expect(title).toHaveText(/^Billing/);
     });
   } else {

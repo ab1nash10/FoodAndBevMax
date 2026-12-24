@@ -65,16 +65,22 @@ beforeEach(() => {
 });
 
 describe('the till’s open orders', () => {
-  it('counts the orders by where they came from', async () => {
-    renderScreen(<PosOrdersPageClient />);
+  it('narrows the orders by one switch at a time', async () => {
+    const { user } = renderScreen(<PosOrdersPageClient />);
 
     expect(await screen.findByText('A-1')).toBeInTheDocument();
     expect(api.listRestaurantOrders).toHaveBeenCalledWith('r1');
-    const tabs = within(screen.getByRole('group', { name: 'Order source' }));
-    expect(tabs.getByRole('button', { name: /All/ })).toHaveTextContent('3');
-    expect(tabs.getByRole('button', { name: /POS/ })).toHaveTextContent('1');
-    expect(tabs.getByRole('button', { name: /Room/ })).toHaveTextContent('1');
-    expect(tabs.getByRole('button', { name: /Online/ })).toHaveTextContent('1');
+    const kinds = within(screen.getByRole('group', { name: 'Order source' }));
+    expect(kinds.getByRole('switch', { name: 'All orders' })).toBeChecked();
+
+    await user.click(kinds.getByRole('switch', { name: 'Room orders' }));
+    expect(kinds.getByRole('switch', { name: 'All orders' })).not.toBeChecked();
+    expect(screen.queryByText('A-1')).not.toBeInTheDocument();
+    expect(screen.getByText('A-2')).toBeInTheDocument();
+
+    // Turned off again, everything is back.
+    await user.click(kinds.getByRole('switch', { name: 'Room orders' }));
+    expect(screen.getByText('A-1')).toBeInTheDocument();
   });
 
   it('shows only room orders from the link that asks for them', async () => {
@@ -103,9 +109,6 @@ describe('the till’s open orders', () => {
     const { user } = renderScreen(<PosOrdersPageClient />);
 
     await screen.findByText('A-4');
-    const tabs = within(screen.getByRole('group', { name: 'Order source' }));
-    expect(tabs.getByRole('button', { name: /Table/ })).toHaveTextContent('1');
-    expect(tabs.getByRole('button', { name: /POS/ })).toHaveTextContent('1');
     expect(screen.getByText('Table Window 2')).toBeInTheDocument();
 
     await user.type(screen.getByRole('searchbox', { name: 'Search orders' }), 'window');
@@ -113,7 +116,8 @@ describe('the till’s open orders', () => {
     expect(screen.getByText('A-4')).toBeInTheDocument();
   });
 
-  it('keeps the restaurant’s room deliveries beside the orders when it delivers to rooms', async () => {
+  it('keeps the restaurant’s room deliveries under Delivery when it delivers to rooms', async () => {
+    at('/pos/orders', 'stage=delivery');
     api.listPosCounters.mockImplementation(() =>
       reply([{ ...counter, restaurant: { ...counter.restaurant, inRoomDiningEnabled: true } }]),
     );
@@ -122,7 +126,6 @@ describe('the till’s open orders', () => {
     );
     renderScreen(<PosOrdersPageClient />);
 
-    expect(await screen.findByText('A-1')).toBeInTheDocument();
     expect(await screen.findByRole('region', { name: /Delivered today/ })).toHaveTextContent(
       'Delivered today2',
     );
@@ -141,7 +144,7 @@ describe('the till’s open orders', () => {
     api.listRestaurantOrders.mockImplementation(() => reply([]));
     renderScreen(<PosOrdersPageClient />);
 
-    expect(await screen.findByText('No open orders')).toBeInTheDocument();
+    expect(await screen.findByText('No orders found')).toBeInTheDocument();
   });
 
   it('shows why the orders could not be read', async () => {
@@ -160,10 +163,9 @@ describe('the kinds of order ticked on the operator', () => {
     expect(await screen.findByText('A-1')).toBeInTheDocument();
     expect(screen.queryByText('A-2')).not.toBeInTheDocument();
     expect(screen.queryByText('A-3')).not.toBeInTheDocument();
-    const tabs = within(screen.getByRole('group', { name: 'Order source' }));
-    expect(tabs.getByRole('button', { name: /All/ })).toHaveTextContent('1');
-    expect(tabs.queryByRole('button', { name: /Room/ })).not.toBeInTheDocument();
-    expect(tabs.queryByRole('button', { name: /Online/ })).not.toBeInTheDocument();
+    const kinds = within(screen.getByRole('group', { name: 'Order source' }));
+    expect(kinds.queryByRole('switch', { name: 'Room orders' })).not.toBeInTheDocument();
+    expect(kinds.queryByRole('switch', { name: 'Online orders' })).not.toBeInTheDocument();
   });
 });
 
