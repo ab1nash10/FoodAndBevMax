@@ -2,9 +2,9 @@
 
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Loader2, Pencil, Plus, UserPlus, Utensils, X } from 'lucide-react';
+import { Loader2, Pencil, Plus, Utensils } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { useFieldArray, useForm } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import type { PosDevice, PosDeviceCounter, PosDeviceInput } from '@aahar/api-client';
 import { useAuth } from '@/components/auth-provider';
@@ -15,7 +15,7 @@ import { PageActions } from '@/components/page-actions';
 import { useLocationContext } from '@/components/location-context';
 import { useToast } from '@/components/toast-provider';
 import { Modal, Toggle } from '@/components/ui-controls';
-import { Badge, Field, FieldError, Input, Panel, Select, Skeleton } from '@/components/ui';
+import { Badge, Field, Input, Panel, Select, Skeleton } from '@/components/ui';
 import { EndStuckShiftDialog } from '@/components/pos/end-stuck-shift-dialog';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { useUrlNumberParam, useUrlParam, useUrlSearchParam } from '@/lib/use-url-state';
@@ -51,36 +51,18 @@ const deviceText = (maxLength: number) =>
     'Use letters, numbers, spaces, dots, hyphens or underscores only.',
   );
 
-// The API's host name rule (RFC 1123, create-pos-device.dto.ts): dot-separated parts of letters,
-// digits and hyphens, 1-63 characters each, no hyphen at either end; 253 in all. Empty is allowed.
-const hostNameText = optionalText(253).regex(
-  /^$|^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(?:\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*$/,
-  'Enter a valid host name: letters, numbers and hyphens, with dots between parts (e.g. MAX-LKO-POS-01).',
-);
-
 const posDeviceSchema = z.object({
   code: deviceText(50).min(1, 'Code is required.'),
   hospitalId: z.string().uuid('Select a location.'),
   /** Empty: not linked to an entity. */
   legalEntityId: z.string(),
-  hostName: hostNameText,
+  // The computer it runs on: anyone at its locations opens it there (no users list, 2026-12-24).
+  hostName: optionalText(253).min(1, 'Enter the computer’s name.'),
   isActive: z.boolean(),
   isInvoicePrintEnabled: z.boolean(),
   isKotPrintEnabled: z.boolean(),
   name: deviceText(150).min(1, 'Name is required.'),
   restaurantIds: z.array(z.string().uuid()).default([]),
-  // Who may open its till, each only on their own computer.
-  users: z
-    .array(
-      z.object({
-        hostName: hostNameText.min(1, 'Enter their computer’s name.'),
-        userId: z.string().uuid('Select a user.'),
-      }),
-    )
-    .refine(
-      (users) => new Set(users.map((user) => user.userId)).size === users.length,
-      'List each user once.',
-    ),
 });
 
 type PosDeviceFormValues = z.infer<typeof posDeviceSchema>;
@@ -89,8 +71,8 @@ const sinceDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'shor
 
 /**
  * Each restaurant the device serves, with the counter its till bills at there (made or linked as
- * the device is saved) and the shift open at it. One no till reaches could never be ended on a
- * till: it is flagged, and an admin who closes days ends it here.
+ * the device is saved). Only an open shift no till reaches is shown: it could never be ended on a
+ * till, so an admin who closes days ends it here.
  */
 function DeviceRestaurantsCell({
   canEnd,
@@ -107,24 +89,21 @@ function DeviceRestaurantsCell({
           {device.counters
             .filter((counter) => counter.restaurantId === restaurant.id)
             .map((counter) => {
-              const shift = counter.openShift;
+              const shift = counter.hasTill ? null : counter.openShift;
 
               return (
                 <span className="flex flex-col items-start gap-1" key={counter.id}>
                   {shift ? (
                     <>
-                      <Badge
-                        className="normal-case"
-                        variant={counter.hasTill ? 'success' : 'warning'}
-                      >
+                      <Badge className="normal-case" variant="warning">
                         <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-                        {counter.hasTill ? 'Shift open' : 'No till to end it'}
+                        No till to end it
                       </Badge>
                       <span className="truncate text-xs text-ds-muted">
                         {shift.openedByName ?? 'A cashier'} · since{' '}
                         {sinceDay.format(new Date(shift.openedAt))}
                       </span>
-                      {!counter.hasTill && canEnd ? (
+                      {canEnd ? (
                         <Button
                           onClick={() => onEnd(counter)}
                           size="sm"
@@ -157,9 +136,6 @@ function PosDeviceForm({
   open: boolean;
 }>) {
   const form = useForm<PosDeviceFormValues>({
-    // Field rules (the host name's) run when a field is left, then as it is corrected; the
-    // whole form is still checked on Submit.
-    mode: 'onTouched',
     defaultValues: {
       code: '',
       hospitalId: '',
@@ -170,10 +146,8 @@ function PosDeviceForm({
       isKotPrintEnabled: false,
       name: '',
       restaurantIds: [],
-      users: [],
     },
   });
-  const userRows = useFieldArray({ control: form.control, name: 'users' });
   const hospitalsQuery = useHospitalOptions();
   const { isAllLocations, scopedHospitalId } = useLocationContext();
   const queryClient = useQueryClient();
@@ -186,19 +160,6 @@ function PosDeviceForm({
   // Same query as the Restaurant's Accessibility pop-up, so both list the same restaurants.
   const restaurantsQuery = useRestaurantOptions(selectedHospitalId || undefined);
   const hospitals = hospitalsQuery.data;
-  const pickedUsers = form.watch('users');
-  const userOptionsQuery = useQuery({
-    enabled: open && Boolean(selectedHospitalId),
-    queryFn: async () => (await organizationApi.listPosDeviceUserOptions(selectedHospitalId)).data,
-    queryKey: queryKeys.posDeviceUserOptions(selectedHospitalId),
-  });
-  // A listed user no longer at the location still shows by name, to be kept or removed.
-  const userOptions = [
-    ...(userOptionsQuery.data ?? []),
-    ...(editingDevice?.users ?? [])
-      .filter((user) => !userOptionsQuery.data?.some((option) => option.id === user.userId))
-      .map((user) => ({ employeeCode: user.employeeCode, id: user.userId, name: user.name })),
-  ];
   // A device bills under its location's entity unless another one is chosen.
   const locationEntityId = (hospitalId: string) =>
     hospitals?.find((hospital) => hospital.id === hospitalId)?.legalEntityId ?? '';
@@ -238,7 +199,6 @@ function PosDeviceForm({
         isKotPrintEnabled: editingDevice.isKotPrintEnabled,
         name: editingDevice.name,
         restaurantIds: editingDevice.restaurantIds,
-        users: editingDevice.users.map(({ hostName, userId }) => ({ hostName, userId })),
       });
     } else {
       form.reset({
@@ -251,7 +211,6 @@ function PosDeviceForm({
         isKotPrintEnabled: false,
         name: '',
         restaurantIds: [],
-        users: [],
       });
     }
     // hospitals: the location's entity is known once the locations have loaded.
@@ -303,17 +262,24 @@ function PosDeviceForm({
       ? undefined
       : picked.filter((id) => restaurantsQuery.data?.some((restaurant) => restaurant.id === id));
 
+    // Those who opened it on the old computer are let go with it: the new one's users add
+    // themselves as they open it.
+    const hostName = parsed.data.hostName.trim();
+    const computerChanged =
+      editingDevice !== undefined &&
+      hostName.toLowerCase() !== (editingDevice.hostName ?? '').trim().toLowerCase();
+
     mutation.mutate({
       code: parsed.data.code,
       hospitalId: parsed.data.hospitalId,
       legalEntityId: parsed.data.legalEntityId || null,
-      hostName: parsed.data.hostName.trim(),
+      hostName,
       isActive: parsed.data.isActive,
       isInvoicePrintEnabled: parsed.data.isInvoicePrintEnabled,
       isKotPrintEnabled: parsed.data.isKotPrintEnabled,
       name: parsed.data.name,
       restaurantIds,
-      users: parsed.data.users,
+      ...(computerChanged ? { users: [] } : {}),
     });
   });
 
@@ -437,104 +403,17 @@ function PosDeviceForm({
             {...form.register('legalEntityId')}
           />
         </Field>
-        <Field
-          error={form.formState.errors.hostName?.message}
-          label="Default hostname"
-          name="pos-host"
-        >
+        <Field error={form.formState.errors.hostName?.message} label="Hostname" name="pos-host">
           <Input
             aria-describedby="pos-host-hint"
             id="pos-host"
             placeholder="e.g. HO-LAP-1778"
-            {...form.register('hostName', {
-              validate: (value) => {
-                const result = hostNameText.safeParse(value);
-
-                return (
-                  result.success || (result.error.issues[0]?.message ?? 'Enter a valid host name.')
-                );
-              },
-            })}
+            {...form.register('hostName')}
           />
           <p className="mt-1 text-xs text-ds-muted" id="pos-host-hint">
-            The computer this POS runs on. Anyone at its locations who uses the POS opens it there;
-            each user you add starts with it.
+            The computer this POS runs on. Anyone at its locations who uses the POS opens it there.
+            Windows: Settings → System → About → Device name.
           </p>
-        </Field>
-        <Field error={form.formState.errors.users?.message} label="Users" name="pos-users">
-          <div aria-label="Users" className="grid gap-2" role="group">
-            <p className="text-xs text-ds-muted">
-              Only these users can open this POS, each on their own computer. A computer opens one
-              POS only. Its name is in Windows: Settings → System → About → Device name.
-            </p>
-            {userRows.fields.map((row, index) => {
-              const errors = form.formState.errors.users?.[index];
-
-              return (
-                <div
-                  className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
-                  key={row.id}
-                >
-                  <div className="[&>*+*]:mt-1">
-                    <Select
-                      aria-label={`User ${index + 1}`}
-                      disabled={!selectedHospitalId}
-                      {...form.register(`users.${index}.userId`)}
-                    >
-                      <option value="">Select user</option>
-                      {userOptions
-                        .filter(
-                          (option) =>
-                            option.id === pickedUsers[index]?.userId ||
-                            !pickedUsers.some((picked) => picked.userId === option.id),
-                        )
-                        .map((option) => (
-                          <option key={option.id} value={option.id}>
-                            {option.name} ({option.employeeCode})
-                          </option>
-                        ))}
-                    </Select>
-                    <FieldError>{errors?.userId?.message}</FieldError>
-                  </div>
-                  <div className="[&>*+*]:mt-1">
-                    <Input
-                      aria-label={`User ${index + 1}’s computer name`}
-                      // A computer's name, not a person's: kept as typed (the Input would Title Case
-                      // a field named …hostName inside the users list).
-                      autoCapitalize="none"
-                      placeholder="Computer name"
-                      {...form.register(`users.${index}.hostName`)}
-                    />
-                    <FieldError>{errors?.hostName?.message}</FieldError>
-                  </div>
-                  <Button
-                    className="justify-self-end"
-                    aria-label={`Remove user ${index + 1}`}
-                    onClick={() => userRows.remove(index)}
-                    type="button"
-                    variant="ghost"
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                </div>
-              );
-            })}
-            {selectedHospitalId ? null : (
-              <p className="text-sm text-ds-muted">Select a location to choose its users.</p>
-            )}
-            <Button
-              className="justify-self-start"
-              disabled={!selectedHospitalId}
-              onClick={() =>
-                userRows.append({ hostName: form.getValues('hostName').trim(), userId: '' })
-              }
-              type="button"
-              variant="outline"
-            >
-              <UserPlus className="h-4 w-4" />
-              Add user
-            </Button>
-          </div>
         </Field>
         <ToggleField
           description="Prints the KOT on this till's printer by itself once a bill is paid."
@@ -701,11 +580,6 @@ export function PosDevicesTab() {
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className={cn('truncate', tableStyles.title)}>{device.name}</span>
                     <span className={cn('truncate', tableStyles.code)}>{device.code}</span>
-                    {device.hasActiveTillKey ? (
-                      <span className="flex items-center gap-1 text-[11px] font-semibold text-ds-status-ok-fg">
-                        <KeyRound aria-hidden="true" className="h-3 w-3" /> Browser enrolled
-                      </span>
-                    ) : null}
                   </span>
                 </span>
               ),
@@ -745,18 +619,13 @@ export function PosDevicesTab() {
             },
             {
               cell: (device) => (
-                <>
-                  <span className={cn(device.hostName && tableStyles.code)}>
-                    {device.hostName ?? 'Not set'}
-                  </span>
-                  <span className="block font-sans text-xs text-ds-muted">
-                    {device.users.length === 1 ? '1 user' : `${device.users.length} users`}
-                  </span>
-                </>
+                <span className={cn(device.hostName && tableStyles.code)}>
+                  {device.hostName ?? 'Not set'}
+                </span>
               ),
               cellClassName: 'truncate text-ds-text-2',
               className: 'w-[11%]',
-              header: 'Default hostname',
+              header: 'Hostname',
               key: 'hostname',
             },
             {

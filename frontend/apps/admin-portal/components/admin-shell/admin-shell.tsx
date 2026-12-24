@@ -1,12 +1,15 @@
 'use client';
 
-import type { PosOwnShift } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { AlertTriangle, ArrowLeft, Menu, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { LogOutShiftDialog } from '@/components/admin-shell/log-out-shift-dialog';
+import {
+  LogOutShiftDialog,
+  shiftToEnd,
+  type LogOutShift,
+} from '@/components/admin-shell/log-out-shift-dialog';
 import { MobileTabBar } from '@/components/admin-shell/mobile-tab-bar';
 import { AccountMenu, SidebarActions } from '@/components/admin-shell/sidebar-actions';
 import { PageActionsSlot } from '@/components/page-actions';
@@ -17,7 +20,6 @@ import { useLocationContext } from '@/components/location-context';
 import { PreferencesDialog } from '@/components/preferences/preferences-dialog';
 import { useApplyThemePreference } from '@/components/preferences/use-preferences';
 import { PageSkeleton, Skeleton } from '@/components/ui';
-import { organizationApi } from '@/lib/api';
 import { openCommandPalette } from '@/lib/command-palette-events';
 import { useScreenEnter } from '@/components/swiss-motion';
 import { isTillScreen } from '@/lib/pos-paths';
@@ -106,7 +108,7 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isPreferencesOpen, setIsPreferencesOpen] = useState(false);
   // The user's open POS shift, found on Log out: they are asked to end or hand it over first.
-  const [openShift, setOpenShift] = useState<PosOwnShift | null>(null);
+  const [openShift, setOpenShift] = useState<LogOutShift | null>(null);
   // Where a swipe on the phone menu began; a swipe left of 60px closes it.
   const swipeStartX = useRef<number | null>(null);
 
@@ -180,12 +182,10 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
       onLogout={() => {
         // Asked only now, on Log out, so no page load waits on it. A failed check never keeps
         // anyone signed in.
-        void organizationApi
-          .getMyPosShift()
-          .then(
-            (response) => (response.data ? setOpenShift(response.data) : logOutNow()),
-            logOutNow,
-          );
+        void shiftToEnd(hasPermission('POS_DAY_CLOSE')).then(
+          (shift) => (shift ? setOpenShift(shift) : logOutNow()),
+          logOutNow,
+        );
       }}
       onPreferences={() => setIsPreferencesOpen(true)}
       roleLabel={roleLabel}

@@ -487,7 +487,7 @@ function PaymentMachineForm({
           </Select>
         </Field>
         <ToggleField
-          description="Only one machine per POS device can be the default. Turning this on clears the current default."
+          description="The first machine added to a POS device becomes its default. Turning this on for another one replaces it."
           label="Default"
           onChange={(checked) => form.setValue('isDefault', checked)}
           value={isDefault}

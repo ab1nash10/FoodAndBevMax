@@ -102,7 +102,7 @@ beforeEach(() => {
 });
 
 describe('the POS Devices tab', () => {
-  it('shows each restaurant its till bills at, and the shift open there, never a counter name', async () => {
+  it('shows each restaurant its till bills at, never a counter name or its open shift', async () => {
     const billing = {
       counterCode: 'POS-01',
       counterName: 'Billing 1',
@@ -121,8 +121,9 @@ describe('the POS Devices tab', () => {
     expect(within(row).getByText('Cafe Max')).toBeInTheDocument();
     expect(within(row).queryByText(/Billing 1/)).not.toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Restaurants' })).toBeInTheDocument();
-    expect(within(row).getByText('Shift open')).toBeInTheDocument();
-    expect(within(row).getByText(/Asha Verma · since/)).toBeInTheDocument();
+    // Not wanted here (the user, 2026-12-24).
+    expect(within(row).queryByText('Shift open')).not.toBeInTheDocument();
+    expect(within(row).queryByText(/Asha Verma/)).not.toBeInTheDocument();
     // Its till ends it there.
     expect(within(row).queryByRole('button', { name: 'End shift' })).not.toBeInTheDocument();
   });
@@ -156,17 +157,17 @@ describe('the POS Devices tab', () => {
     ).toBeInTheDocument();
   });
 
-  it('lists devices with their restaurants, entity, default hostname, users and print switches', async () => {
+  it('lists devices with their restaurants, entity, hostname and print switches', async () => {
     api.listPosDevices.mockImplementation(() => page([device()]));
     renderScreen(<PosDevicesTab />);
 
     const row = (await screen.findByText('Front Till')).closest('tr') as HTMLElement;
     expect(within(row).getByText('POS-01')).toBeInTheDocument();
-    expect(within(row).getByText('Browser enrolled')).toBeInTheDocument();
+    expect(within(row).queryByText('Browser enrolled')).not.toBeInTheDocument();
     expect(within(row).getByText('Cafe Max')).toBeInTheDocument();
     expect(await within(row).findByText('MSSH PPG')).toBeInTheDocument();
     expect(within(row).getByText('MAX-PPG-POS-01')).toBeInTheDocument();
-    expect(within(row).getByText('1 user')).toBeInTheDocument();
+    expect(within(row).queryByText('1 user')).not.toBeInTheDocument();
     // No revoke or order key: the Active switch stops a till, and our own tills need no key.
     expect(within(row).queryByRole('button', { name: /Revoke|Order key/ })).not.toBeInTheDocument();
     expect(within(row).getByRole('switch', { name: 'KOT print for Front Till' })).toBeChecked();
@@ -229,21 +230,21 @@ describe('the POS Devices tab', () => {
     expect(api.createPosDevice).not.toHaveBeenCalled();
   });
 
-  it('rejects a default hostname with spaces or underscores as soon as the field is left', async () => {
+  it('takes any hostname: no rule on its characters (the user, 2026-12-24)', async () => {
     api.listPosDevices.mockImplementation(() => page([]));
     const { user } = renderScreen(<PosDevicesTab />);
 
     await user.click(await screen.findByRole('button', { name: /New POS device/ }));
     const dialog = screen.getByRole('dialog', { name: 'New POS device' });
-    await user.type(within(dialog).getByLabelText('Default hostname'), 'max_pos 01');
-    // Leaving the field (a click elsewhere: the dialog keeps Tab to itself, and jsdom has no
-    // layout for it to find the next field by).
-    await user.click(within(dialog).getByLabelText(/Code/));
+    await user.type(within(dialog).getByLabelText('Hostname'), 'max_pos 01');
+    await user.click(within(dialog).getByRole('button', { name: 'Add POS device' }));
 
-    expect(await within(dialog).findByText(/Enter a valid host name/)).toBeInTheDocument();
+    expect(await within(dialog).findByText('Name is required.')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Hostname')).toHaveValue('max_pos 01');
+    expect(within(dialog).queryByText(/valid host name|computer’s name\./)).not.toBeInTheDocument();
   });
 
-  it('creates a device at the header location under its entity, with its restaurants and users', async () => {
+  it('creates a device at the header location under its entity, with its restaurants and computer', async () => {
     api.listPosDevices.mockImplementation(() => page([]));
     api.createPosDevice.mockImplementation(() => reply(device({ id: 'pd-9' })));
     const { user } = renderScreen(<PosDevicesTab />);
@@ -253,19 +254,14 @@ describe('the POS Devices tab', () => {
     await user.type(within(dialog).getByLabelText(/Name/, { selector: '#pos-name' }), 'Back Till');
     await user.type(within(dialog).getByLabelText(/Code/), 'POS-02');
     await user.click(await within(dialog).findByRole('checkbox', { name: 'Cafe Max' }));
-    // The POS's computer, known before its cashiers: each user added starts on it (2026-12-16).
+    // No users list (2026-12-24): anyone at its locations opens it on this computer.
     expect(
       within(dialog).getByText(
-        'The computer this POS runs on. Anyone at its locations who uses the POS opens it there; each user you add starts with it.',
+        'The computer this POS runs on. Anyone at its locations who uses the POS opens it there. Windows: Settings → System → About → Device name.',
       ),
     ).toBeInTheDocument();
-    await user.type(within(dialog).getByLabelText('Default hostname'), 'PPG-DESK-7');
-    await user.click(within(dialog).getByRole('button', { name: /Add user/ }));
-    await within(dialog).findByRole('option', { name: 'Asha Verma (E100)' });
-    await user.selectOptions(within(dialog).getByRole('combobox', { name: 'User 1' }), asha.id);
-    expect(within(dialog).getByRole('textbox', { name: 'User 1’s computer name' })).toHaveValue(
-      'PPG-DESK-7',
-    );
+    expect(within(dialog).queryByRole('group', { name: 'Users' })).not.toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Hostname'), 'PPG-DESK-7');
     await user.click(within(dialog).getByRole('switch', { name: 'KOT print' }));
     await user.click(within(dialog).getByRole('button', { name: 'Add POS device' }));
 
@@ -280,7 +276,6 @@ describe('the POS Devices tab', () => {
         legalEntityId: 'e1',
         name: 'Back Till',
         restaurantIds: [cafe.id],
-        users: [{ hostName: 'PPG-DESK-7', userId: asha.id }],
       }),
     );
   });
@@ -292,7 +287,6 @@ describe('the POS Devices tab', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Edit Front Till' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit POS device' });
-    expect(within(dialog).getByRole('combobox', { name: 'User 1' })).toHaveValue(asha.id);
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => expect(api.updatePosDevice).toHaveBeenCalled());
@@ -301,10 +295,34 @@ describe('the POS Devices tab', () => {
     expect(body).toMatchObject({
       code: 'POS-01',
       hostName: 'MAX-PPG-POS-01',
-      users: [{ hostName: 'PPG-DESK-7', userId: asha.id }],
     });
+    // Its users (added as they open it) stay while the computer stays.
+    expect(body.users).toBeUndefined();
     // Re-sending a mapping that holds a since-deactivated restaurant was refused.
     expect(body.restaurantIds).toBeUndefined();
+  });
+
+  it("needs a hostname, and lets go of the old computer's users when it changes", async () => {
+    api.listPosDevices.mockImplementation(() => page([device()]));
+    api.updatePosDevice.mockImplementation(() => reply(device()));
+    const { user } = renderScreen(<PosDevicesTab />);
+
+    await user.click(await screen.findByRole('button', { name: 'Edit Front Till' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit POS device' });
+    const hostname = within(dialog).getByLabelText('Hostname');
+    await user.clear(hostname);
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    expect(await within(dialog).findByText('Enter the computer’s name.')).toBeInTheDocument();
+    expect(api.updatePosDevice).not.toHaveBeenCalled();
+
+    await user.type(hostname, 'HO-LAP-1651');
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(api.updatePosDevice).toHaveBeenCalledWith(
+        'pd-1',
+        expect.objectContaining({ hostName: 'HO-LAP-1651', users: [] }),
+      ),
+    );
   });
 
   it('switches KOT printing straight from the list, and shows a refusal', async () => {

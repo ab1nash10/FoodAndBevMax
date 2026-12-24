@@ -66,7 +66,7 @@ export { todayInIndia } from '@/lib/today-in-india';
 
 const counterStorageKey = 'aahar.pos.counter';
 
-function readStoredCounter(): string {
+export function readStoredCounter(): string {
   try {
     return window.localStorage.getItem(counterStorageKey) ?? '';
   } catch {

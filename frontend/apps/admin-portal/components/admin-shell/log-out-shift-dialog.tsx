@@ -5,11 +5,40 @@ import { Button } from '@aahar/ui';
 import { useMutation } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { readStoredCounter, readTillKey } from '@/components/point-of-sale/shared';
 import { cashValue } from '@/components/point-of-sale/shift-controls';
 import { useToast } from '@/components/toast-provider';
 import { Input, Label } from '@/components/ui';
 import { Modal } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
+
+/** The shift Log out asks about, and whose it is when it is not the user's own. */
+export type LogOutShift = PosOwnShift & { openedByName?: string | null };
+
+/**
+ * The user's own open shift; else, for those who may end anyone's, the one open at the counter this
+ * till is on (the user, 2026-12-24). Null when there is nothing for them to end.
+ */
+export async function shiftToEnd(mayEndOthers: boolean): Promise<LogOutShift | null> {
+  const own = (await organizationApi.getMyPosShift()).data;
+  const tillKey = readTillKey();
+  if (own || !tillKey || !mayEndOthers) return own;
+
+  const counters = (await organizationApi.listPosCounters(tillKey)).data;
+  const counter = counters.find((entry) => entry.id === readStoredCounter()) ?? counters[0];
+  const open = counter?.shift.open;
+
+  return counter && open
+    ? {
+        counterName: counter.counterName,
+        hasTill: true,
+        id: open.id,
+        openedAt: open.openedAt,
+        openedByName: open.openedByName ?? 'another cashier',
+        restaurantName: counter.restaurant.restaurantName,
+      }
+    : null;
+}
 
 function Choice({
   caption,
@@ -36,7 +65,7 @@ export function LogOutShiftDialog({
   onClose,
   onLogOut,
   shift,
-}: Readonly<{ onClose: () => void; onLogOut: () => void; shift: PosOwnShift | null }>) {
+}: Readonly<{ onClose: () => void; onLogOut: () => void; shift: LogOutShift | null }>) {
   const { showToast } = useToast();
   const [asked, setAsked] = useState<'close' | 'session' | null>(null);
   const [cash, setCash] = useState('');
@@ -48,7 +77,11 @@ export function LogOutShiftDialog({
   };
   const closeShift = useMutation({
     mutationFn: () =>
-      organizationApi.endPosShift(shift!.id, { countedCash: countedCash ?? 0, handover: true }),
+      organizationApi.endPosShift(
+        shift!.id,
+        { countedCash: countedCash ?? 0, handover: true },
+        readTillKey(),
+      ),
     onError(error) {
       showToast({
         description: getApiErrorMessage(error),
@@ -69,6 +102,11 @@ export function LogOutShiftDialog({
             You are about to log out of this POS terminal. Please choose one of the following
             options:
           </p>
+          {shift?.openedByName ? (
+            <p className="text-sm text-ds-text">
+              {`The open shift at ${shift.restaurantName} is ${shift.openedByName}’s.`}
+            </p>
+          ) : null}
           <div className="flex flex-wrap justify-center gap-8">
             <Choice caption="Ends current session" onClick={() => setAsked('session')}>
               End current shift

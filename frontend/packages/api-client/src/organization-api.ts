@@ -834,10 +834,18 @@ export function createOrganizationApi(options: ApiClientOptions) {
         method: 'POST',
       });
     },
-    /** Ends a shift with the cash counted: closes it, or hands it over to the next cashier. */
-    endPosShift(id: string, body: { countedCash: number; handover: boolean; note?: string }) {
+    /**
+     * Ends a shift with the cash counted: closes it, or hands it over to the next cashier. Only its
+     * till may: `tillKey` is for a page that does not send the browser's by itself (Log out).
+     */
+    endPosShift(
+      id: string,
+      body: { countedCash: number; handover: boolean; note?: string },
+      tillKey?: string | null,
+    ) {
       return client.request<ApiResponse<PosShift>>(`/pos/shifts/${id}/end`, {
         body,
+        headers: tillKey ? { 'X-Till-Key': tillKey } : undefined,
         method: 'PATCH',
       });
     },

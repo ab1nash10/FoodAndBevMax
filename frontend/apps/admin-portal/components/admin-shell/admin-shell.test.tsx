@@ -44,6 +44,7 @@ const organizationApi = vi.hoisted(() => ({
   getDashboardNavCounts: vi.fn<OrganizationApi['getDashboardNavCounts']>(),
   endPosShift: vi.fn<OrganizationApi['endPosShift']>(),
   getMyPosShift: vi.fn<OrganizationApi['getMyPosShift']>(),
+  listPosCounters: vi.fn<OrganizationApi['listPosCounters']>(),
 }));
 type UserApi = typeof ApiModule.userApi;
 const userApi = vi.hoisted(() => ({
@@ -86,6 +87,8 @@ beforeEach(() => {
     reply({ grns: 3, productions: 0, transfers: 0 }),
   );
   organizationApi.getMyPosShift.mockReturnValue(reply(null));
+  window.localStorage.removeItem('aahar.pos.tillKey');
+  window.localStorage.removeItem('aahar.pos.counter');
 });
 
 describe('the portal shell', () => {
@@ -326,6 +329,7 @@ describe('the portal shell', () => {
   it('closes the shift with the cash counted, hands over and logs out', async () => {
     organizationApi.getMyPosShift.mockReturnValue(reply(openShift));
     organizationApi.endPosShift.mockReturnValue(reply({} as never));
+    window.localStorage.setItem('aahar.pos.tillKey', 'till_k');
     const { dialog, user } = await askToLogOut();
 
     await user.click(dialog.getByRole('button', { name: 'Close counter & handover' }));
@@ -334,10 +338,61 @@ describe('the portal shell', () => {
     await user.click(dialog.getByRole('button', { name: 'OK' }));
 
     await waitFor(() => expect(logout).toHaveBeenCalled());
-    expect(organizationApi.endPosShift).toHaveBeenCalledWith('shift-1', {
-      countedCash: 750,
-      handover: true,
-    });
+    // With the till's key: the tiles' screen and the pages outside the POS send none by themselves.
+    expect(organizationApi.endPosShift).toHaveBeenCalledWith(
+      'shift-1',
+      { countedCash: 750, handover: true },
+      'till_k',
+    );
+  });
+
+  // The user, 2026-12-24: signed in as an admin on a till whose shift another cashier opened.
+  const tillCounters = [
+    { id: 'c-1', restaurant: { restaurantName: 'Cafe Max' }, shift: { open: null } },
+    {
+      counterName: 'Counter 2',
+      id: 'c-2',
+      restaurant: { restaurantName: 'First' },
+      shift: {
+        open: { id: 'shift-2', openedAt: new Date().toISOString(), openedByName: 'Kalinga' },
+      },
+    },
+  ] as never;
+
+  it('asks an admin about the shift another cashier has open on this till', async () => {
+    signedIn(['ITEM_VIEW', 'POS_DAY_CLOSE']);
+    window.localStorage.setItem('aahar.pos.tillKey', 'till_k');
+    window.localStorage.setItem('aahar.pos.counter', 'c-2');
+    organizationApi.listPosCounters.mockReturnValue(reply(tillCounters));
+    organizationApi.endPosShift.mockReturnValue(reply({} as never));
+    const { dialog, user } = await askToLogOut();
+
+    expect(organizationApi.listPosCounters).toHaveBeenCalledWith('till_k');
+    expect(dialog.getByText('The open shift at First is Kalinga’s.')).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Close counter & handover' }));
+    await user.type(dialog.getByLabelText('Cash counted in the till'), '0');
+    await user.click(dialog.getByRole('button', { name: 'OK' }));
+
+    await waitFor(() =>
+      expect(organizationApi.endPosShift).toHaveBeenCalledWith(
+        'shift-2',
+        { countedCash: 0, handover: true },
+        'till_k',
+      ),
+    );
+  });
+
+  it('never asks a cashier about another’s shift, which they may not end', async () => {
+    signedIn(['ITEM_VIEW', 'POS_SHIFT_MANAGE']);
+    window.localStorage.setItem('aahar.pos.tillKey', 'till_k');
+    window.localStorage.setItem('aahar.pos.counter', 'c-2');
+    organizationApi.listPosCounters.mockReturnValue(reply(tillCounters));
+    const { user } = renderShell();
+
+    await user.click(screen.getAllByRole('menuitem', { name: 'Log out' })[0]!);
+
+    await waitFor(() => expect(logout).toHaveBeenCalled());
+    expect(organizationApi.listPosCounters).not.toHaveBeenCalled();
   });
 
   it('cannot close a shift no till reaches, and Cancel goes back', async () => {
