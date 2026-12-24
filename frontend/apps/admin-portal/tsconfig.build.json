@@ -1,0 +1,6 @@
+{
+  // next build checks the app only: tests may reach outside it (prisma/seed-roles), and the
+  // Docker image is built from a pruned copy holding the portal alone. `tsc -p .` still checks them.
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "e2e", "test"]
+}

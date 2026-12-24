@@ -17,6 +17,8 @@ const localDevOrigins = [
 ];
 
 const nextConfig: NextConfig = {
+  // Tests are left out of the build's type check (see tsconfig.build.json).
+  typescript: { tsconfigPath: 'tsconfig.build.json' },
   // The prefix is baked into the bundle here, so it must be the same value the client
   // helper uses - both read it from lib/base-path.
   basePath: BASE_PATH,
