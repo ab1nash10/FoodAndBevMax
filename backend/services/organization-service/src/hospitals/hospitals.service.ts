@@ -53,6 +53,7 @@ function toHospitalResponse(hospital: Hospital) {
     postalCode: hospital.postalCode,
     razorpayKeyId: hospital.razorpayKeyId,
     razorpayKeySecret: maskSecret(openField(hospital.razorpayKeySecret)),
+    scanToSell: hospital.scanToSell,
     state: hospital.state,
     title,
     visitingCardAddress: hospital.visitingCardAddress,
@@ -210,6 +211,7 @@ export class HospitalsService {
             onlinePaymentOption: dto.onlinePaymentOption ?? OnlinePaymentOption.NONE,
             ...paymentKeys(dto),
             postalCode: optionalText(dto.postalCode),
+            scanToSell: dto.scanToSell ?? true,
             state,
             updatedBy: context.actorId,
             visitingCardAddress: optionalText(dto.visitingCardAddress),
@@ -341,6 +343,10 @@ export class HospitalsService {
 
         if (dto.postalCode !== undefined) {
           data.postalCode = optionalText(dto.postalCode) ?? null;
+        }
+
+        if (dto.scanToSell !== undefined) {
+          data.scanToSell = dto.scanToSell;
         }
 
         if (dto.state !== undefined) {

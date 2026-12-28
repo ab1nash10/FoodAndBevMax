@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  ItemType,
   OrderChannel,
   OrderSource,
   OrderStatus,
@@ -17,6 +18,7 @@ import {
 } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import { AuditLogService } from '../common/audit/audit-log.service';
+import { menuItemType } from '../common/item-classification';
 import { toNumber } from '../common/values';
 // The helpers only: pos.service imports this file, so no POS service is imported here.
 import { cardMachinesAt, plutusBaseUrl } from '../pos/online-payment-providers';
@@ -346,7 +348,17 @@ export class RestaurantOrdersService {
         ...kitchenSelect,
         delayMinutes: true,
         grandTotal: true,
-        lines: { select: { restaurantMenu: { select: { preparationTimeMinutes: true } } } },
+        lines: {
+          select: {
+            restaurantMenu: {
+              select: {
+                item: { select: { itemType: true } },
+                preparationTimeMinutes: true,
+                storeId: true,
+              },
+            },
+          },
+        },
         // A guest's bill is made at the counter: said as the QR or kiosk order it is.
         qrOrder: { select: { source: true } },
       },
@@ -365,6 +377,12 @@ export class RestaurantOrdersService {
         return {
           ...order,
           grandTotal: grandTotal == null ? null : toNumber(grandTotal),
+          // A guest's order with MRP packs: staff scan the ones they hand over.
+          hasPacks:
+            Boolean(qrOrder) &&
+            lines.some(
+              (line) => line.restaurantMenu && menuItemType(line.restaurantMenu) === ItemType.MRP,
+            ),
           source: qrOrder ? qrOrder.source : order.source,
           readyBy: minutes
             ? new Date(

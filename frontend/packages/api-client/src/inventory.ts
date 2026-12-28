@@ -353,6 +353,8 @@ export interface TransferInput {
 }
 
 export interface TransferListQuery extends ListQuery {
+  /** Leaves cancelled transfers out (Stock distribute, 2026-12-28). */
+  hideCancelled?: boolean;
   /** Adds meta.statusCounts: every status tab's count in the same request. */
   statusCounts?: boolean;
   /** One place, or several (a counter and its restaurant). */

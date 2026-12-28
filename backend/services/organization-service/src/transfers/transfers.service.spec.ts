@@ -501,3 +501,29 @@ test('a batch on hold for a vendor return stays at the store', async () => {
     TransferStatus.PENDING_ACKNOWLEDGEMENT,
   );
 });
+
+test('Stock distribute leaves cancelled transfers out; a status asked for wins (2026-12-28)', async () => {
+  const wheres: Array<Record<string, unknown>> = [];
+  const service = new TransfersService(
+    { record: () => Promise.resolve() } as unknown as AuditLogService,
+    {
+      count: () => Promise.resolve(0),
+      findMany: ({ where }: { where: Record<string, unknown> }) => {
+        wheres.push(where);
+        return Promise.resolve([]);
+      },
+      findUserNames: () => Promise.resolve([]),
+    } as unknown as TransfersRepository,
+    {} as unknown as PrismaService,
+    {} as unknown as StoreArrivals,
+  );
+
+  await service.list({ hideCancelled: true });
+  await service.list({ hideCancelled: true, status: TransferStatus.CANCELLED });
+  await service.list({});
+
+  assert.deepEqual(
+    wheres.map((where) => where.status),
+    [{ not: TransferStatus.CANCELLED }, TransferStatus.CANCELLED, undefined],
+  );
+});

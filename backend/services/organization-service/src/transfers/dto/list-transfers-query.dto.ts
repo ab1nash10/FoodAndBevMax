@@ -1,8 +1,9 @@
 import { InventoryLocationType, TransferStatus } from '@prisma/client';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsDateString, IsEnum, IsIn, IsOptional, IsUUID } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsIn, IsOptional, IsUUID } from 'class-validator';
 import { StatusCountsQueryDto } from '../../common/dto/status-counts-query.dto';
+import { toOptionalBoolean } from '../../common/values';
 
 export const transferSortFields = [
   'createdAt',
@@ -63,6 +64,15 @@ export class ListTransfersQueryDto extends StatusCountsQueryDto {
   @IsEnum(TransferStatus)
   @IsOptional()
   status?: TransferStatus;
+
+  @ApiPropertyOptional({
+    description: 'true leaves cancelled transfers out (Stock distribute, the user 2026-12-28).',
+    type: Boolean,
+  })
+  @IsBoolean()
+  @IsOptional()
+  @Transform(({ value }) => toOptionalBoolean(value))
+  hideCancelled?: boolean;
 
   @ApiPropertyOptional({ example: '2026-06-01' })
   @IsDateString()

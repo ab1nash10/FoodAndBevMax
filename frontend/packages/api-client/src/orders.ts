@@ -16,6 +16,8 @@ export interface RestaurantOrder {
   instructions: string | null;
   items: Array<{ name: string; note?: string; quantity: number }>;
   orderNumber: string;
+  /** A guest's order with MRP packs, on the order board: staff scan the ones they hand over. */
+  hasPacks?: boolean;
   /** The bill's total, on the order board. */
   grandTotal?: number | null;
   /** A ready room order that has left the kitchen with its steward. */
@@ -149,6 +151,8 @@ export interface PosCounter {
     hospitalCode: string;
     hospitalName: string;
     id: string;
+    /** MRP items sell by scanning the pack; off, the cashier taps them. */
+    scanToSell: boolean;
   };
   hospitalId: string;
   id: string;
@@ -249,7 +253,7 @@ export interface PosMenuItem {
    * only: an MRP item with none there is 0).
    */
   stock: number | null;
-  /** MRP items sell only by the batch scanned off the pack; kitchen items are tapped. */
+  /** MRP items sell by the batch scanned off the pack, unless the location taps them too. */
   itemType: 'MRP' | 'READYMADE' | 'LIVE';
   /** MRP items: the counter's batches with stock, earliest expiry first. */
   batches?: PosCounterBatch[];
@@ -270,6 +274,23 @@ export interface PosCounterBatch {
   /** On hold for a return to the vendor: not for sale. */
   held: boolean;
   qty: number;
+}
+
+/** An MRP item on a guest's order, and the batches its packs may be. */
+export interface OrderPackItem {
+  /** `qty`: the most of the batch this order can have. */
+  batches: PosCounterBatch[];
+  itemId: string;
+  itemName: string;
+  quantity: number;
+}
+
+/** One batch handed over, and how many packs of it. */
+export interface OrderPackInput {
+  batchNumber: string;
+  expiryDate?: string;
+  itemId: string;
+  quantity: number;
 }
 
 export interface PosMenu {
@@ -435,8 +456,12 @@ export interface PosBill extends PosCollected {
   id: string;
   instructions: string | null;
   isComplimentary: boolean;
+  /** Times its invoice (or IHC slip) was printed: after the first, each is a duplicate. */
+  invoicePrints: number;
   /** The kitchen ticket number, e.g. COUNTER-01/261021/0003. */
   kotNumber: string;
+  /** Times its KOT was printed: after the first, each is a duplicate. */
+  kotPrints: number;
   lines: PosBillLine[];
   /** The gateway or machine that took the money; null when the cashier took it by hand. */
   onlineProvider: OnlinePaymentProvider | null;

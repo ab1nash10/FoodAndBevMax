@@ -96,10 +96,13 @@ export function referenceFor(paymentMode: PaymentMode, reference?: string | null
   return paymentMode === 'CASH' ? null : reference?.trim() || null;
 }
 
+// No amendment of any kind on an IHC bill: not its mode, not a cancel (the user, 2026-12-27).
+const IHC_REFUSAL = 'An IHC (complimentary) bill cannot be amended or cancelled.';
+
 /** Why a bill cannot be amended at all, or null when it can. */
 export function billRefusal(bill: AmendableBill, now: Date | number): string | null {
   if (bill.status === 'CANCELLED') return 'A cancelled bill cannot be amended.';
-  if (bill.isComplimentary) return 'A complimentary bill has no payment mode to change.';
+  if (bill.isComplimentary) return IHC_REFUSAL;
   if (bill.paymentMode === 'PAY_LATER') {
     return 'A Pay later bill’s payment is collected at the till (Bill history), not amended.';
   }
@@ -120,16 +123,21 @@ export function billRefusal(bill: AmendableBill, now: Date | number): string | n
 }
 
 /**
- * Why a bill cannot be cancelled from Order amendments, or null when it can: paid by hand or
+ * Why a bill cannot be cancelled from Order amendments, or null when it can: never an IHC bill;
+ * paid by hand or
  * through a gateway or card machine alike (the user, 2026-12-12; money taken online is then owed
  * back, under Refunds). Unlike the till, a closed day does not stop it: as an amendment, its
  * takings are counted again.
  */
 export function cancelRefusal(
-  bill: Pick<AmendableBill, 'erpSent' | 'placedAt' | 'shiftApproved' | 'status'>,
+  bill: Pick<
+    AmendableBill,
+    'erpSent' | 'isComplimentary' | 'placedAt' | 'shiftApproved' | 'status'
+  >,
   now: Date | number,
 ): string | null {
   if (bill.status === 'CANCELLED') return 'This bill is already cancelled.';
+  if (bill.isComplimentary) return IHC_REFUSAL;
   if (now.valueOf() - bill.placedAt.valueOf() > AMEND_WINDOW_MS) {
     return 'A bill can be cancelled here only within 48 hours of billing.';
   }

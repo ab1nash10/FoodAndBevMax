@@ -1,10 +1,44 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsNumber, IsPositive, IsUUID, ValidateBy, ValidateIf } from 'class-validator';
+import {
+  IsDateString,
+  IsIn,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsPositive,
+  IsString,
+  IsUUID,
+  MaxLength,
+  ValidateBy,
+  ValidateIf,
+} from 'class-validator';
 
 export const discardReasons = ['EXPIRED', 'DAMAGED', 'SPOILT', 'SPILLED', 'OTHER'] as const;
 
 export type DiscardReason = (typeof discardReasons)[number];
+
+/** One damaged pack handed back at a till, by the batch scanned off it. */
+export class DiscardPackDto {
+  @ApiProperty()
+  @IsUUID()
+  counterId!: string;
+
+  @ApiProperty()
+  @IsUUID()
+  itemId!: string;
+
+  @ApiProperty({ maxLength: 100 })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  batchNumber!: string;
+
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD; left out, the batch has none.' })
+  @IsOptional()
+  @IsDateString({ strict: true })
+  expiryDate?: string;
+}
 
 /** Throws part (or all) of one batch away at the location that holds it. */
 export class DiscardStockDto {

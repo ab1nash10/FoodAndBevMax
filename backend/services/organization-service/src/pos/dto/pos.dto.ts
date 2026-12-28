@@ -4,6 +4,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsEnum,
@@ -376,6 +377,40 @@ export class CancelPosOrderDto {
   reason!: string;
 }
 
+/** One batch handed over for a guest's order, and how many packs of it. */
+export class OrderPackDto {
+  @ApiProperty()
+  @IsUUID()
+  itemId!: string;
+
+  @ApiProperty({ maxLength: 100 })
+  @IsString()
+  @Matches(/\S/, { message: 'batchNumber is required' })
+  @MaxLength(100)
+  batchNumber!: string;
+
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD; left out, the batch has none.' })
+  @IsOptional()
+  @IsDateString({ strict: true })
+  expiryDate?: string;
+
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  @Max(999)
+  quantity!: number;
+}
+
+export class SetOrderPacksDto {
+  @ApiProperty({ type: [OrderPackDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => OrderPackDto)
+  packs!: OrderPackDto[];
+}
+
 export class SetMenuAvailabilityDto {
   @ApiProperty()
   @IsBoolean()
@@ -441,4 +476,11 @@ export class SendApproverOtpDto {
   @ApiProperty({ description: 'One of GET /pos/complimentary-approvers.' })
   @IsUUID()
   approverId!: string;
+}
+
+/** One print of a bill's invoice (or IHC slip) or its KOT. */
+export class RecordPrintDto {
+  @ApiProperty({ enum: ['INVOICE', 'KOT'] })
+  @IsIn(['INVOICE', 'KOT'])
+  kind!: 'INVOICE' | 'KOT';
 }

@@ -414,6 +414,7 @@ describe.skipIf(!databaseUrl)(
           "channel": null,
           "collectedAt": null,
           "grandTotal": null,
+          "hasPacks": "boolean",
           "id": "string",
           "instructions": null,
           "items": [],
@@ -1210,7 +1211,7 @@ describe.skipIf(!databaseUrl)(
         });
         expect([again.status, again.body.message]).toEqual([
           429,
-          'An OTP was just sent. Wait a minute before asking for another.',
+          'An OTP was just sent. Wait 30 seconds before asking for another.',
         ]);
         const wrong = await guest('POST', qr('/guest-verify'), {
           mobile: staffMobile,

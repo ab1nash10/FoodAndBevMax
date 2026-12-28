@@ -34,6 +34,8 @@ export interface Hospital {
   razorpayKeyId: string | null;
   /** Masked, or null when unset. */
   razorpayKeySecret: string | null;
+  /** Its tills sell MRP items by scanning the pack; off, the cashier taps them. */
+  scanToSell: boolean;
   state: string | null;
   title: string;
   updatedAt: string;
@@ -94,6 +96,7 @@ export interface HospitalInput {
   razorpayKeyId?: string | null;
   /** Left out, the saved secret stays. */
   razorpayKeySecret?: string;
+  scanToSell?: boolean;
   state?: string;
   title?: string;
   visitingCardAddress?: string | null;

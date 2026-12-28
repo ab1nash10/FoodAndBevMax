@@ -90,23 +90,13 @@ test('not set up: nothing is sent and the admin is told why', async () => {
   await assert.rejects(service.send(day, user), ServiceUnavailableException);
 });
 
-test('a day goes to the ERP only once a Super Admin approved every one of its shifts', async () => {
+test('a day goes to the ERP without its shifts approved: Approvals is gone (the user, 2026-12-27)', async () => {
   const fetch = vi.fn(() => Promise.resolve(new Response('{"success":true,"returnValue":1}')));
   vi.stubGlobal('fetch', fetch);
   const waiting = setup({ shifts: { approved: 1, total: 3 } });
 
-  await assert.rejects(
-    waiting.service.send(day, user),
-    (error: unknown) =>
-      error instanceof ConflictException &&
-      error.message ===
-        'Approve every shift of this day before sending it to the ERP: 2 shifts are not approved yet.',
-  );
-  assert.equal(fetch.mock.calls.length, 0);
-  assert.equal(waiting.saved.length, 0);
-
-  const approved = setup({ shifts: { approved: 3, total: 3 } });
-  assert.equal((await approved.service.send(day, user)).status, 'SUCCESS');
+  assert.equal((await waiting.service.send(day, user)).status, 'SUCCESS');
+  assert.equal(fetch.mock.calls.length, 1);
 });
 
 test('a day is sent only once it is over', async () => {

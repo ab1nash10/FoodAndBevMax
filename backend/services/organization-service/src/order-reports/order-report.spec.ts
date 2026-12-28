@@ -162,7 +162,7 @@ describe('amendRefusal', () => {
       'A cancelled bill cannot be amended.',
     );
     expect(amendRefusal({ ...bill, isComplimentary: true }, change, now)).toBe(
-      'A complimentary bill has no payment mode to change.',
+      'An IHC (complimentary) bill cannot be amended or cancelled.',
     );
     expect(amendRefusal({ ...bill, onlinePaid: true }, change, now)).toBe(
       'This bill was paid through the payment gateway or card machine, so its payment mode cannot be changed.',
@@ -204,14 +204,19 @@ describe('cancelRefusal', () => {
     status: 'COLLECTED',
   };
 
-  it('cancels a bill paid by hand or online, complimentary or Pay later, within 48 hours', () => {
+  it('cancels a bill paid by hand or online, or Pay later, within 48 hours', () => {
     const bills: AmendableBill[] = [
       bill,
       { ...bill, onlinePaid: true, paymentMode: 'UPI' },
-      { ...bill, isComplimentary: true, paymentMode: null },
       { ...bill, paymentMode: 'PAY_LATER' },
     ];
-    expect(bills.map((each) => cancelRefusal(each, now))).toEqual([null, null, null, null]);
+    expect(bills.map((each) => cancelRefusal(each, now))).toEqual([null, null, null]);
+  });
+
+  it('never touches an IHC (complimentary) bill (the user, 2026-12-27)', () => {
+    expect(cancelRefusal({ ...bill, isComplimentary: true }, now)).toBe(
+      'An IHC (complimentary) bill cannot be amended or cancelled.',
+    );
   });
 
   it('refuses a cancelled bill, after 48 hours, a day sent to the ERP and an approved shift', () => {

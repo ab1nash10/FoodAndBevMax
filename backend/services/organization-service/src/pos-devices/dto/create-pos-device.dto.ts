@@ -87,12 +87,12 @@ export class CreatePosDeviceDto {
   @Type(() => PosDeviceUserDto)
   users?: PosDeviceUserDto[];
 
-  @ApiPropertyOptional({ default: false })
+  @ApiPropertyOptional({ default: true })
   @IsBoolean()
   @IsOptional()
   isKotPrintEnabled?: boolean;
 
-  @ApiPropertyOptional({ default: false })
+  @ApiPropertyOptional({ default: true })
   @IsBoolean()
   @IsOptional()
   isInvoicePrintEnabled?: boolean;

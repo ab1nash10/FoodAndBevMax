@@ -7,7 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ErpPostingStatus, ShiftReconciliationStatus, type Prisma } from '@prisma/client';
+import { ErpPostingStatus, type Prisma } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { ReportRow } from '../reports/report-builders';
@@ -62,27 +62,6 @@ export class ErpPostingsService {
     private readonly config: ConfigService,
     @Optional() private readonly auditLog?: AuditLogService,
   ) {}
-
-  /**
-   * How many shifts whose money the restaurant's day holds a Super Admin has not approved yet: the
-   * shifts its bills were made in, and those its Pay later bills' payments were collected in.
-   */
-  private async unapprovedShifts(day: { businessDate: Date; restaurantId: string }) {
-    const bills = await this.prisma.restaurantOrder.findMany({
-      select: { collectedShiftId: true, shiftId: true },
-      where: { ...day, OR: [{ shiftId: { not: null } }, { collectedShiftId: { not: null } }] },
-    });
-    const ids = [...new Set(bills.flatMap((bill) => [bill.shiftId, bill.collectedShiftId]))].filter(
-      (id): id is string => Boolean(id),
-    );
-    const approved = ids.length
-      ? await this.prisma.shiftReconciliation.count({
-          where: { shiftId: { in: ids }, status: ShiftReconciliationStatus.APPROVED },
-        })
-      : 0;
-
-    return ids.length - approved;
-  }
 
   private settings() {
     return {
@@ -189,14 +168,6 @@ export class ErpPostingsService {
     }
 
     const day = { businessDate: new Date(dto.businessDate), restaurantId: dto.restaurantId };
-    const waiting = await this.unapprovedShifts(day);
-
-    if (waiting > 0) {
-      throw new ConflictException(
-        `Approve every shift of this day before sending it to the ERP: ${waiting} ${waiting === 1 ? 'shift is' : 'shifts are'} not approved yet.`,
-      );
-    }
-
     await this.endStale(day);
 
     if (!dto.resend) {

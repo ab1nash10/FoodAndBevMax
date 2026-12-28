@@ -93,7 +93,11 @@ export class TransfersService {
       ...(query.hospitalId ? { hospitalId: query.hospitalId } : {}),
       ...(query.sourceId ? { sourceId: query.sourceId } : {}),
       ...(query.sourceType ? { sourceType: query.sourceType } : {}),
-      ...(query.status ? { status: query.status } : {}),
+      ...(query.status
+        ? { status: query.status }
+        : query.hideCancelled
+          ? { status: { not: TransferStatus.CANCELLED } }
+          : {}),
       ...(query.fromDate || query.toDate
         ? {
             transferDate: {

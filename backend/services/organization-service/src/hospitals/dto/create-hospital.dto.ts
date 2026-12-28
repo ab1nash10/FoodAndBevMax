@@ -154,6 +154,15 @@ export class CreateHospitalDto {
   @IsOptional()
   gstApplicable?: boolean;
 
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'Its tills sell MRP items by the batch scanned off the pack; false: tapped, earliest batch first.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  scanToSell?: boolean;
+
   @ApiPropertyOptional({ example: 'MAX' })
   @IsOptional()
   @IsString()

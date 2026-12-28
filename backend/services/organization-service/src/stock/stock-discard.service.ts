@@ -4,13 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { StockTransactionType } from '@prisma/client';
+import { InventoryLocationType, StockTransactionType } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { ActorContext } from '../common/request-context';
 import { toDateOnly, toNumber } from '../common/values';
 import { siteBusinessDate } from '../pos/pos-pricing';
-import type { DiscardStockDto } from './dto/discard-stock.dto';
+import type { DiscardPackDto, DiscardStockDto } from './dto/discard-stock.dto';
 import { discardProblem, discardRemarks } from './stock-discard';
 
 /**
@@ -24,6 +24,37 @@ export class StockDiscardService {
     private readonly auditLog: AuditLogService,
     private readonly prisma: PrismaService,
   ) {}
+
+  /** A damaged pack handed back at a till before payment: written off its batch at the counter. */
+  async discardPack(dto: DiscardPackDto, context: ActorContext) {
+    const balance = await this.prisma.stockBalance.findFirst({
+      orderBy: { businessDate: { nulls: 'last', sort: 'asc' } },
+      select: { id: true },
+      where: {
+        availableQty: { gte: 1 },
+        batchNumber: { equals: dto.batchNumber, mode: 'insensitive' },
+        deletedAt: null,
+        expiryDate: dto.expiryDate ? new Date(dto.expiryDate) : null,
+        itemId: dto.itemId,
+        locationId: dto.counterId,
+        locationType: InventoryLocationType.COUNTER,
+      },
+    });
+
+    if (!balance) {
+      throw new NotFoundException(`Batch ${dto.batchNumber} is not at this counter any more.`);
+    }
+
+    return this.discard(
+      {
+        note: 'Handed back at the till',
+        quantity: 1,
+        reason: 'DAMAGED',
+        stockBalanceId: balance.id,
+      },
+      context,
+    );
+  }
 
   async discard(dto: DiscardStockDto, context: ActorContext) {
     const now = new Date();

@@ -356,11 +356,15 @@ function serviceWith(
         ) ?? null,
       findUniqueOrThrow: ({ where }: { where: { id: string } }) =>
         orders.find((order) => order.id === where.id)!,
-      update: ({ data, where }: { data: Record<string, unknown>; where: { id: string } }) =>
-        Object.assign(
-          orders.find((order) => order.id === where.id)!,
-          data,
-        ),
+      update: ({ data, where }: { data: Record<string, unknown>; where: { id: string } }) => {
+        const order = orders.find((entry) => entry.id === where.id)!;
+        // Prisma's { increment } on a counter, as a print count takes it.
+        for (const [key, value] of Object.entries(data)) {
+          const step = (value as { increment?: number } | null)?.increment;
+          order[key] = step === undefined ? value : Number(order[key] ?? 0) + step;
+        }
+        return order;
+      },
       // A collection: only onto a bill still due.
       updateMany: ({
         data,
@@ -429,11 +433,15 @@ function serviceWith(
     },
     stockLedger: {
       create: ({ data }: { data: Record<string, unknown> }) => ledger.push(data),
-      findMany: ({ where }: { where: { referenceId: string; transactionType: string } }) =>
+      findMany: ({
+        where,
+      }: {
+        where: { referenceId: string; transactionType: { in: string[] } };
+      }) =>
         ledger.filter(
           (entry) =>
             entry.referenceId === where.referenceId &&
-            entry.transactionType === where.transactionType,
+            where.transactionType.in.includes(String(entry.transactionType)),
         ),
     },
     user: { findUnique: () => ({ employeeCode: 'C001', name: 'Asha' }) },
@@ -1255,8 +1263,8 @@ test('a cancel puts each quantity back on the stock row the sale took it from', 
     [
       ['day-21', 1, 0, 0],
       ['day-22', 2, 0, 3],
-      [undefined, 0, 1, 1],
-      [undefined, 0, 2, 5],
+      ['day-21', 0, 1, 1],
+      ['day-22', 0, 2, 5],
     ],
   );
 });
@@ -1952,4 +1960,22 @@ test('a gateway payment another bill takes meanwhile does not collect a Pay late
     (error: unknown) =>
       error instanceof ConflictException && /already on another bill/.test(error.message),
   );
+});
+
+test('each print of a bill is counted: the first is the original, every later one a duplicate', async () => {
+  const { audits, service } = serviceWith();
+  const placed = await service.createOrder(bill(), cashier);
+  audits.length = 0;
+
+  assert.equal((await service.recordPrint(placed.id, 'INVOICE', cashier)).copy, 1);
+  assert.equal((await service.recordPrint(placed.id, 'INVOICE', cashier)).copy, 2);
+  // The KOT counts on its own.
+  assert.equal((await service.recordPrint(placed.id, 'KOT', cashier)).copy, 1);
+  assert.equal((await service.recordPrint(placed.id, 'INVOICE', cashier)).copy, 3);
+  // Who printed each duplicate is kept; the original is not news.
+  assert.deepEqual(
+    audits.map((entry) => entry.action),
+    ['BILL_DUPLICATE_PRINTED', 'BILL_DUPLICATE_PRINTED'],
+  );
+  await assert.rejects(service.recordPrint('nope', 'KOT', cashier), NotFoundException);
 });

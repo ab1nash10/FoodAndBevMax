@@ -22,6 +22,7 @@ import {
   type Body,
   type Harness,
 } from '../testing/int-harness.js';
+import { PosService } from './pos.service.js';
 
 // The images set no TZ, so production runs in UTC and so does this suite.
 process.env.TZ = 'UTC';
@@ -405,6 +406,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           "hospitalCode": "string",
           "hospitalName": "string",
           "id": "string",
+          "scanToSell": "boolean",
         },
         "hospitalId": "string",
         "id": "string",
@@ -468,6 +470,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "hospitalCode": "string",
               "hospitalName": "string",
               "id": "string",
+              "scanToSell": "boolean",
             },
             "hospitalId": "string",
             "id": "string",
@@ -616,8 +619,10 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           },
           "id": "string",
           "instructions": null,
+          "invoicePrints": "number",
           "isComplimentary": "boolean",
           "kotNumber": "string",
+          "kotPrints": "number",
           "lines": [
             {
               "discountAmount": "number",
@@ -1189,6 +1194,8 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       employeeCode: staff.onRoll,
       grandTotal: 25,
       isComplimentary: true,
+      // IHC bills count their own order numbers, apart from paid ones (the user, 2026-12-27).
+      orderNumber: '0001',
       paymentMode: null,
       paymentReference: null,
       status: 'PREPARING',
@@ -1334,8 +1341,10 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
           },
           "id": "string",
           "instructions": null,
+          "invoicePrints": "number",
           "isComplimentary": "boolean",
           "kotNumber": "string",
+          "kotPrints": "number",
           "lines": [
             {
               "discountAmount": "number",
@@ -1504,6 +1513,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "hospitalCode": "string",
               "hospitalName": "string",
               "id": "string",
+              "scanToSell": "boolean",
             },
             "hospitalId": "string",
             "id": "string",
@@ -1566,6 +1576,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
               "hospitalCode": "string",
               "hospitalName": "string",
               "id": "string",
+              "scanToSell": "boolean",
             },
             "hospitalId": "string",
             "id": "string",
@@ -2290,7 +2301,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       codes.push({ mobile: to, otp });
       return Promise.resolve();
     });
-    // A code sent a run ago would hold the next back a minute.
+    // A code sent a run ago would hold the next back.
     await h.rawQuery(
       'DELETE FROM staff_discount_otps WHERE employee_code = $1',
       `approver:${approver.id}`,
@@ -2340,6 +2351,48 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
         `comp-otp-${run}`,
       ),
     ).toEqual([{ complimentary_approved_by: approver.id, complimentary_for: 'STAFF' }]);
+    // No amendment of an IHC bill, not even a cancel (the user, 2026-12-27).
+    const amendCancel = await h.api('POST', `/order-reports/${String(billed.data.id)}/cancel`, {
+      reason: 'Wrong bill',
+    });
+    expect([amendCancel.status, amendCancel.body.message]).toEqual([
+      409,
+      'An IHC (complimentary) bill cannot be amended or cancelled.',
+    ]);
+
+    // Another code to the same approver: after 30 seconds (the user, 2026-12-27).
+    const sendAgain = async (secondsLater: number) => {
+      await h.rawQuery(
+        `UPDATE staff_discount_otps SET created_at = now() - make_interval(secs => $2::int)
+          WHERE employee_code = $1`,
+        `approver:${approver.id}`,
+        secondsLater,
+      );
+      return cashier.api('POST', '/pos/complimentary-approvers/otp', {
+        approverId: approver.id,
+        counterId: fx.counterId,
+      });
+    };
+    const tooSoon = await sendAgain(25);
+    expect([tooSoon.status, tooSoon.body.message]).toEqual([
+      429,
+      'A code was just sent. Wait 30 seconds before sending another.',
+    ]);
+    expect((await sendAgain(31)).status).toBe(201);
+
+    // Twenty a day to one approver (the user, 2026-12-27): two so far, 17 more, then the 20th.
+    await h.rawQuery(
+      `INSERT INTO staff_discount_otps (id, employee_code, restaurant_id, code_hash, expires_at)
+        SELECT gen_random_uuid(), $1, $2::uuid, 'x', now() FROM generate_series(1, 17)`,
+      `approver:${approver.id}`,
+      fx.restaurantId,
+    );
+    expect((await sendAgain(31)).status).toBe(201);
+    const oneTooMany = await sendAgain(31);
+    expect([oneTooMany.status, oneTooMany.body.message]).toEqual([
+      429,
+      'Too many codes today for this approver. Pick another approver.',
+    ]);
   });
 
   it('order amendments: a bill paid by hand or online is cancelled there; one paid online only that way', async () => {
@@ -2409,5 +2462,151 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       ),
     );
     expect(firstOf(kept)).toMatchObject({ remarks: 'Guest left', type: 'CANCEL' });
+  });
+
+  it('a guest’s own cancel puts the stock back on its batch, only before the kitchen accepts', async () => {
+    const before = await counterBatches(fx.counterId, sandwich.itemId);
+    const sold = await bill('sandwich-guest', {
+      lines: [
+        {
+          batchNumber: `LATE-${run}`,
+          expiryDate: day(30),
+          menuId: sandwich.menuId,
+          quantity: 1,
+        },
+      ],
+    });
+    expect(sold.status).toBe(201);
+    expect(await counterBatches(fx.counterId, sandwich.itemId)).not.toEqual(before);
+    const pos = h.app.get(PosService);
+
+    // Being made: too late, and nothing moves.
+    expect(await pos.cancelByGuest(idOf(sold.data))).toBe(false);
+    expect(await counterBatches(fx.counterId, sandwich.itemId)).not.toEqual(before);
+
+    // As a guest's order waits for the kitchen.
+    await h.rawQuery(
+      "UPDATE restaurant_orders SET status = 'PLACED' WHERE id = $1::uuid",
+      idOf(sold.data),
+    );
+    expect(await pos.cancelByGuest(idOf(sold.data))).toBe(true);
+    expect(await counterBatches(fx.counterId, sandwich.itemId)).toEqual(before);
+    // Twice is once.
+    expect(await pos.cancelByGuest(idOf(sold.data))).toBe(false);
+    expect(await counterBatches(fx.counterId, sandwich.itemId)).toEqual(before);
+  });
+
+  it('a guest’s order: the packs handed over swap the batches, and a cancel puts those back', async () => {
+    const before = await counterBatches(fx.counterId, sandwich.itemId);
+    const pack = (label: string, quantity: number, expiryDate: string) => ({
+      batchNumber: `${label}-${run}`,
+      expiryDate,
+      itemId: sandwich.itemId,
+      quantity,
+    });
+    const sold = await bill('sandwich-packs', {
+      lines: [
+        {
+          batchNumber: `SOON-${run}`,
+          expiryDate: day(10),
+          menuId: sandwich.menuId,
+          quantity: 2,
+        },
+      ],
+    });
+    expect(sold.status).toBe(201);
+    const id = idOf(sold.data);
+    const packs = (body?: unknown) => h.api(body ? 'PUT' : 'GET', `/pos/orders/${id}/packs`, body);
+    // The till's own bill was scanned as it was sold.
+    expect((await packs()).status).toBe(404);
+
+    const [payment] = await h.rawQuery<{ id: string }>(
+      `INSERT INTO online_payments (id, hospital_id, counter_id, provider, status, amount, provider_ref, payment_url, updated_at)
+       VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'RAZORPAY', 'PAID', 1, $3, 'x', now()) RETURNING id`,
+      fx.hospitalId,
+      fx.counterId,
+      `packs-${run}`,
+    );
+    await h.rawQuery(
+      `INSERT INTO qr_orders (id, hospital_id, restaurant_id, counter_id, client_order_id, channel, lines, grand_total, online_payment_id, billed_order_id, status, updated_at)
+       VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4, 'COUNTER', '[]', 1, $5::uuid, $6::uuid, 'BILLED', now())`,
+      fx.hospitalId,
+      fx.restaurantId,
+      fx.counterId,
+      `packs-${run}`,
+      payment!.id,
+      id,
+    );
+
+    // What the bill took counts as there to give.
+    const [asked] = (await packs()).data as unknown as Body[];
+    expect(asked).toMatchObject({ itemId: sandwich.itemId, quantity: 2 });
+    expect((asked!.batches as Body[]).find((row) => row.batchNumber === `SOON-${run}`)?.qty).toBe(
+      before.SOON,
+    );
+
+    const short = await packs({ packs: [pack('LATE', 1, day(30))] });
+    expect([short.status, short.body.message]).toEqual([
+      400,
+      `Scan all 2 of ${sandwich.name} on this order, no more and no less.`,
+    ]);
+    const swap = { packs: [pack('SOON', 1, day(10)), pack('LATE', 1, day(30))] };
+    // Twice is once.
+    for (const attempt of [swap, swap]) {
+      expect((await packs(attempt)).status).toBe(200);
+      expect(await counterBatches(fx.counterId, sandwich.itemId)).toEqual({
+        ...before,
+        LATE: Number(before.LATE) - 1,
+        SOON: Number(before.SOON) - 1,
+      });
+    }
+
+    await h.ok('PATCH', `/pos/orders/${id}/cancel`, { reason: 'Test' });
+    expect(await counterBatches(fx.counterId, sandwich.itemId)).toEqual(before);
+    expect((await packs(swap)).status).toBe(409);
+  });
+
+  it('a damaged pack handed back is written off its own batch at the counter', async () => {
+    const before = await counterBatches(fx.counterId, tea.itemId);
+    const label = Object.keys(before).find((key) => Number(before[key]) > 1)!;
+    const damaged = (batchNumber: string) =>
+      h.api('POST', '/pos/damaged-packs', {
+        ...teaBatch,
+        batchNumber,
+        counterId: fx.counterId,
+        itemId: tea.itemId,
+      });
+
+    expect((await damaged(teaBatch.batchNumber)).status).toBe(201);
+    const after = await counterBatches(fx.counterId, tea.itemId);
+    expect(after).toEqual({ ...before, [label]: Number(before[label]) - 1 });
+    expect((await damaged('NOPE')).status).toBeGreaterThanOrEqual(400);
+    expect(await counterBatches(fx.counterId, tea.itemId)).toEqual(after);
+  });
+
+  it('a location that does not scan to sell: MRP lines name no batch, earliest expiry first', async () => {
+    // Where the location does not scan to sell (the user, 2026-12-28), the line names no batch
+    // and the earliest unexpired one goes first; never more than the counter holds (SOON 2, LATE 5 by now).
+    await h.ok('PUT', `/hospitals/${fx.hospitalId}`, { scanToSell: false });
+    try {
+      const byHand = await bill('sandwich-by-hand', {
+        lines: [{ menuId: sandwich.menuId, quantity: 4 }],
+      });
+      expect(byHand.status).toBe(201);
+      expect(await ledgerOf(sandwich.itemId, idOf(byHand.data))).toEqual([
+        ['LATE', 'SALE_OUT', 0, 2, 3],
+        ['SOON', 'SALE_OUT', 0, 2, 0],
+      ]);
+      await h.ok('PATCH', `/pos/orders/${idOf(byHand.data)}/cancel`, { reason: 'Test' });
+      const tooMany = await bill('sandwich-too-many', {
+        lines: [{ menuId: sandwich.menuId, quantity: 9 }],
+      });
+      expect([tooMany.status, tooMany.body.message]).toEqual([
+        400,
+        `Only 7 of ${sandwich.name} left at this counter; receive more stock or take it off the bill.`,
+      ]);
+    } finally {
+      await h.ok('PUT', `/hospitals/${fx.hospitalId}`, { scanToSell: true });
+    }
   });
 });

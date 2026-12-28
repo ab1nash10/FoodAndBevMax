@@ -588,13 +588,16 @@ test('no QR order without a confirmed sign-in', async () => {
   assert.equal(created.length, 0);
 });
 
-test('a guest waits a minute before asking for another OTP', async () => {
+test('a guest waits 30 seconds before asking for another OTP', async () => {
   const { service, texts } = setUp();
 
   await service.sendGuestOtp('restaurant-1', 'token', { mobile: '9811122233', name: 'Meera' });
   await assert.rejects(
     service.sendGuestOtp('restaurant-1', 'token', { mobile: '9811122233', name: 'Meera' }),
-    (error) => error instanceof HttpException && error.getStatus() === 429,
+    (error) =>
+      error instanceof HttpException &&
+      error.getStatus() === 429 &&
+      error.message === 'An OTP was just sent. Wait 30 seconds before asking for another.',
   );
   assert.equal(texts.length, 1);
 });
@@ -1088,7 +1091,7 @@ test('a cancelled PayU link is asked again every run for 30 minutes, then once a
 });
 
 test('a guest cancels their paid order only while the kitchen has not accepted it; the payment is then owed back', async () => {
-  const updates: Array<{ data: Record<string, unknown>; where: Record<string, unknown> }> = [];
+  const cancelled: string[] = [];
   let kitchen = 'PLACED';
   const prisma = {
     qrOrder: {
@@ -1114,38 +1117,29 @@ test('a guest cancels their paid order only while the kitchen has not accepted i
           status: 'BILLED',
         }),
     },
-    restaurantOrder: {
-      updateMany: (args: { data: Record<string, unknown>; where: Record<string, unknown> }) => {
-        updates.push(args);
-        const hit = args.where.status === kitchen;
-        if (hit) kitchen = String(args.data.status);
-        return Promise.resolve({ count: hit ? 1 : 0 });
-      },
-    },
   };
-  const audits: unknown[] = [];
   const service = new QrOrdersService(
     { get: () => undefined, getOrThrow: () => 'secret' } as unknown as ConfigService,
     {} as OnlinePaymentsService,
-    {} as PosService,
+    {
+      // Puts the stock back and records it: pos.int.spec's.
+      cancelByGuest: (id: string) => {
+        if (kitchen !== 'PLACED') return Promise.resolve(false);
+        cancelled.push(id);
+        kitchen = 'CANCELLED';
+        return Promise.resolve(true);
+      },
+    } as unknown as PosService,
     prisma as unknown as PrismaService,
     {} as SmsService,
     {} as RedisService,
-    {
-      record: (entry: unknown) => Promise.resolve(void audits.push(entry)),
-    } as unknown as AuditLogService,
   );
   const key = createHmac('sha256', 'secret').update('qr-order:order-1').digest('base64url');
 
   const view = await service.cancelPlaced('order-1', key);
 
-  // Only from PLACED: a kitchen that accepted it meanwhile wins.
-  assert.equal(updates[0]!.where.id, 'bill-1');
-  assert.equal(updates[0]!.where.status, 'PLACED');
-  assert.equal(updates[0]!.data.status, 'CANCELLED');
-  assert.ok(updates[0]!.data.cancelledAt instanceof Date);
+  assert.deepEqual(cancelled, ['bill-1']);
   assert.equal(view.kitchenStatus, 'CANCELLED');
-  assert.equal(audits.length, 1);
   // The page has the restaurant's number for its Call restaurant button.
   assert.equal(view.restaurantMobile, '9811111111');
 

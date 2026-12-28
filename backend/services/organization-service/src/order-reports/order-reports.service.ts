@@ -846,12 +846,23 @@ export class OrderReportsService {
 
       const order = await lockBill(tx, found);
       const current = await tx.restaurantOrder.findUniqueOrThrow({
-        select: { paymentMode: true, paymentReference: true, placedAt: true },
+        select: {
+          isComplimentary: true,
+          paymentMode: true,
+          paymentReference: true,
+          placedAt: true,
+        },
         where: { id },
       });
       const { erpSent, shiftApproved } = await billFinality(tx, order);
       const refusal = cancelRefusal(
-        { erpSent, placedAt: current.placedAt, shiftApproved, status: order.status },
+        {
+          erpSent,
+          isComplimentary: current.isComplimentary,
+          placedAt: current.placedAt,
+          shiftApproved,
+          status: order.status,
+        },
         new Date(),
       );
 

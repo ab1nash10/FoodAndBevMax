@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -29,10 +30,14 @@ import {
   PosBedsQueryDto,
   PosMenuQueryDto,
   PosSummaryQueryDto,
+  RecordPrintDto,
   SendStaffOtpDto,
   SetMenuAvailabilityDto,
+  SetOrderPacksDto,
   VerifyStaffOtpDto,
 } from './dto/pos.dto';
+import { DiscardPackDto } from '../stock/dto/discard-stock.dto';
+import { StockDiscardService } from '../stock/stock-discard.service';
 import { PosService } from './pos.service';
 import { StaffDiscountOtpService } from './staff-discount-otp.service';
 import { RequireTill, TillGuard, tillKeyOf, type TillRequest } from './till.guard';
@@ -45,6 +50,7 @@ export class PosController {
   constructor(
     private readonly pos: PosService,
     private readonly staffOtp: StaffDiscountOtpService,
+    private readonly discards: StockDiscardService,
   ) {}
 
   @Get('counters')
@@ -352,6 +358,81 @@ export class PosController {
   @ApiOkResponse({ description: 'Bill returned.' })
   async detail(@Param('id', ParseUUIDPipe) id: string) {
     return { data: await this.pos.detail(id), message: 'Success', success: true };
+  }
+
+  @Post('orders/:id/prints')
+  // The till's prints, Bill history's and Orders & reports' (a desk: no till).
+  @RequireTill({ optional: true })
+  @Permissions('POS_ORDER_VIEW', 'ORDER_REPORT_VIEW')
+  @ApiOperation({
+    summary: "Count a print of a bill's invoice or KOT; after the first, a duplicate",
+  })
+  @ApiOkResponse({ description: 'Copy number returned.' })
+  async recordPrint(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: RecordPrintDto,
+    @CurrentUser() user: JwtRequestUser,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.pos.recordPrint(id, body.kind, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  /** One pack, damaged, handed back at the till. Discarding anything more needs STOCK_DISCARD. */
+  @Post('damaged-packs')
+  @RequireTill({ from: 'body', kind: 'counterId' })
+  @Permissions('POS_ORDER_CREATE')
+  @ApiOperation({ summary: 'Write off one damaged pack handed back at a till' })
+  @ApiOkResponse({ description: 'Pack written off.' })
+  async discardPack(
+    @Body() body: DiscardPackDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.discards.discardPack(body, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Get('orders/:id/packs')
+  @RequireTill({ from: 'param', kind: 'billId', name: 'id', optional: true })
+  @Permissions('ORDER_UPDATE')
+  @ApiOperation({ summary: "The MRP packs of a guest's order, with the batches they may be" })
+  @ApiOkResponse({ description: 'Packs returned.' })
+  async orderPacks(@Param('id', ParseUUIDPipe) id: string) {
+    return { data: await this.pos.orderPacks(id), message: 'Success', success: true };
+  }
+
+  @Put('orders/:id/packs')
+  @RequireTill({ from: 'param', kind: 'billId', name: 'id', optional: true })
+  @Permissions('ORDER_UPDATE')
+  @ApiOperation({ summary: "The batches handed over for a guest's order: its stock follows them" })
+  @ApiOkResponse({ description: 'Packs saved.' })
+  async setOrderPacks(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: SetOrderPacksDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.pos.setOrderPacks(id, body, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
   }
 
   @Patch('orders/:id/cancel')

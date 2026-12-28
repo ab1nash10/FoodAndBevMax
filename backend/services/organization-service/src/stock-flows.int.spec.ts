@@ -888,7 +888,8 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       ),
     );
     expect(invoiceNo(comp)).toBeGreaterThan(0);
-    expect(comp.orderNumber).toBe('0002');
+    // Its order number too is counted apart from paid bills (the user, 2026-12-27).
+    expect(comp.orderNumber).toBe('0001');
     expect(await counterQty()).toBe(2);
 
     const cancelled = await api('PATCH', `/pos/orders/${idOf(created.data)}/cancel`, {

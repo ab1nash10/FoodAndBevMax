@@ -16,8 +16,9 @@ import { approverKey, codeHash, sha256 } from './staff-discount-confirm';
 const CODE_TTL_MS = 5 * 60_000;
 // Long enough for a guest to pay a UPI or card payment the bill then takes.
 const TOKEN_TTL_MS = 15 * 60_000;
-const RESEND_AFTER_MS = 60_000;
-const MAX_SENDS_PER_DAY = 10;
+const STAFF_LIMITS = { perDay: 10, resendAfterSeconds: 60 };
+// The approver is waited for at the counter (the user, 2026-12-27).
+const APPROVER_LIMITS = { perDay: 20, resendAfterSeconds: 30 };
 const MAX_WRONG_TRIES = 5;
 
 /**
@@ -65,7 +66,7 @@ export class StaffDiscountOtpService {
       );
     }
 
-    return this.sendCode(employeeCode, mobile, counter.restaurantId, {
+    return this.sendCode(employeeCode, mobile, counter.restaurantId, STAFF_LIMITS, {
       tooMany: 'Too many codes today for this employee. Bill without the staff discount.',
       unavailable: 'Codes cannot be sent right now. Bill without the staff discount.',
     });
@@ -97,7 +98,7 @@ export class StaffDiscountOtpService {
       );
     }
 
-    return this.sendCode(approverKey(approver.id), mobile, counter.restaurantId, {
+    return this.sendCode(approverKey(approver.id), mobile, counter.restaurantId, APPROVER_LIMITS, {
       tooMany: 'Too many codes today for this approver. Pick another approver.',
       unavailable: 'Codes cannot be sent right now. Try again in a minute.',
     });
@@ -107,6 +108,7 @@ export class StaffDiscountOtpService {
     employeeCode: string,
     mobile: string,
     restaurantId: string,
+    { perDay, resendAfterSeconds }: { perDay: number; resendAfterSeconds: number },
     messages: { tooMany: string; unavailable: string },
   ) {
     const now = Date.now();
@@ -115,13 +117,13 @@ export class StaffDiscountOtpService {
       where: { createdAt: { gte: new Date(now - 24 * 60 * 60_000) }, employeeCode },
     });
 
-    if (recent.some((row) => row.createdAt.getTime() > now - RESEND_AFTER_MS)) {
+    if (recent.some((row) => row.createdAt.getTime() > now - resendAfterSeconds * 1000)) {
       throw new HttpException(
-        'A code was just sent. Wait a minute before sending another.',
+        `A code was just sent. Wait ${resendAfterSeconds} seconds before sending another.`,
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
-    if (recent.length >= MAX_SENDS_PER_DAY) {
+    if (recent.length >= perDay) {
       throw new HttpException(messages.tooMany, HttpStatus.TOO_MANY_REQUESTS);
     }
 

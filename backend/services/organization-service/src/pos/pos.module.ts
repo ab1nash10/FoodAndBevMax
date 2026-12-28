@@ -1,6 +1,7 @@
 import { RedisService, SmsService } from '@aahar/auth';
 import { Module } from '@nestjs/common';
 import { CommonModule } from '../common/common.module';
+import { StockModule } from '../stock/stock.module';
 import { KioskController } from './kiosk.controller';
 import { KioskService } from './kiosk.service';
 import { PosController } from './pos.controller';
@@ -25,7 +26,7 @@ import { ShiftsService } from './shifts.service';
     OnlinePaymentsController,
     QrOrdersController,
   ],
-  imports: [CommonModule],
+  imports: [CommonModule, StockModule],
   exports: [OnlinePaymentsService, PosService, StewardPaymentsService],
   providers: [
     PosService,

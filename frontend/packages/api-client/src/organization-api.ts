@@ -67,6 +67,8 @@ import type {
   KitchenBoardFeed,
   RoomDeliveries,
   StewardMachine,
+  OrderPackInput,
+  OrderPackItem,
   OrderStep,
   UndeliveredReason,
   RefundOwed,
@@ -596,9 +598,9 @@ export function createOrganizationApi(options: ApiClientOptions) {
           allowed: boolean;
           /** The locations of the till's restaurants: the POS opens while one is picked. */
           hospitalIds: string[];
-          /** The POS device's Invoice print switch: the till prints each paid bill by itself. */
+          /** The POS device's Invoice print switch: the till prints each placed order's bill. */
           printInvoice: boolean;
-          /** The POS device's KOT print switch: the till prints each paid bill's KOT by itself. */
+          /** The POS device's KOT print switch: the till prints each placed order's KOT. */
           printKot: boolean;
           restaurants: string[];
           /** The POS device's name; null when this browser is no till. */
@@ -694,6 +696,12 @@ export function createOrganizationApi(options: ApiClientOptions) {
     getPosBill(id: string) {
       return client.request<ApiResponse<PosBill>>(`/pos/orders/${id}`);
     },
+    /** Counts a print of a bill's invoice or KOT: copy 1 is the original, later ones duplicates. */
+    recordBillPrint(id: string, kind: 'INVOICE' | 'KOT') {
+      return client.request<
+        ApiResponse<{ copy: number; invoicePrints: number; kotPrints: number }>
+      >(`/pos/orders/${id}/prints`, { body: { kind }, method: 'POST' });
+    },
     /** The online UPI providers set up on the server, in the order to offer them. */
     /** The UPI gateway the counter's location offers: its Online Payment Option, if set up. */
     listOnlinePaymentProviders(counterId: string) {
@@ -752,6 +760,27 @@ export function createOrganizationApi(options: ApiClientOptions) {
         `/pos/complimentary-requests/${id}/reject`,
         { body: { reason }, method: 'POST' },
       );
+    },
+    /** One damaged pack handed back at the till: written off its batch at the counter. */
+    discardPosPack(body: {
+      batchNumber: string;
+      counterId: string;
+      expiryDate?: string;
+      itemId: string;
+    }) {
+      return client.request<ApiResponse<{ availableQty: number }>>('/pos/damaged-packs', {
+        body,
+        method: 'POST',
+      });
+    },
+    getOrderPacks(id: string) {
+      return client.request<ApiResponse<OrderPackItem[]>>(`/pos/orders/${id}/packs`);
+    },
+    setOrderPacks(id: string, packs: OrderPackInput[]) {
+      return client.request<ApiResponse<OrderPackItem[]>>(`/pos/orders/${id}/packs`, {
+        body: { packs },
+        method: 'PUT',
+      });
     },
     cancelPosBill(id: string, reason: string) {
       return client.request<ApiResponse<PosBill>>(`/pos/orders/${id}/cancel`, {

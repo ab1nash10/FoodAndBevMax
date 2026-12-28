@@ -192,6 +192,7 @@ exports[`organization setup masters (integration) > hospitals: create with a Mai
     "postalCode": "string",
     "razorpayKeyId": null,
     "razorpayKeySecret": null,
+    "scanToSell": "boolean",
     "state": "string",
     "title": "string",
     "updatedAt": "string",

@@ -33,6 +33,7 @@ import { StockService } from './stock.service';
     CounterStockController,
     StockDiscardsController,
   ],
+  exports: [StockDiscardService],
   imports: [CommonModule],
   providers: [StockDiscardService, StockRepository, StockService],
 })

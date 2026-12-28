@@ -23,6 +23,7 @@ import {
   StockReferenceType,
   StockTransactionType,
   type ComplimentaryRequest,
+  type StockLedger,
 } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { openField } from '../common/field-crypto';
@@ -37,6 +38,8 @@ import { addStock } from '../common/stock-balances';
 import { optionalText, toDateOnly, toNumber } from '../common/values';
 import { inMenuOrder, menuOrderBy } from '../restaurant-menus/menu-order';
 import type {
+  OrderPackDto,
+  SetOrderPacksDto,
   CancelPosOrderDto,
   CollectPaymentDto,
   CreatePosOrderDto,
@@ -108,6 +111,10 @@ interface StockTake {
   quantity: number;
 }
 
+/** One batch of an item, however its number was typed. */
+const packKey = (pack: { batchNumber: string | null; expiryDate: Date | null; itemId: string }) =>
+  `${pack.itemId}|${pack.batchNumber?.toLowerCase() ?? ''}|${pack.expiryDate?.toISOString().slice(0, 10) ?? ''}`;
+
 /**
  * Whether an item sells only from stock the counter holds: every item but a Live (cooked to
  * order) one, at the till (the user, 2026-12-10) and on guests' QR and kiosk orders (2026-12-15).
@@ -124,7 +131,8 @@ const stockOf = (stock: Map<string, number>, itemId: string, itemType: ItemType 
 /**
  * A bill's lines as stock to take: lines of one item and batch add up. At the till an MRP item
  * sells only by the batch scanned off its pack (the user, 2026-12-04), so its line has to name one
- * (`scannedAtTill`); a guest's QR or kiosk order takes the earliest batch on the counter's shelf.
+ * (`scannedAtTill`). A guest's QR or kiosk order, and a till whose location does not scan to sell
+ * (2026-12-28), take the earliest batch on the counter's shelf.
  */
 function stockTakes(
   priced: ReadonlyArray<{
@@ -223,6 +231,7 @@ const counterSelect = {
       hospitalCode: true,
       hospitalName: true,
       id: true,
+      scanToSell: true,
     },
   },
   hospitalId: true,
@@ -351,7 +360,10 @@ function toOrderResponse(
     id: order.id,
     instructions: order.instructions,
     isComplimentary: order.isComplimentary,
+    // Prints so far: after the first, each is a duplicate (the user, 2026-12-27).
+    invoicePrints: order.invoicePrints,
     kotNumber: kotNumber(order),
+    kotPrints: order.kotPrints,
     lines: order.lines.map((line) => ({
       discountAmount: toNumber(line.discountAmount),
       gstAmount: toNumber(line.gstAmount),
@@ -514,7 +526,7 @@ export class PosService {
   ): Promise<{
     allowed: boolean;
     hospitalIds: string[];
-    /** The device's print switches: the till prints the bill and its KOT once it is paid. */
+    /** The device's print switches: the till prints each placed order's bill and KOT. */
     printInvoice: boolean;
     printKot: boolean;
     restaurants: string[];
@@ -912,7 +924,13 @@ export class PosService {
         include: {
           category: { select: { categoryName: true, id: true, sortOrder: true } },
           item: {
-            select: { isActive: true, itemCode: true, itemName: true, itemType: true, type: true },
+            select: {
+              isActive: true,
+              itemCode: true,
+              itemName: true,
+              itemType: true,
+              type: true,
+            },
           },
         },
         orderBy: menuOrderBy,
@@ -1759,8 +1777,10 @@ export class PosService {
       where,
     });
     const taken = isComplimentary ? counts.ihcSequence : counts.billSequence;
+    // IHC (complimentary) and paid bills each count their own order numbers from #0001 a day,
+    // as their bill numbers do (the user, 2026-12-27).
     const ordersToday = await tx.restaurantOrder.count({
-      where: { businessDate, counterId: counter.id, source: OrderSource.COUNTER },
+      where: { businessDate, counterId: counter.id, isComplimentary, source: OrderSource.COUNTER },
     });
     // The short location code (the prefix without MAX, as the ERP unit), the financial year and
     // six digits (the user, 2026-12-04), within GST's 16 characters.
@@ -1851,7 +1871,7 @@ export class PosService {
     });
 
     // A guest's own QR or kiosk order (no one signed in) cannot scan its packs.
-    const toTake = stockTakes(priced, context.actorId !== undefined);
+    const toTake = stockTakes(priced, context.actorId !== undefined && counter.hospital.scanToSell);
     const onHold = await heldForReturn(tx, counter.hospitalId, [
       ...new Set([...toTake.values()].map((entry) => entry.itemId)),
     ]);
@@ -2295,6 +2315,41 @@ export class PosService {
     return this.detail(id);
   }
 
+  /**
+   * Counts one print of a bill's invoice (or IHC slip) or KOT, and says which copy it is: the first
+   * is the original, every later one prints marked DUPLICATE (the user, 2026-12-27).
+   */
+  async recordPrint(id: string, kind: 'INVOICE' | 'KOT', context: ActorContext) {
+    // Read under the user's own locations first: a bill elsewhere is not found.
+    const order = await this.prisma.restaurantOrder.findFirst({
+      select: { billNumber: true, id: true },
+      where: { id, source: OrderSource.COUNTER },
+    });
+
+    if (!order) throw new NotFoundException('Bill not found.');
+
+    const field = kind === 'INVOICE' ? 'invoicePrints' : 'kotPrints';
+    const saved = await this.prisma.restaurantOrder.update({
+      data: { [field]: { increment: 1 } },
+      select: { invoicePrints: true, kotPrints: true },
+      where: { id },
+    });
+    const copy = saved[field];
+
+    if (copy > 1) {
+      await this.auditLog.record({
+        action: 'BILL_DUPLICATE_PRINTED',
+        actorId: context.actorId,
+        entityId: id,
+        entityName: 'restaurant_orders',
+        ipAddress: context.ipAddress,
+        newValue: { copy, kind },
+      });
+    }
+
+    return { copy, invoicePrints: saved.invoicePrints, kotPrints: saved.kotPrints };
+  }
+
   async detail(id: string) {
     const order = await this.prisma.restaurantOrder.findFirst({
       include: orderDetailInclude,
@@ -2636,6 +2691,319 @@ export class PosService {
   }
 
   /**
+   * What an order still has out of the counter's stock, by the row it was sold from: what was put
+   * back since (packs swapped for another batch) is taken off its batch.
+   */
+  private async soldFrom(client: Client, orderId: string) {
+    const rows = await client.stockLedger.findMany({
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      where: {
+        deletedAt: null,
+        referenceId: orderId,
+        referenceType: StockReferenceType.ORDER,
+        transactionType: {
+          in: [StockTransactionType.SALE_OUT, StockTransactionType.SALE_CANCEL_IN],
+        },
+      },
+    });
+    const back = new Map<string, number>();
+
+    for (const row of rows) {
+      const key = packKey(row);
+      back.set(key, (back.get(key) ?? 0) + toNumber(row.qtyIn));
+    }
+
+    return rows.flatMap((entry) => {
+      const key = packKey(entry);
+      const returned = Math.min(back.get(key) ?? 0, toNumber(entry.qtyOut));
+      const left = toNumber(entry.qtyOut) - returned;
+      back.set(key, (back.get(key) ?? 0) - returned);
+      return left > 0 ? [{ entry, left }] : [];
+    });
+  }
+
+  /** Puts `qty` of what a sale took back on the counter, on its own batch, and records it. */
+  private async putBack(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    entry: StockLedger,
+    qty: number,
+    remarks: string,
+    now: Date,
+    context: ActorContext,
+  ) {
+    // Back on the row the sale took it from. A sale from before sales kept their row
+    // (2026-11-23) finds it again by batch and expiry, oldest business day first, as sales
+    // take stock.
+    const balanceId =
+      entry.stockBalanceId ??
+      (
+        await tx.stockBalance.findFirst({
+          orderBy: { businessDate: { nulls: 'last', sort: 'asc' } },
+          select: { id: true },
+          where: {
+            batchNumber: entry.batchNumber,
+            deletedAt: null,
+            expiryDate: entry.expiryDate,
+            itemId: entry.itemId,
+            locationId: entry.locationId,
+            locationType: entry.locationType,
+          },
+        })
+      )?.id;
+    const restored = balanceId
+      ? await tx.stockBalance.update({
+          data: {
+            availableQty: { increment: qty },
+            lastUpdatedOn: now,
+            updatedBy: context.actorId,
+          },
+          where: { id: balanceId },
+        })
+      : await addStock(
+          tx,
+          {
+            batchNumber: entry.batchNumber,
+            businessDate: null,
+            expiryDate: entry.expiryDate,
+            hospitalId: entry.hospitalId,
+            itemId: entry.itemId,
+            itemType: entry.itemType,
+            locationId: entry.locationId,
+            locationType: entry.locationType,
+          },
+          qty,
+          context.actorId,
+        );
+
+    await tx.stockLedger.create({
+      data: {
+        balanceAfter: toNumber(restored.availableQty),
+        batchNumber: entry.batchNumber,
+        businessDate: toDateOnly(siteBusinessDate(now)),
+        createdBy: context.actorId,
+        expiryDate: entry.expiryDate,
+        hospitalId: entry.hospitalId,
+        itemId: entry.itemId,
+        itemType: entry.itemType,
+        locationId: entry.locationId,
+        locationType: entry.locationType,
+        qtyIn: qty,
+        qtyOut: 0,
+        referenceId: orderId,
+        referenceType: StockReferenceType.ORDER,
+        remarks,
+        stockBalanceId: restored.id,
+        transactionDateTime: now,
+        transactionType: StockTransactionType.SALE_CANCEL_IN,
+        updatedBy: context.actorId,
+      },
+    });
+  }
+
+  /** A guest's bill (QR or kiosk) and how many of each MRP item it sold. */
+  private async guestPacks(client: Client, id: string) {
+    const bill = await client.restaurantOrder.findFirst({
+      select: {
+        ...countedSelect,
+        lines: {
+          select: {
+            itemId: true,
+            itemName: true,
+            quantity: true,
+            restaurantMenu: {
+              select: { item: { select: { itemType: true } }, storeId: true },
+            },
+          },
+        },
+      },
+      where: { id, qrOrder: { isNot: null }, source: OrderSource.COUNTER },
+    });
+
+    if (!bill?.counterId) throw new NotFoundException('Order not found.');
+
+    const items = new Map<string, { itemId: string; itemName: string; quantity: number }>();
+    for (const line of bill.lines) {
+      if (menuItemType(line.restaurantMenu) !== ItemType.MRP) continue;
+      const found = items.get(line.itemId);
+      if (found) found.quantity += line.quantity;
+      else {
+        items.set(line.itemId, {
+          itemId: line.itemId,
+          itemName: line.itemName,
+          quantity: line.quantity,
+        });
+      }
+    }
+
+    return { bill, counterId: bill.counterId, items };
+  }
+
+  /**
+   * The packs of a guest's order, for staff to scan as they hand them over: nobody scanned them
+   * when it was ordered, so the bill took the earliest batch. Each item with the batches it may be
+   * (the counter's, and those the bill took).
+   */
+  async orderPacks(id: string) {
+    const { bill, counterId, items } = await this.guestPacks(this.prisma, id);
+    const itemIds = [...items.keys()];
+    const [{ batches }, sold] = await Promise.all([
+      this.counterStock(
+        counterId,
+        itemIds,
+        this.prisma,
+        await heldForReturn(this.prisma, bill.hospitalId, itemIds),
+      ),
+      this.soldFrom(this.prisma, id),
+    ]);
+
+    return [...items.values()].map((item) => {
+      const list = (batches.get(item.itemId) ?? []).map((batch) => ({ ...batch }));
+
+      for (const { entry, left } of sold) {
+        if (entry.itemId !== item.itemId || !entry.batchNumber) continue;
+        const expiryDate = entry.expiryDate?.toISOString().slice(0, 10) ?? null;
+        const batch = list.find(
+          (row) => row.batchNumber === entry.batchNumber && row.expiryDate === expiryDate,
+        );
+        if (batch) batch.qty += left;
+        else {
+          list.push({
+            batchNumber: entry.batchNumber,
+            expired: false,
+            expiryDate,
+            held: false,
+            qty: left,
+          });
+        }
+      }
+
+      return { ...item, batches: list };
+    });
+  }
+
+  /**
+   * The packs actually handed over for a guest's order: the batches the bill took and they did not
+   * get go back, the ones they got come off. The bill, its money and each item's count stay.
+   */
+  async setOrderPacks(id: string, dto: SetOrderPacksDto, context: ActorContext) {
+    await this.prisma.$transaction(async (tx) => {
+      const { bill, counterId, items } = await this.guestPacks(tx, id);
+      const order = await lockBill(tx, bill);
+
+      if (order.status === OrderStatus.CANCELLED) {
+        throw new ConflictException('This order is cancelled: its packs are back in stock.');
+      }
+
+      const given = new Map<string, { expiryDate: string | null; pack: OrderPackDto }>();
+      const perItem = new Map<string, number>();
+      for (const pack of dto.packs) {
+        const expiryDate = pack.expiryDate ?? null;
+        const key = packKey({
+          batchNumber: pack.batchNumber,
+          expiryDate: expiryDate ? new Date(expiryDate) : null,
+          itemId: pack.itemId,
+        });
+        const quantity = (given.get(key)?.pack.quantity ?? 0) + pack.quantity;
+        given.set(key, { expiryDate, pack: { ...pack, quantity } });
+        perItem.set(pack.itemId, (perItem.get(pack.itemId) ?? 0) + pack.quantity);
+      }
+      for (const item of items.values()) {
+        if (perItem.get(item.itemId) !== item.quantity) {
+          throw new BadRequestException(
+            `Scan all ${item.quantity} of ${item.itemName} on this order, no more and no less.`,
+          );
+        }
+      }
+      if (perItem.size !== items.size) {
+        throw new BadRequestException('A pack scanned is not on this order.');
+      }
+
+      const now = new Date();
+      // What is still to come off once the packs already on the bill are counted.
+      const toTake = new Map([...given].map(([key, { pack }]) => [key, pack.quantity]));
+
+      for (const { entry, left } of await this.soldFrom(tx, id)) {
+        if (!items.has(entry.itemId)) continue;
+        const key = packKey(entry);
+        const kept = Math.min(left, toTake.get(key) ?? 0);
+        toTake.set(key, (toTake.get(key) ?? 0) - kept);
+        if (left > kept) {
+          await this.putBack(tx, id, entry, left - kept, 'Another batch was given', now, context);
+        }
+      }
+
+      const itemIds = [...items.keys()];
+      const rules = {
+        forPayments: await heldStock(tx, counterId, now),
+        onHold: await heldForReturn(tx, bill.hospitalId, itemIds),
+      };
+      for (const [key, { expiryDate, pack }] of given) {
+        const quantity = toTake.get(key) ?? 0;
+        if (quantity <= 0) continue;
+        await this.takeCounterStock(
+          tx,
+          { hospitalId: bill.hospitalId, id: counterId },
+          {
+            batchNumber: pack.batchNumber,
+            counted: true,
+            expiryDate,
+            itemId: pack.itemId,
+            name: items.get(pack.itemId)!.itemName,
+            quantity,
+          },
+          id,
+          toDateOnly(siteBusinessDate(now)),
+          now,
+          context,
+          rules,
+        );
+      }
+
+      await this.auditLog.record(
+        {
+          action: 'ORDER_PACKS',
+          actorId: context.actorId,
+          entityId: id,
+          entityName: 'restaurant_orders',
+          hospitalId: bill.hospitalId,
+          ipAddress: context.ipAddress,
+          newValue: { packs: [...given.values()].map(({ pack }) => ({ ...pack })) },
+        },
+        tx,
+      );
+    });
+
+    return this.orderPacks(id);
+  }
+
+  /**
+   * A guest cancels their own paid order's bill: only while the kitchen has not accepted it, and
+   * false once it has. Its stock goes back by batch, as any cancel's does.
+   */
+  async cancelByGuest(id: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const found = await tx.restaurantOrder.findUnique({ select: countedSelect, where: { id } });
+      if (!found) return false;
+
+      const order = await lockBill(tx, found);
+      const final = await billFinality(tx, order);
+      // The kitchen's accept takes no lock here, so the bill's own row (locked above) decides.
+      if (
+        order.status !== OrderStatus.PLACED ||
+        final.dayClosed ||
+        final.erpSent ||
+        final.shiftApproved
+      ) {
+        return false;
+      }
+
+      await this.cancelLocked(tx, order, 'Cancelled by the guest', {});
+      return true;
+    });
+  }
+
+  /**
    * The cancel itself, once a caller has checked who may and when, under lockBill: the stock back
    * on the counter, the bill cancelled, a guest's QR order told, the frozen figures counted again.
    * The till's (cancel above) and Order amendments' (order-reports cancel).
@@ -2648,83 +3016,9 @@ export class PosService {
   ) {
     const { id } = order;
     const now = new Date();
-    const sold = await tx.stockLedger.findMany({
-      where: {
-        deletedAt: null,
-        referenceId: id,
-        referenceType: StockReferenceType.ORDER,
-        transactionType: StockTransactionType.SALE_OUT,
-      },
-    });
 
-    for (const entry of sold) {
-      const qty = toNumber(entry.qtyOut);
-      // Back on the row the sale took it from. A sale from before sales kept their row
-      // (2026-11-23) finds it again by batch and expiry, oldest business day first, as sales
-      // take stock.
-      const balanceId =
-        entry.stockBalanceId ??
-        (
-          await tx.stockBalance.findFirst({
-            orderBy: { businessDate: { nulls: 'last', sort: 'asc' } },
-            select: { id: true },
-            where: {
-              batchNumber: entry.batchNumber,
-              deletedAt: null,
-              expiryDate: entry.expiryDate,
-              itemId: entry.itemId,
-              locationId: entry.locationId,
-              locationType: entry.locationType,
-            },
-          })
-        )?.id;
-      const restored = balanceId
-        ? await tx.stockBalance.update({
-            data: {
-              availableQty: { increment: qty },
-              lastUpdatedOn: now,
-              updatedBy: context.actorId,
-            },
-            where: { id: balanceId },
-          })
-        : await addStock(
-            tx,
-            {
-              batchNumber: entry.batchNumber,
-              businessDate: null,
-              expiryDate: entry.expiryDate,
-              hospitalId: entry.hospitalId,
-              itemId: entry.itemId,
-              itemType: entry.itemType,
-              locationId: entry.locationId,
-              locationType: entry.locationType,
-            },
-            qty,
-            context.actorId,
-          );
-
-      await tx.stockLedger.create({
-        data: {
-          balanceAfter: toNumber(restored.availableQty),
-          batchNumber: entry.batchNumber,
-          businessDate: toDateOnly(siteBusinessDate(now)),
-          createdBy: context.actorId,
-          expiryDate: entry.expiryDate,
-          hospitalId: entry.hospitalId,
-          itemId: entry.itemId,
-          itemType: entry.itemType,
-          locationId: entry.locationId,
-          locationType: entry.locationType,
-          qtyIn: qty,
-          qtyOut: 0,
-          referenceId: id,
-          referenceType: StockReferenceType.ORDER,
-          remarks: reason,
-          transactionDateTime: now,
-          transactionType: StockTransactionType.SALE_CANCEL_IN,
-          updatedBy: context.actorId,
-        },
-      });
+    for (const { entry, left } of await this.soldFrom(tx, id)) {
+      await this.putBack(tx, id, entry, left, reason, now, context);
     }
 
     await tx.restaurantOrder.update({

@@ -403,6 +403,9 @@ model Hospital {
   razorpayKeyId       String?             @map("razorpay_key_id")
   razorpayKeySecret   String?             @map("razorpay_key_secret")
   gstApplicable       Boolean             @default(true) @map("gst_applicable")
+  /// Its tills sell an MRP item only by the batch scanned off its pack; off, the cashier taps it
+  /// and the earliest batch at the counter goes first (the user, 2026-12-28).
+  scanToSell          Boolean             @default(true) @map("scan_to_sell")
   billPrefix          String?             @map("bill_prefix")
   /// The last invoice number the location's counters issued: every bill takes the next, so the
   /// location's invoices run in one unbroken series (GGN/26-27/030403, GGN/26-27/030404, ...).
@@ -889,6 +892,9 @@ model RestaurantOrder {
   /// A room order the guest placed on their phone: six digits their order page shows (as a QR)
   /// for the steward to scan or type at the bed, proving it reached them.
   deliveryCode      String?      @map("delivery_code")
+  /// Times its invoice and KOT were printed: after the first, each prints marked DUPLICATE.
+  invoicePrints     Int          @default(0) @map("invoice_prints")
+  kotPrints         Int          @default(0) @map("kot_prints")
   updatedAt         DateTime     @updatedAt @map("updated_at")
   updatedBy         String?      @map("updated_by") @db.Uuid
 

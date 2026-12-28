@@ -262,6 +262,7 @@ describe.skipIf(!databaseUrl)(
         legalEntityId: null,
         locationCode: `IC${RUN}`,
         onlinePaymentOption: 'NONE',
+        scanToSell: true,
       });
       expect(created.data.title).toBe(created.data.hospitalName);
       expect(created.data.displayName).toBe(created.data.hospitalName);
@@ -288,9 +289,15 @@ describe.skipIf(!databaseUrl)(
         city: 'Lucknow',
         isActive: false,
         postalCode: null,
+        scanToSell: false,
       });
       // A null optional field clears it.
-      expect(updated).toMatchObject({ city: 'Lucknow', isActive: false, postalCode: null });
+      expect(updated).toMatchObject({
+        city: 'Lucknow',
+        isActive: false,
+        postalCode: null,
+        scanToSell: false,
+      });
       expect(await ids(`/hospitals?search=${run}&isActive=false&limit=100`)).toEqual([id]);
       // Nothing new can be set up at an inactive hospital.
       expect(
@@ -720,7 +727,8 @@ describe.skipIf(!databaseUrl)(
         code: `POS-${run}`,
         hostName: `int-${run}`,
         isActive: true,
-        isInvoicePrintEnabled: false,
+        // Not sent: a new till prints both by itself.
+        isInvoicePrintEnabled: true,
         isKotPrintEnabled: true,
         legalEntityId: null,
         restaurantIds: [fx.restaurantA],
@@ -733,8 +741,8 @@ describe.skipIf(!databaseUrl)(
       expect(await ids(`/pos-devices?hostName=int-${run}`)).toEqual([id]);
       expect(await h.ok('GET', `/pos-devices/${id}`)).toMatchObject({ id });
       expect(
-        await h.ok('PUT', `/pos-devices/${id}`, { isActive: false, isInvoicePrintEnabled: true }),
-      ).toMatchObject({ isActive: false, isInvoicePrintEnabled: true });
+        await h.ok('PUT', `/pos-devices/${id}`, { isActive: false, isInvoicePrintEnabled: false }),
+      ).toMatchObject({ isActive: false, isInvoicePrintEnabled: false });
       expect(await ids(`/pos-devices?hospitalId=${fx.hospitalA}&isActive=false`)).toContain(id);
 
       // The code is unique per hospital; a computer opens one POS device, at any hospital.

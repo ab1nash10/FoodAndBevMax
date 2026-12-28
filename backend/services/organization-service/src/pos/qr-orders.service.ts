@@ -45,7 +45,7 @@ import { codeHash } from './staff-discount-confirm';
 
 /** The registered SMS says the code is "valid for 5 minutes". */
 const OTP_TTL_MS = 5 * 60_000;
-const RESEND_AFTER_MS = 60_000;
+const RESEND_AFTER_SECONDS = 30;
 const MAX_SENDS_PER_DAY = 5;
 const MAX_WRONG_TRIES = 5;
 const DAY_SECONDS = 24 * 60 * 60;
@@ -428,9 +428,9 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     const waitKey = `qr-guest:wait:${mobile}`;
     const todayKey = `qr-guest:sent:${mobile}:${siteBusinessDate(new Date())}`;
 
-    if (!(await this.store.setIfAbsent(waitKey, '1', RESEND_AFTER_MS / 1000))) {
+    if (!(await this.store.setIfAbsent(waitKey, '1', RESEND_AFTER_SECONDS))) {
       throw new HttpException(
-        'An OTP was just sent. Wait a minute before asking for another.',
+        `An OTP was just sent. Wait ${RESEND_AFTER_SECONDS} seconds before asking for another.`,
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
@@ -1243,33 +1243,16 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
 
   /**
    * The guest cancels their paid order (the old app's Cancel Order), only while the kitchen has
-   * not accepted it. Its bill is cancelled as the kitchen's Cancel does, so the payment shows on
-   * Refunds owed for an admin to send back; nothing is refunded from here.
+   * not accepted it. Its bill is cancelled as the till's is: its stock goes back by batch, and the
+   * payment shows on Refunds owed for an admin to send back; nothing is refunded from here.
    */
   async cancelPlaced(id: string, key: string) {
     const order = await this.ownOrder(id, key);
     const tooLate = new ConflictException(
-      'The kitchen has already started on your order, so it can no longer be cancelled here. Please call the restaurant.',
+      'This order can no longer be cancelled here: the kitchen may have started on it. Please call the restaurant.',
     );
 
-    if (!order.billedOrderId) throw tooLate;
-
-    // Only from Placed: a kitchen accepting it at the same moment wins.
-    const { count } = await this.prisma.restaurantOrder.updateMany({
-      data: { cancelledAt: new Date(), status: OrderStatus.CANCELLED },
-      where: { id: order.billedOrderId, status: OrderStatus.PLACED },
-    });
-
-    if (count === 0) throw tooLate;
-
-    await this.auditLog?.record({
-      action: 'STATUS_CHANGE',
-      entityId: order.billedOrderId,
-      entityName: 'restaurant_orders',
-      newValue: { by: 'guest', status: OrderStatus.CANCELLED },
-      oldValue: { status: OrderStatus.PLACED },
-      summary: 'Guest cancelled their QR order before the kitchen accepted it',
-    });
+    if (!order.billedOrderId || !(await this.pos.cancelByGuest(order.billedOrderId))) throw tooLate;
 
     return this.view(id);
   }
