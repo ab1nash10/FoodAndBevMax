@@ -1,7 +1,6 @@
 import {
   ArrowRightLeft,
   ArrowUpDown,
-  BadgeCheck,
   BadgePercent,
   BedDouble,
   BookOpenText,
@@ -31,7 +30,6 @@ import {
   PackageMinus,
   PackagePlus,
   Receipt,
-  Scale,
   ScrollText,
   Send,
   ShieldCheck,
@@ -44,7 +42,6 @@ import {
   Utensils,
   UtensilsCrossed,
   UsersRound,
-  Wallet,
   Warehouse,
   type LucideIcon,
 } from 'lucide-react';
@@ -190,6 +187,13 @@ export const navigationGroups: NavGroup[] = [
         label: 'Orders & reports',
         permissions: ['ORDER_REPORT_VIEW'],
       },
+      {
+        // Every stock movement, store to counter (the user, 2026-12-27: from Store, renamed).
+        href: '/inventory/stock-ledgers',
+        icon: ListChecks,
+        label: 'Inventory ledger',
+        permissions: ['STOCK_VIEW'],
+      },
     ],
     label: 'Organization',
     section: 'Setup',
@@ -247,7 +251,8 @@ export const navigationGroups: NavGroup[] = [
       {
         href: '/pos/billing',
         icon: Receipt,
-        label: 'Billing',
+        // The till itself (the user, 2026-12-27: Billing renamed POS).
+        label: 'POS',
         permissions: ['POS_ORDER_CREATE'],
       },
       {
@@ -271,27 +276,6 @@ export const navigationGroups: NavGroup[] = [
         // Its past bills (order history), and the meals waiting for approval.
         permissions: ['POS_ORDER_HISTORY', 'POS_COMPLIMENTARY_ADD', 'POS_COMPLIMENTARY_APPROVE'],
         record: 'id',
-      },
-      {
-        href: '/pos/day',
-        icon: Wallet,
-        label: 'Day summary',
-        // A cashier's takings: kitchen operators view the till's screens but bill nothing.
-        permissions: ['POS_ORDER_CREATE'],
-      },
-      // Back-office screens, not the till's (lib/pos-paths.ts): each closed shift's money check,
-      // the Kitchen Supervisor's reasons, and a Super Admin's approval (2026-11-26).
-      {
-        href: '/pos/reconciliation',
-        icon: Scale,
-        label: 'Reconciliation',
-        permissions: ['SHIFT_RECONCILE'],
-      },
-      {
-        href: '/pos/approvals',
-        icon: BadgeCheck,
-        label: 'Approvals',
-        permissions: ['SHIFT_APPROVE'],
       },
       {
         href: '/pos/menu',
@@ -361,16 +345,11 @@ export const navigationGroups: NavGroup[] = [
         permissions: ['STOCK_VIEW'],
       },
       {
-        href: '/inventory/stock-ledgers',
-        icon: ListChecks,
-        label: 'Stock ledgers',
-        permissions: ['STOCK_VIEW'],
-      },
-      {
         badge: 'transfers',
         href: '/inventory/transfers',
         icon: ArrowRightLeft,
-        label: 'Transfers',
+        // Store stock out to restaurants only (the user, 2026-12-27).
+        label: 'Stock distribute',
         permissions: [
           'TRANSFER_VIEW',
           'KITCHEN_TRANSFER_VIEW',
@@ -525,10 +504,10 @@ export const navigationGroups: NavGroup[] = [
 
 export const subRoutes: SubRoute[] = [
   {
-    label: 'New transfer',
+    label: 'New distribution',
     parent: '/inventory/transfers',
     pattern: '/inventory/transfers/new',
-    permissions: ['TRANSFER_CREATE', 'RESTAURANT_TRANSFER_SEND'],
+    permissions: ['TRANSFER_CREATE'],
   },
   {
     label: 'Acknowledge',
@@ -717,8 +696,8 @@ export function homeHref(
   }
 
   if (!hasPermission(dashboardDataPermissions)) {
-    const workScreen = ['/pos/billing', '/inventory/today', '/deliveries', '/pos/approvals'].find(
-      (href) => canOpenPath(href, hasPermission),
+    const workScreen = ['/pos/billing', '/inventory/today', '/deliveries'].find((href) =>
+      canOpenPath(href, hasPermission),
     );
 
     if (workScreen) {

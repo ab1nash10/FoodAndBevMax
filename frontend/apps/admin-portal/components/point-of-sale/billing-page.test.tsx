@@ -6,20 +6,20 @@ import {
   type PosMenuItem,
   type PosShift,
 } from '@aahar/api-client';
-import { screen, within, waitFor } from '@testing-library/react';
+import { act, screen, within, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { signedIn } from '@/test/auth';
 import { renderScreen, reply } from '@/test/harness';
 import { BillingPageClient } from './billing-page';
-import { printWhenPaid } from './shared';
+import { printPlaced } from './shared';
 import type * as ApiModule from '@/lib/api';
 import type * as SharedModule from './shared';
 
-// What a paid bill prints is shared.test.ts's; here, that the till hands it the bill and its switches.
+// What a placed order prints is shared.test.ts's; here, that the till hands it the bill and its switches.
 vi.mock('./shared', async (importOriginal) => ({
   ...(await importOriginal<typeof SharedModule>()),
-  printWhenPaid: vi.fn(),
+  printPlaced: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => import('@/test/next-navigation'));
@@ -43,6 +43,7 @@ const api = vi.hoisted(() => ({
   cancelOnlinePayment: vi.fn<Client['cancelOnlinePayment']>(),
   checkOnlinePayment: vi.fn<Client['checkOnlinePayment']>(),
   createPosBill: vi.fn<Client['createPosBill']>(),
+  discardPosPack: vi.fn<Client['discardPosPack']>(),
   endPosShift: vi.fn<Client['endPosShift']>(),
   getCardMachine: vi.fn<Client['getCardMachine']>(),
   getPosMenu: vi.fn<Client['getPosMenu']>(),
@@ -93,6 +94,7 @@ const counter = (patch: Partial<PosCounter> = {}): PosCounter => ({
     hospitalCode: 'PPG',
     hospitalName: 'Patparganj',
     id: 'h-ppg',
+    scanToSell: true,
   },
   hospitalId: 'h-ppg',
   id: 'counter-1',
@@ -186,6 +188,12 @@ type User = ReturnType<typeof renderScreen>['user'];
 
 async function openAllItems(user: User) {
   await user.click(await screen.findByRole('button', { name: 'All items (4)' }));
+}
+
+/** The customer's fields sit under Customer details, open by default (the user, 2026-12-28). */
+async function openDetails(user: User) {
+  const fold = screen.getByRole('button', { name: /^Customer details/ });
+  if (fold.getAttribute('aria-expanded') === 'false') await user.click(fold);
 }
 
 async function addTwoSandwiches(user: User) {
@@ -283,10 +291,24 @@ describe('the till before billing', () => {
 });
 
 describe('the till menu', () => {
-  it('opens on the categories, in the order set, with their counts', async () => {
-    renderScreen(<BillingPageClient />);
+  it('opens straight on every item, the categories chips above in the order set (2026-12-28)', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
 
-    const tiles = within(await screen.findByRole('list', { name: 'Categories' }));
+    expect(await screen.findByRole('button', { name: 'Add Veg Sandwich' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All items (4)' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user.click(screen.getByRole('button', { name: 'Beverages (1)' }));
+    expect(screen.queryByRole('button', { name: 'Add Veg Sandwich' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Beverages (1)' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user.click(screen.getByRole('button', { name: 'All items (4)' }));
+    expect(screen.getByRole('button', { name: 'Add Veg Sandwich' })).toBeInTheDocument();
+
+    const tiles = within(screen.getByRole('list', { name: 'Categories' }));
     expect(tiles.getAllByRole('button').map((tile) => tile.textContent)).toEqual([
       'All items (4)',
       'Snacks (3)',
@@ -441,7 +463,18 @@ describe('MRP items sell by the batch scanned off the pack', () => {
     );
   });
 
+  // Packs are scanned seconds apart; within half a second it is the gun reading one twice.
+  let clock = 0;
+  const realNow = Date.now;
+  beforeEach(() => {
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + clock);
+  });
+  afterEach(() => vi.mocked(Date.now).mockRestore());
   const scan = async (user: User, code: string) => {
+    clock += 1000;
+    await scanAgain(user, code);
+  };
+  const scanAgain = async (user: User, code: string) => {
     const search = await screen.findByRole('textbox', { name: 'Search the menu' });
     await user.type(search, `${code}{Enter}`);
   };
@@ -491,6 +524,204 @@ describe('MRP items sell by the batch scanned off the pack', () => {
     );
   });
 
+  describe('taking a scanned pack off the bill (the user, 2026-12-28)', () => {
+    const twoBatches = item({
+      ...water,
+      batches: [
+        { batchNumber: 'A-1', expired: false, expiryDate: '2027-03-31', held: false, qty: 9 },
+        { batchNumber: 'B-1', expired: false, expiryDate: '2027-06-30', held: false, qty: 9 },
+      ],
+      stock: 18,
+    });
+    const packA = gs1('A-1', '270331');
+    const packB = gs1('B-1', '270630');
+    const popup = () => screen.getByRole('dialog', { name: 'Return Mineral Water' });
+    const giveBack = (user: User, code: string) => {
+      clock += 1000;
+      return user.type(within(popup()).getByLabelText('Returned pack'), `${code}{Enter}`);
+    };
+
+    /** 2 of batch A, then 3 of batch B, on the bill. */
+    async function fiveOnTheBill() {
+      api.getPosMenu.mockImplementation(() =>
+        reply({ counter: counter(), items: [sandwich, chai, twoBatches] }),
+      );
+      const { user } = renderScreen(<BillingPageClient />);
+      for (const pack of [packA, packA, packB, packB, packB]) await scan(user, pack);
+      return user;
+    }
+
+    it('− asks for the pack, and takes it off its own batch, not the last scanned', async () => {
+      const user = await fiveOnTheBill();
+
+      await user.click(screen.getByRole('button', { name: 'One less Mineral Water' }));
+      // Nothing comes off until the pack is scanned; the popup says what the bill holds.
+      expect(popup()).toHaveTextContent('Batch A-1');
+      expect(popup()).toHaveTextContent('2 on the bill');
+      expect(popup()).toHaveTextContent('3 on the bill');
+      await giveBack(user, packA);
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(billLines().getByText(/1 × Mineral Water/)).toHaveTextContent('Batch A-1');
+      expect(billLines().getByText(/3 × Mineral Water/)).toHaveTextContent('Batch B-1');
+
+      await complete(user);
+      expect(api.createPosBill).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lines: [
+            expect.objectContaining({ batchNumber: 'A-1', quantity: 1 }),
+            expect.objectContaining({ batchNumber: 'B-1', quantity: 3 }),
+          ],
+        }),
+      );
+    });
+
+    it('a lower number typed asks for that many packs, of any batch on the bill', async () => {
+      const user = await fiveOnTheBill();
+
+      await user.click(screen.getByRole('button', { name: 'Type how many Mineral Water (now 5)' }));
+      await user.clear(screen.getByLabelText('Quantity'));
+      await user.type(screen.getByLabelText('Quantity'), '2{Enter}');
+      expect(popup()).toHaveTextContent('Scan 3 packs');
+      await giveBack(user, packB);
+      expect(popup()).toHaveTextContent('Scan 2 packs');
+      await giveBack(user, packA);
+      // Typed by hand where the barcode will not read.
+      await giveBack(user, 'a-1');
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(billLines().getAllByText(/× Mineral Water/)).toHaveLength(1);
+      expect(billLines().getByText(/2 × Mineral Water/)).toHaveTextContent('Batch B-1');
+    });
+
+    it('takes the scan wherever the focus is in the popup', async () => {
+      const user = await fiveOnTheBill();
+      await user.click(screen.getByRole('button', { name: 'One less Mineral Water' }));
+
+      clock += 1000;
+      act(() => within(popup()).getByRole('button', { name: 'Cancel' }).focus());
+      await user.keyboard('b-1{Enter}');
+
+      // Batch B-1's 3 are 2 now, as A-1's are.
+      expect(billLines().getAllByText(/2 × Mineral Water/)).toHaveLength(2);
+    });
+
+    it('a damaged pack is written off before it leaves the bill, and stays on it if that fails', async () => {
+      const user = await fiveOnTheBill();
+      api.discardPosPack.mockRejectedValueOnce(new ApiClientError(409, 'Not enough stock'));
+      await user.click(screen.getByRole('button', { name: 'One less Mineral Water' }));
+
+      await user.click(within(popup()).getByRole('checkbox'));
+      await giveBack(user, packA);
+      expect(await screen.findByText('Not enough stock')).toBeInTheDocument();
+      expect(billLines().getByText(/2 × Mineral Water/)).toBeInTheDocument();
+
+      api.discardPosPack.mockImplementation(() => reply(null as never));
+      await user.click(within(popup()).getByRole('checkbox'));
+      await giveBack(user, packA);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(api.discardPosPack).toHaveBeenLastCalledWith({
+        batchNumber: 'A-1',
+        counterId: 'counter-1',
+        expiryDate: '2027-03-31',
+        itemId: 'i1',
+      });
+      expect(billLines().getByText(/1 × Mineral Water/)).toHaveTextContent('Batch A-1');
+    });
+
+    it('refuses a pack that is not on the bill; closed, the bill stays as it was', async () => {
+      const user = await fiveOnTheBill();
+
+      await user.click(screen.getAllByRole('button', { name: 'Remove Mineral Water' })[0]!);
+      expect(popup()).toHaveTextContent('Scan 2 packs');
+      await giveBack(user, gs1('C-9', '270331'));
+      expect(within(popup()).getByRole('alert')).toHaveTextContent(
+        'Batch C-9 of Mineral Water is not on this bill.',
+      );
+      // The batch number, but another expiry: another pack.
+      await giveBack(user, gs1('A-1', '280331'));
+      expect(within(popup()).getByRole('alert')).toHaveTextContent('expiry');
+      await user.click(within(popup()).getByRole('button', { name: 'Cancel' }));
+
+      expect(billLines().getByText(/2 × Mineral Water/)).toBeInTheDocument();
+      expect(billLines().getByText(/3 × Mineral Water/)).toBeInTheDocument();
+    });
+  });
+
+  it('a pack the gun reads twice at once counts once, on the bill and after a return', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
+    await scan(user, gs1('W-1', '270331'));
+    vi.mocked(Date.now).mockReturnValue(realNow() + clock);
+    await scanAgain(user, gs1('W-1', '270331'));
+    await scanAgain(user, gs1('W-1', '270331'));
+
+    expect(billLines().getByText(/1 × Mineral Water/)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('counted once');
+
+    vi.mocked(Date.now).mockReturnValue(realNow() + clock + 5000);
+    await user.click(screen.getByRole('button', { name: 'One less Mineral Water' }));
+    await user.type(screen.getByLabelText('Returned pack'), `${gs1('W-1', '270331')}{Enter}`);
+    // The second read lands on the till, which must not sell the pack again.
+    await scanAgain(user, gs1('W-1', '270331'));
+    expect(screen.queryByRole('list', { name: 'Items on the bill' })).toBeNull();
+  });
+
+  describe('a scan that does not say which pack (the user, 2026-12-28)', () => {
+    const batch = (batchNumber: string, expiryDate: string) => ({
+      batchNumber,
+      expired: false,
+      expiryDate,
+      held: false,
+      qty: 5,
+    });
+    const cola = item({
+      ...water,
+      batches: [batch('L-7', '2027-03-31'), batch('L-8', '2027-06-30')],
+      id: 'm6',
+      itemCode: 'CO01',
+      itemId: 'i6',
+      itemName: 'Cola',
+      menuItemCode: 'M-CO01',
+      stock: 10,
+    });
+    const juice = item({
+      ...cola,
+      batches: [batch('L-7', '2027-03-31')],
+      id: 'm7',
+      itemCode: 'JU01',
+      itemId: 'i7',
+      itemName: 'Juice',
+      menuItemCode: 'M-JU01',
+      stock: 5,
+    });
+    const sells = (...items: PosMenuItem[]) =>
+      api.getPosMenu.mockImplementation(() => reply({ counter: counter(), items }));
+    const dialog = () => within(screen.getByRole('dialog', { name: 'Which pack is it?' }));
+
+    it('two items of one batch number: the cashier says which', async () => {
+      sells(cola, juice);
+      const { user } = renderScreen(<BillingPageClient />);
+
+      await scan(user, gs1('L-7', '270331'));
+      expect(dialog().getAllByRole('listitem')).toHaveLength(2);
+      // The gun's second read, a bare Enter, chooses nothing.
+      await user.keyboard('{Enter}');
+      expect(screen.queryByRole('list', { name: 'Items on the bill' })).toBeNull();
+      await user.click(dialog().getByRole('button', { name: /^Cola/ }));
+      expect(billLines().getByText(/1 × Cola/)).toHaveTextContent('Batch L-7');
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('a retail barcode says what to do, and leaves the box ready', async () => {
+      sells(cola, juice);
+      const { user } = renderScreen(<BillingPageClient />);
+
+      await scan(user, '4006381333931');
+      expect(screen.getByRole('status')).toHaveTextContent('type the batch number');
+      expect(screen.getByRole('textbox', { name: 'Search the menu' })).toHaveValue('');
+    });
+  });
+
   it('takes the batch number typed by hand when a barcode will not read', async () => {
     const { user } = renderScreen(<BillingPageClient />);
 
@@ -517,6 +748,30 @@ describe('MRP items sell by the batch scanned off the pack', () => {
       'Batch NOPE is not at this counter: sell only what is on its shelf.',
     );
     expect(screen.queryByRole('list', { name: 'Items on the bill' })).toBeNull();
+  });
+
+  it('taps MRP items like any other where the location does not scan to sell', async () => {
+    const byHand = counter({ hospital: { ...counter().hospital, scanToSell: false } });
+    api.listPosCounters.mockImplementation(() => reply([byHand]));
+    api.getPosMenu.mockImplementation(() =>
+      reply({ counter: byHand, items: [sandwich, chai, water] }),
+    );
+    const { user } = renderScreen(<BillingPageClient />);
+    await user.click(await screen.findByRole('button', { name: 'All items (3)' }));
+
+    expect(screen.queryByRole('button', { name: 'Scan Mineral Water' })).toBeNull();
+    const add = screen.getByRole('button', { name: 'Add Mineral Water' });
+    expect(add).toHaveTextContent('ADD');
+    await user.click(add);
+    // A pack scanned anyway still finds its item, on the same line.
+    await scan(user, gs1('W-1', '270331'));
+    expect(billLines().getByText(/2 × Mineral Water/)).not.toHaveTextContent('Batch');
+
+    // The server picks the batch, so the bill names none.
+    await complete(user);
+    expect(api.createPosBill).toHaveBeenCalledWith(
+      expect.objectContaining({ lines: [{ menuId: 'm5', note: undefined, quantity: 2 }] }),
+    );
   });
 
   it('lists the expired batches, with the way to return them to the store', async () => {
@@ -594,6 +849,7 @@ describe('the bill', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Add at least one item.');
 
     await addTwoSandwiches(user);
+    await openDetails(user);
     await user.type(screen.getByLabelText('Customer mobile'), '12345');
     await complete(user);
 
@@ -607,6 +863,7 @@ describe('the bill', () => {
 
     await user.click(screen.getByRole('button', { name: /2 × Veg Sandwich/ }));
     await user.type(screen.getByLabelText('Note for Veg Sandwich'), 'No onion');
+    await openDetails(user);
     await user.type(screen.getByLabelText('Customer name'), 'Ravi');
     await user.type(screen.getByLabelText('Customer mobile'), '98765 43210');
     await complete(user);
@@ -653,8 +910,8 @@ describe('the bill', () => {
     await complete(user);
 
     await screen.findByRole('dialog', { name: 'Bill completed' });
-    expect(printWhenPaid).toHaveBeenCalledTimes(1);
-    expect(printWhenPaid).toHaveBeenCalledWith(
+    expect(printPlaced).toHaveBeenCalledTimes(1);
+    expect(printPlaced).toHaveBeenCalledWith(
       savedBill(),
       expect.objectContaining({ printInvoice: false, printKot: true }),
     );
@@ -793,6 +1050,8 @@ describe('the bill', () => {
     const { user } = renderScreen(<BillingPageClient />);
     await addTwoSandwiches(user);
 
+    await openDetails(user);
+
     await user.type(screen.getByLabelText('Employee ID'), 'E100');
 
     expect(await screen.findByText('Neha Sharma')).toBeInTheDocument();
@@ -826,6 +1085,8 @@ describe('the bill', () => {
     const { user } = renderScreen(<BillingPageClient />);
     await addTwoSandwiches(user);
 
+    await openDetails(user);
+
     await user.type(screen.getByLabelText('Employee ID'), 'E100');
     expect(await screen.findByText('Neha Sharma')).toBeInTheDocument();
     await complete(user);
@@ -840,6 +1101,8 @@ describe('the bill', () => {
     api.lookupPosEmployee.mockRejectedValue(new ApiClientError(404, 'No employee E999 here.'));
     const { user } = renderScreen(<BillingPageClient />);
     await addTwoSandwiches(user);
+
+    await openDetails(user);
 
     await user.type(screen.getByLabelText('Employee ID'), 'E999');
     expect(await screen.findByText('No employee E999 here.')).toBeInTheDocument();
@@ -1182,6 +1445,37 @@ describe('the operator’s access ticks', () => {
     );
   });
 
+  it('counts down 30 seconds before the approver’s code can be sent again', async () => {
+    // The clock moves on its own too, so taps and the screen's own waits still work.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      signedIn([...tillAccess, 'POS_COMPLIMENTARY_ADD']);
+      api.listComplimentaryApprovers.mockImplementation(() =>
+        reply([{ id: 'approver-1', name: 'Dr Mehta' }]),
+      );
+      api.sendApproverOtp.mockImplementation(() => reply({ otpId: 'otp-9', sentTo: '******4321' }));
+      const { user } = renderScreen(<BillingPageClient />);
+      await addTwoSandwiches(user);
+      await user.click(
+        within(screen.getByText('Complimentary meal').parentElement!).getByRole('switch'),
+      );
+      await screen.findByRole('option', { name: 'Dr Mehta' });
+      await user.selectOptions(screen.getByLabelText(/Select approver/), 'approver-1');
+
+      expect(await screen.findByRole('button', { name: /Send again in \d+s/ })).toBeDisabled();
+      for (let second = 0; second < 31; second += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+      }
+      await user.click(screen.getByRole('button', { name: 'Send again' }));
+
+      expect(api.sendApproverOtp).toHaveBeenCalledTimes(2);
+      // The new code starts the wait again, though the till's stand-in gives it the same id.
+      expect(await screen.findByRole('button', { name: /Send again in \d+s/ })).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('prints only what is ticked: no print buttons, nothing printed by itself', async () => {
     signedIn(['POS_SHIFT_MANAGE', 'POS_COUNTER_ORDER']);
     api.posWhoAmI.mockImplementation(() =>
@@ -1201,9 +1495,41 @@ describe('the operator’s access ticks', () => {
     const done = await screen.findByRole('dialog', { name: 'Bill completed' });
     expect(within(done).queryByRole('button', { name: 'Print bill' })).not.toBeInTheDocument();
     expect(within(done).queryByRole('button', { name: 'Print KOT' })).not.toBeInTheDocument();
-    expect(printWhenPaid).toHaveBeenCalledWith(
+    expect(printPlaced).toHaveBeenCalledWith(
       savedBill(),
       expect.objectContaining({ printInvoice: false, printKot: false }),
     );
+  });
+});
+
+describe('the Customer details fold (the user, 2026-12-28)', () => {
+  it('starts open, folds to what was typed, and opens again on a new bill', async () => {
+    const { user } = renderScreen(<BillingPageClient />);
+    await addTwoSandwiches(user);
+    const fold = () => screen.getByRole('button', { name: /^Customer details/ });
+
+    expect(fold()).toHaveAttribute('aria-expanded', 'true');
+    await user.type(screen.getByLabelText('Customer name'), 'Ravi');
+    await user.type(screen.getByLabelText('Customer mobile'), '9876543210');
+    await user.click(fold());
+
+    expect(screen.queryByLabelText('Customer name')).not.toBeInTheDocument();
+    expect(fold()).toHaveTextContent('Ravi · 9876543210');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(fold()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Customer name')).toHaveValue('');
+  });
+
+  it('keeps itself open for a complimentary meal, which needs the fields', async () => {
+    signedIn([...tillAccess, 'POS_COMPLIMENTARY_APPROVE']);
+    api.listComplimentaryApprovers.mockImplementation(() => reply([]));
+    const { user } = renderScreen(<BillingPageClient />);
+    await addTwoSandwiches(user);
+    await user.click(
+      within(screen.getByText('Complimentary meal').parentElement!).getByRole('switch'),
+    );
+
+    expect(screen.getByRole('button', { name: /^Customer details/ })).toBeDisabled();
+    expect(screen.getByLabelText(/Employee ID/)).toBeInTheDocument();
   });
 });

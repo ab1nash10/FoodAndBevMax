@@ -33,7 +33,7 @@ test('lands each role on the screen its permissions point to', () => {
   expect(canOpenPath('/deliveries', holding('ORDER_VIEW', 'ORDER_UPDATE'))).toBe(false);
 });
 
-test('a kitchen operator’s POS menu is the old app’s: no Billing, no Day summary (2026-12-17)', () => {
+test('a kitchen operator’s POS menu is the old app’s: no POS till (2026-12-17)', () => {
   // The Kitchen Operator role's POS codes in prisma/seed-roles.ts.
   const kitchen = holding(
     'COUNTER_STOCK_RECEIVE',
@@ -56,8 +56,11 @@ test('a kitchen operator’s POS menu is the old app’s: no Billing, no Day sum
     'Counter stock',
     'Receive inventory',
   ]);
-  // A cashier still has both.
-  expect(canOpenPath('/pos/day', holding('POS_ORDER_CREATE', 'POS_ORDER_VIEW'))).toBe(true);
+  // A cashier still has the till, now called POS (the user, 2026-12-27).
+  const cashier = holding('POS_ORDER_CREATE', 'POS_ORDER_VIEW');
+  expect(
+    pos.items.filter((page) => cashier(page.permissions ?? [])).map((page) => page.label),
+  ).toContain('POS');
 });
 
 test('My deliveries is a steward’s own screen; room deliveries sit beside the POS orders', () => {
@@ -85,7 +88,7 @@ test('stock work is split by kind of location: Store, Kitchen, Restaurant (the u
     '/inventory/eam-item-codes',
     '/inventory/store-stock',
     '/inventory/stock-levels',
-    '/inventory/stock-ledgers',
+    // The ledger is under Organization as the Inventory ledger (2026-12-27).
     '/inventory/transfers',
     '/inventory/returns',
   ]);
@@ -107,16 +110,14 @@ test('stock work is split by kind of location: Store, Kitchen, Restaurant (the u
   expect(group('POS')).toContain('/deliveries');
 });
 
-test('Reconciliation is for whoever gives shift reasons, Approvals for a Super Admin', () => {
-  const admin = holding('SHIFT_RECONCILE', 'POS_ORDER_VIEW', 'TRANSFER_VIEW');
-  const supervisor = holding('SHIFT_APPROVE', 'COUNTER_VIEW', 'RESTAURANT_VIEW');
+test('Day summary, Reconciliation and Approvals are gone (the user, 2026-12-27)', () => {
+  const everything = () => true;
 
-  expect(canOpenPath('/pos/reconciliation', admin)).toBe(true);
-  expect(canOpenPath('/pos/approvals', admin)).toBe(false);
-  expect(canOpenPath('/pos/approvals', supervisor)).toBe(true);
-  expect(canOpenPath('/pos/reconciliation', supervisor)).toBe(false);
-  // The approver's work is the approvals queue: that is where they land.
-  expect(homeHref(supervisor)).toBe('/pos/approvals');
+  for (const path of ['/pos/day', '/pos/reconciliation', '/pos/approvals']) {
+    expect(canOpenPath(path, everything)).toBe(false);
+  }
+  // A Super Admin without the dashboard's data lands on the dashboard, not an approvals queue.
+  expect(homeHref(holding('SHIFT_APPROVE', 'COUNTER_VIEW', 'RESTAURANT_VIEW'))).toBe('/dashboard');
 });
 
 test('a saved start page wins only while the user may still open it', () => {
@@ -280,7 +281,13 @@ describe('the seeded roles', () => {
     const kitchen = pagesOf('Kitchen Supervisor');
 
     expect(store).toEqual(
-      expect.arrayContaining(['Stores', 'ERP GRNs', 'Store stock', 'Transfers', 'Count returns']),
+      expect.arrayContaining([
+        'Stores',
+        'ERP GRNs',
+        'Store stock',
+        'Stock distribute',
+        'Count returns',
+      ]),
     );
     expect(store).not.toContain('Orders & reports');
     expect(kitchen).toEqual(
@@ -288,13 +295,12 @@ describe('the seeded roles', () => {
         'Restaurant menus',
         'Orders & reports',
         'Orders',
-        'Reconciliation',
         'Inventory stock',
         'Distribute stock',
         'Counter shifts',
       ]),
     );
-    for (const label of ['Billing', 'Approvals', 'ERP GRNs', 'Users', 'Locations']) {
+    for (const label of ['POS', 'Reconciliation', 'ERP GRNs', 'Users', 'Locations']) {
       expect(kitchen).not.toContain(label);
     }
   });
@@ -350,4 +356,14 @@ test('a POS Operator sees the POS screens and no other module (the user, 2026-12
   // A supervisor who also bills keeps their own modules.
   const both = holding('role:POS Operator', 'role:Store Supervisor', 'STOCK_VIEW', 'ITEM_VIEW');
   expect(canOpenPath('/masters/items', both)).toBe(true);
+});
+
+test('the stock ledger is the Inventory ledger, under Organization (the user, 2026-12-27)', () => {
+  const labels = (group: string) =>
+    navigationGroups.find((entry) => entry.label === group)!.items.map((page) => page.label);
+
+  expect(labels('Organization')).toContain('Inventory ledger');
+  expect(labels('Store')).not.toContain('Stock ledgers');
+  expect(labels('Store')).toContain('Stock distribute');
+  expect(findPage('/inventory/stock-ledgers')?.label).toBe('Inventory ledger');
 });

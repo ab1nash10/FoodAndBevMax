@@ -933,7 +933,7 @@ export function setupSteps(
 
   if (firsts.transfer !== undefined) {
     steps.push({
-      cta: { href: '/inventory/transfers/new', label: 'New transfer' },
+      cta: { href: '/inventory/transfers/new', label: 'New distribution' },
       detail: firsts.transfer
         ? `${firsts.transfer.transferNumber} · ${firsts.transfer.hospital.displayName || firsts.transfer.hospital.hospitalName}`
         : 'Send stock to a restaurant and have it acknowledged',

@@ -234,9 +234,6 @@ exports[`every prefix stays as it is 1`] = `
   "rooms": [
     "rooms",
   ],
-  "shiftReconciliations": [
-    "shift-reconciliations",
-  ],
   "stockBalances": [
     "stock-balances",
   ],

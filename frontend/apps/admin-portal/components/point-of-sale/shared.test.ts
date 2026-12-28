@@ -6,8 +6,10 @@ import {
   counterLabel,
   formatMoney,
   printBill,
+  printBillCopy,
   printKot,
-  printWhenPaid,
+  printKotCopy,
+  printPlaced,
   upiPayLink,
 } from './shared';
 
@@ -16,12 +18,20 @@ vi.mock('@/lib/print', async (original) => ({
   ...(await original<object>()),
   printHtml: vi.fn(),
 }));
+// Each counted print asks the server which copy it is.
+const api = vi.hoisted(() => ({ recordBillPrint: vi.fn() }));
+vi.mock('@/lib/api', async (original) => ({
+  ...(await original<object>()),
+  organizationApi: api,
+}));
 vi.mock('qrcode', () => ({
   default: { toDataURL: (text: string) => Promise.resolve(`data:qr,${encodeURIComponent(text)}`) },
 }));
 
 beforeEach(() => {
   vi.mocked(printHtml).mockClear();
+  api.recordBillPrint.mockReset();
+  api.recordBillPrint.mockResolvedValue({ data: { copy: 1, invoicePrints: 1, kotPrints: 0 } });
 });
 
 /** The last printed document: its title, and its body with the markup's line breaks dropped. */
@@ -354,30 +364,80 @@ test('the order slip has the order number, room and bed, lines with notes, and i
 
 const titles = () => vi.mocked(printHtml).mock.calls.map(([title]) => title);
 
-test('a paid bill prints by itself as its till is set: the bill, then a moment after it the KOT', async () => {
+test('a placed order prints by itself: its bill, then its KOT, one at a time with the next order', async () => {
   vi.useFakeTimers();
   try {
-    printWhenPaid(bill(), { printInvoice: true, printKot: true });
+    printPlaced(bill(), { printInvoice: true, printKot: true });
+    // Pay later too (the user, 2026-12-27): placed is enough, the kitchen cooks it all the same.
+    printPlaced(bill({ billNumber: 'INV/0008', orderNumber: 'A 13', paymentMode: 'PAY_LATER' }), {
+      printInvoice: true,
+      printKot: true,
+    });
     await vi.advanceTimersByTimeAsync(0);
     assert.deepEqual(titles(), ['INV/0007']);
     // One at a time: a printer handed two at once can drop one.
     await vi.advanceTimersByTimeAsync(1500);
     assert.deepEqual(titles(), ['INV/0007', 'Order A 12']);
+    await vi.advanceTimersByTimeAsync(3000);
+    assert.deepEqual(titles(), ['INV/0007', 'Order A 12', 'INV/0008', 'Order A 13']);
+    await vi.advanceTimersByTimeAsync(1500);
   } finally {
     vi.useRealTimers();
   }
 });
 
-test('the KOT alone when that is all the till prints; nothing unpaid, nothing with both off', async () => {
-  printWhenPaid(bill(), { printInvoice: false, printKot: true });
-  assert.deepEqual(titles(), ['Order A 12']);
-  vi.mocked(printHtml).mockClear();
+test('only what the till is set to print, and the KOT even when the bill cannot be printed', async () => {
+  vi.useFakeTimers();
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    printPlaced(bill(), { printInvoice: false, printKot: false });
+    // The till's settings not known yet: nothing rather than a guess.
+    printPlaced(bill(), undefined);
+    await vi.advanceTimersByTimeAsync(3000);
+    assert.deepEqual(titles(), []);
 
-  // A Pay later bill is not paid yet: its buttons print it when wanted.
-  printWhenPaid(bill({ paymentMode: 'PAY_LATER' }), { printInvoice: true, printKot: true });
-  printWhenPaid(bill(), { printInvoice: false, printKot: false });
-  // The till's settings not known yet: nothing rather than a guess.
-  printWhenPaid(bill(), undefined);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual(titles(), []);
+    printPlaced(bill(), { printInvoice: false, printKot: true });
+    await vi.advanceTimersByTimeAsync(1500);
+    assert.deepEqual(titles(), ['Order A 12']);
+
+    vi.mocked(printHtml).mockClear();
+    vi.mocked(printHtml).mockImplementationOnce(() => {
+      throw new Error('no printer');
+    });
+    printPlaced(bill(), { printInvoice: true, printKot: true });
+    await vi.advanceTimersByTimeAsync(3000);
+    assert.deepEqual(titles(), ['INV/0007', 'Order A 12']);
+  } finally {
+    logged.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test('the first print is the original; every later one is marked DUPLICATE with its number', async () => {
+  await printBillCopy(bill());
+  assert.deepEqual(api.recordBillPrint.mock.calls.at(-1), [bill().id, 'INVOICE']);
+  assert.doesNotMatch(printed().body, /DUPLICATE/);
+
+  api.recordBillPrint.mockResolvedValue({ data: { copy: 3, invoicePrints: 3, kotPrints: 0 } });
+  await printBillCopy(bill());
+  assert.match(printed().body, /\*\*\* DUPLICATE \*\*\*.*Duplicate print 2/);
+
+  // The KOT counts on its own, and an IHC slip is marked as an invoice is.
+  api.recordBillPrint.mockResolvedValue({ data: { copy: 2, invoicePrints: 3, kotPrints: 2 } });
+  await printKotCopy(bill());
+  assert.deepEqual(api.recordBillPrint.mock.calls.at(-1), [bill().id, 'KOT']);
+  assert.match(printed().body, /DUPLICATE.*Duplicate print 1/);
+  await printBillCopy(bill({ isComplimentary: true }));
+  assert.match(printed().body, /INHOUSE CONSUMPTION SLIP.*DUPLICATE/);
+});
+
+test('a print the server could not count is still marked DUPLICATE when the bill was printed before', async () => {
+  api.recordBillPrint.mockRejectedValue(new Error('offline'));
+  await printBillCopy(bill({ invoicePrints: 1 }));
+  assert.match(printed().body, /DUPLICATE/);
+  await printKotCopy(bill({ kotPrints: 0 }));
+  assert.doesNotMatch(printed().body, /DUPLICATE/);
+  // Uncounted copies (the guest's own on their phone, the kitchen printer's) carry no mark.
+  printKot(bill());
+  assert.doesNotMatch(printed().body, /DUPLICATE/);
 });

@@ -99,6 +99,7 @@ export function ReceiveInventoryPageClient() {
         <Panel aria-label="Transfers to this counter" className="overflow-hidden" role="region">
           <ListToolbar>
             <SegmentedControl<ReceiveView>
+              className="flex-none! sm:w-72"
               label="Show"
               onChange={(value) => {
                 setView(value);

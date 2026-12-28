@@ -155,7 +155,7 @@ export function CounterStockPageClient() {
         <Panel aria-label="Counter stock" className="overflow-hidden" role="region">
           <ListToolbar>
             <SegmentedControl<StockTab>
-              className="shrink-0"
+              className="flex-none! shrink-0 sm:w-96"
               label="Show"
               onChange={(value) => {
                 setTab(value);

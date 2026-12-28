@@ -79,7 +79,7 @@ export function PosOrdersPageClient() {
   ).filter(([kind]) => kind === 'all' || handles(kind));
   const filters = (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-      <div className="w-full sm:w-72">
+      <div className="w-full sm:max-w-md sm:min-w-72 sm:flex-1">
         <FilterSearch
           label="Search orders"
           onChange={setSearch}

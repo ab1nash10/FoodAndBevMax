@@ -3,10 +3,10 @@
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft,
   Banknote,
   Clock,
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   History,
   ListOrdered,
@@ -43,7 +43,7 @@ import { Input, Label, Panel, Skeleton } from '@/components/ui';
 import { Modal, Toggle } from '@/components/ui-controls';
 import { ClearSearchButton } from '@/components/clear-search-button';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
-import { parseGs1, readScan } from '@/lib/gs1';
+import { findPacks, indiaDate, isRepeatScan, sameBatch } from '@/lib/pack-scan';
 import { stockLimitText } from '@/lib/kiosk';
 import { canOpenPath } from '@/lib/navigation';
 import { newClientId as newClientOrderId } from '@/lib/client-id';
@@ -60,9 +60,9 @@ import {
   NoCounter,
   formatMoney,
   paymentModeLabels,
-  printBill,
-  printKot,
-  printWhenPaid,
+  printBillCopy,
+  printKotCopy,
+  printPlaced,
   ManualPayment,
   noCardMachine,
   type ManualMode,
@@ -72,15 +72,22 @@ import {
 } from './shared';
 import { roomLabel } from '@/lib/room-label';
 import { BedPicker } from './bed-picker';
+import { PackChoiceDialog, ReturnPackDialog } from './pack-dialogs';
 import { QrOrdersRail } from './qr-orders-rail';
 import { OnlinePaymentDialog, providerLabels } from './online-payment-dialog';
 import { onlineProvider } from './payment-collection';
-import { ShiftChip, ShiftStartPanel } from './shift-controls';
+import { ShiftStartPanel } from './shift-controls';
 import { PosClosed } from './pos-gate';
 import { UnsentBillsButton, UnsentBillsDialog, useUnsentBills } from './unsent-bills';
 
 /** An MRP batch as a bill line names it. */
 type BatchRef = Pick<PosCounterBatch, 'batchNumber' | 'expiryDate'>;
+
+/** A pack scanned: its item, and its batch where the location sells by batch. */
+interface ScannedPack {
+  batch: PosCounterBatch;
+  item: PosMenuItem;
+}
 
 interface CartLine {
   /** MRP items: the batch scanned off the pack, which the line sells from. */
@@ -90,14 +97,9 @@ interface CartLine {
   quantity: number;
 }
 
-const sameBatch = (a: BatchRef, b: BatchRef) =>
-  a.batchNumber === b.batchNumber && a.expiryDate === b.expiryDate;
 /** The counter's batch a line names, as the menu has it now. */
 const batchOf = (item: PosMenuItem, ref: BatchRef) =>
   item.batches?.find((batch) => sameBatch(batch, ref));
-/** dd/mm/yyyy, as the till's messages give a date. */
-const indiaDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
-
 /** Why one more pack of this batch cannot be sold (the server's own words), or null. */
 function batchProblem(item: PosMenuItem, batch: PosCounterBatch, inCart: number): string | null {
   const label = `${item.itemName} batch ${batch.batchNumber}`;
@@ -231,6 +233,39 @@ const ALL_ITEMS = '*';
 // The notes and coins a guest hands over, tapped to add up what was received.
 const cashNotes = [1, 2, 5, 10, 20, 50, 100, 200, 500];
 
+/** The server refuses another approver code this soon after the last (APPROVER_LIMITS). */
+const RESEND_MS = 30_000;
+const secondsLeft = (sentAt: number) =>
+  Math.max(0, Math.ceil((sentAt + RESEND_MS - Date.now()) / 1000));
+
+/** Counts down until the approver's code may be sent again. Its own component: only it ticks. */
+function SendAgainButton({
+  disabled,
+  onClick,
+  sentAt = 0,
+}: Readonly<{ disabled: boolean; onClick: () => void; sentAt?: number }>) {
+  const [wait, setWait] = useState(() => secondsLeft(sentAt));
+
+  useEffect(() => {
+    if (wait <= 0) return undefined;
+    const timer = window.setInterval(() => setWait(secondsLeft(sentAt)), 1000);
+    return () => window.clearInterval(timer);
+  }, [sentAt, wait]);
+
+  return (
+    <Button
+      className="tabular-nums"
+      disabled={disabled || wait > 0}
+      onClick={onClick}
+      size="sm"
+      type="button"
+      variant="outline"
+    >
+      {wait > 0 ? `Send again in ${wait}s` : 'Send again'}
+    </Button>
+  );
+}
+
 /**
  * The till: pick items from the counter's menu, take the customer's details and how they paid,
  * and complete the bill. Prices, GST and stock are checked again by the server; a retry of the
@@ -261,8 +296,10 @@ export function BillingPageClient() {
   const channel: PosChannel =
     channels.find((value) => value === chosenChannel) ?? channels[0] ?? 'COUNTER';
   const [search, setSearch] = useState('');
-  // null: the category tiles; ALL_ITEMS or a category's id: its items.
+  // null or ALL_ITEMS: every item; a category's id: its items.
   const [categoryId, setCategoryId] = useState<string | null>(null);
+  // The Customer details fold: open by default and again on each new bill (the user, 2026-12-28).
+  const [detailsOpen, setDetailsOpen] = useState(true);
   const [foodTypes, setFoodTypes] = useState<ReadonlySet<FoodType>>(() => new Set(allFoodTypes));
   const [cart, setCart] = useState<CartLine[]>([]);
   const cartRef = useRef(cart);
@@ -294,6 +331,7 @@ export function BillingPageClient() {
   const [approverProof, setApproverProof] = useState<{
     approverId: string;
     otpId: string;
+    sentAt: number;
     sentTo: string;
     token?: string;
   } | null>(null);
@@ -348,6 +386,11 @@ export function BillingPageClient() {
   // The cart line whose kitchen-note box was opened ("Add note"); lines with a note keep theirs.
   const [noteOpenFor, setNoteOpenFor] = useState<number | null>(null);
   const [quantityFor, setQuantityFor] = useState<PosMenuItem | null>(null);
+  // Scanned packs being handed back before payment: how many are still to be scanned.
+  const [returning, setReturning] = useState<{ count: number; item: PosMenuItem } | null>(null);
+  const [isWritingOff, setWritingOff] = useState(false);
+  // A scan that could be several packs: which one is asked.
+  const [choosing, setChoosing] = useState<ScannedPack[] | null>(null);
   // An emptied bill (completed, cleared, cancelled) forgets it, so the next bill's first line
   // never opens a note box and takes the focus from search.
   if (cart.length === 0 && noteOpenFor !== null) setNoteOpenFor(null);
@@ -355,7 +398,15 @@ export function BillingPageClient() {
   const [searchMessage, setSearchMessage] = useState('');
   // The line "+", "-" and Delete act on: the item added last.
   const [lastAddedId, setLastAddedId] = useState('');
-  const unsent = useUnsentBills(counter?.id);
+  const printOrder = (saved: PosBill) =>
+    printPlaced(
+      saved,
+      till.data && {
+        printInvoice: till.data.printInvoice && canPrintBill,
+        printKot: till.data.printKot && canPrintKot,
+      },
+    );
+  const unsent = useUnsentBills(counter?.id, printOrder);
 
   // Ready for the next item (typed or scanned) when the page opens and after each bill. Not on a
   // touch screen, where it would cover the menu with the keyboard.
@@ -400,6 +451,9 @@ export function BillingPageClient() {
     cart
       .filter((line) => line.item.id === menuId && line.batch && sameBatch(line.batch, ref))
       .reduce((sum, line) => sum + line.quantity, 0);
+  /** An MRP item sells by scanning its pack, unless its location adds them by hand (2026-12-28). */
+  const needsScan = (item: PosMenuItem) =>
+    item.itemType === 'MRP' && counter?.hospital.scanToSell !== false;
   /** The batch of an MRP item's last line: + adds another pack of it. */
   const lastBatchOf = (item: PosMenuItem) => {
     const ref = [...cart].reverse().find((line) => line.item.id === item.id && line.batch)?.batch;
@@ -427,8 +481,7 @@ export function BillingPageClient() {
   }, [menu]);
 
   const term = search.trim().toLowerCase();
-  // A search looks through the whole menu; otherwise the tiles show until one is opened.
-  const browsing = categoryId === null && !term;
+  // A search looks through the whole menu; otherwise the picked category (all at first).
   const shown = menu.filter(
     (item) =>
       (term ||
@@ -490,7 +543,7 @@ export function BillingPageClient() {
     onSuccess: ({ otpId, sentTo }, id) => {
       setApproverCode('');
       confirmApproverCode.reset();
-      setApproverProof({ approverId: id, otpId, sentTo });
+      setApproverProof({ approverId: id, otpId, sentAt: Date.now(), sentTo });
     },
   });
   const confirmApproverCode = useMutation({
@@ -569,12 +622,24 @@ export function BillingPageClient() {
   ].filter((problem): problem is string => Boolean(problem));
   const takesCash = paymentMode === 'CASH' && !isComplimentary;
 
+  const showDetails = detailsOpen || isComplimentary;
+  // What the folded Customer details hold, so nothing typed hides unseen.
+  const detailsSummary = [
+    customerName.trim(),
+    customerMobile,
+    employeeCode.trim() && `Employee ${employeeCode.trim()}`,
+    instructions.trim() && 'Note added',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   function resetBill() {
     setCart([]);
     setRoomNumber('');
     setBedNumber('');
     setBedSearch((search) => search + 1);
     setInstructions('');
+    setDetailsOpen(true);
     setCustomerMobile('');
     setCustomerName('');
     setEmployeeCode('');
@@ -596,8 +661,9 @@ export function BillingPageClient() {
 
   function addItem(item: PosMenuItem, scanned?: PosCounterBatch) {
     // An MRP item goes on the bill only by the batch scanned off its pack (the user,
-    // 2026-12-04); + adds another pack of the batch last scanned.
-    const batch = item.itemType === 'MRP' ? (scanned ?? lastBatchOf(item)) : undefined;
+    // 2026-12-04); + adds another pack of the batch last scanned. Added by hand, it names no
+    // batch: the server takes the earliest.
+    const batch = needsScan(item) ? (scanned ?? lastBatchOf(item)) : undefined;
     const reason = unavailableReason(item, quantityInCart(item.id));
     // More than the counter has: said the moment it is asked for (the user, 2026-12-09).
     const tellStock = () =>
@@ -607,7 +673,7 @@ export function BillingPageClient() {
         variant: 'error',
       });
 
-    if (item.itemType === 'MRP' && !batch) {
+    if (needsScan(item) && !batch) {
       if (isStockReason(reason)) tellStock();
       else setSearchMessage(`Scan the pack to add ${item.itemName}.`);
       return;
@@ -660,11 +726,75 @@ export function BillingPageClient() {
     );
   }
 
+  /** Fewer of a line: a scanned pack is scanned back (ReturnPackDialog), anything else just goes. */
+  function takeOff(index: number, count: number) {
+    const line = cart[index];
+    if (!line) return;
+    if (line.batch) setReturning({ count, item: line.item });
+    else changeQuantity(index, -count);
+  }
+
+  /** A pack scanned back: one less of its batch, from the line it was last added to. */
+  function returnPack({ count, item }: { count: number; item: PosMenuItem }, ref: BatchRef) {
+    const index = cart
+      .map((line) => line.item.id === item.id && line.batch && sameBatch(line.batch, ref))
+      .lastIndexOf(true);
+    changeQuantity(index, -1);
+    setReturning(count > 1 ? { count: count - 1, item } : null);
+  }
+
+  /** A damaged pack is written off first: if that fails, it stays on the bill to try again. */
+  async function takeBack(
+    asked: { count: number; item: PosMenuItem },
+    ref: BatchRef,
+    damaged: boolean,
+  ) {
+    if (damaged) {
+      setWritingOff(true);
+      try {
+        await organizationApi.discardPosPack({
+          batchNumber: ref.batchNumber,
+          counterId: counter!.id,
+          expiryDate: ref.expiryDate ?? undefined,
+          itemId: asked.item.itemId,
+        });
+        void menuQuery.refetch();
+      } catch (error) {
+        showToast({
+          description: getApiErrorMessage(error),
+          title: 'Pack not written off, still on the bill',
+          variant: 'error',
+        });
+        return;
+      } finally {
+        setWritingOff(false);
+      }
+    }
+    returnPack(asked, ref);
+  }
+
+  /** The batches of an item on the bill, however many lines (notes) each is on. */
+  function packsOnBill(item: PosMenuItem) {
+    const packs: Array<{ batch: BatchRef; item: PosMenuItem; quantity: number }> = [];
+    for (const line of cart) {
+      if (line.item.id !== item.id || !line.batch) continue;
+      const found = packs.find((pack) => sameBatch(pack.batch, line.batch!));
+      if (found) found.quantity += line.quantity;
+      else packs.push({ batch: line.batch, item, quantity: line.quantity });
+    }
+    return packs;
+  }
+
   /** A typed quantity: 0 takes the item off; otherwise its last line (no note, usually its
    * only one) takes up the difference. */
   function setItemQuantity(item: PosMenuItem, quantity: number) {
     const index = lastLineOf(item.id);
     const delta = quantity - quantityInCart(item.id);
+
+    if (delta < 0 && cart[index]?.batch) {
+      setReturning({ count: -delta, item });
+      return;
+    }
 
     setCart((lines) =>
       quantity === 0
@@ -679,37 +809,30 @@ export function BillingPageClient() {
     );
   }
 
+  const packsHere: ScannedPack[] = menu.flatMap((item) =>
+    (item.batches ?? []).map((batch) => ({ batch, item })),
+  );
+
   /**
    * The pack a barcode gun scan (GS1: batch and expiry), or a batch number typed by hand, names
-   * among this counter's MRP batches: the one to sell, or why it cannot be sold. Null when the
-   * text is no pack at all (an item name or code).
+   * among this counter's MRP batches: the one to sell, several when items share the batch
+   * number (ask which), or why it cannot be sold. Null when the text is no pack at all (an item name
+   * or code).
    */
-  function readPack(raw: string): { batch: PosCounterBatch; item: PosMenuItem } | string | null {
-    const packs = menu.flatMap((item) => (item.batches ?? []).map((batch) => ({ batch, item })));
-    const read = readScan(
-      raw,
-      packs.map((pack) => pack.batch.batchNumber),
-    );
+  function readPack(raw: string): ScannedPack[] | string | null {
+    const packs = packsHere;
+    const found = findPacks(raw, packs);
 
-    if (!read.batch) {
-      if (!parseGs1(raw)) return null;
-      return read.scanned
-        ? `Batch ${read.scanned} is not at this counter: sell only what is on its shelf.`
-        : 'This barcode carries no batch number: type the batch number printed on the pack.';
-    }
-
-    const named = packs.filter((pack) => pack.batch.batchNumber === read.batch);
-    const expiry = read.expiry;
-    const dated = named.filter(
-      ({ batch }) =>
-        !expiry ||
-        !batch.expiryDate ||
-        (read.expiryMonthOnly
-          ? batch.expiryDate.slice(0, 7) === expiry.slice(0, 7)
-          : batch.expiryDate === expiry),
-    );
-    if (dated.length === 0) {
-      return `The pack says batch ${read.batch} expires on ${indiaDate(expiry ?? '')}, but this counter’s batch ${read.batch} expires on ${indiaDate(named[0]!.batch.expiryDate ?? '')}. Check the pack with the store.`;
+    if (!found || 'problem' in found) {
+      if (found?.problem === 'expiry') {
+        return `The pack says batch ${found.batch} expires on ${indiaDate(found.expiry)}, but this counter’s batch ${found.batch} expires on ${indiaDate(found.expected ?? '')}. Check the pack with the store.`;
+      }
+      if (found?.problem === 'batch') {
+        return `Batch ${found.batch} is not at this counter: sell only what is on its shelf.`;
+      }
+      return found
+        ? 'This barcode carries no batch number: type the batch number printed on the pack.'
+        : null;
     }
 
     const problemOf = ({ batch, item }: (typeof dated)[number]) => {
@@ -719,8 +842,13 @@ export function BillingPageClient() {
         (reason && `${item.itemName}: ${reason.toLowerCase()}.`)
       );
     };
-    const pick = dated.find((pack) => !problemOf(pack)) ?? dated[0]!;
-    return problemOf(pick) ?? pick;
+    const { packs: dated } = found;
+    const sellable = dated.filter((pack) => !problemOf(pack));
+    const items = new Set(dated.map((pack) => pack.item.id));
+    // One batch number on two items: the cashier says which.
+    if (items.size > 1) return dated;
+    const pick = sellable[0] ?? dated[0]!;
+    return problemOf(pick) ?? [pick];
   }
 
   /** Enter in the search box (and a barcode scanner, which types the code and Enter): the item
@@ -733,13 +861,21 @@ export function BillingPageClient() {
     const pack = coded ? null : readPack(search.trim());
 
     if (typeof pack === 'string') {
+      // Cleared, or the next scan would be typed onto the end of this one.
+      setSearch('');
       setSearchMessage(pack);
       return;
     }
+    if ((pack || coded) && isRepeatScan(search)) {
+      setSearch('');
+      setSearchMessage('The scanner read that pack twice: it is counted once.');
+      return;
+    }
     if (pack) {
-      addItem(pack.item, pack.batch);
       setSearch('');
       setSearchMessage('');
+      if (pack.length > 1) setChoosing(pack);
+      else addItem(pack[0]!.item, pack[0]!.batch);
       return;
     }
 
@@ -748,7 +884,7 @@ export function BillingPageClient() {
 
     if (!item) {
       setSearchMessage(`Nothing matches “${search.trim()}”.`);
-    } else if (item.itemType === 'MRP') {
+    } else if (needsScan(item)) {
       setSearchMessage(`Scan the pack to add ${item.itemName}.`);
     } else if (reason) {
       setSearchMessage(`${item.itemName}: ${reason.toLowerCase()}.`);
@@ -789,13 +925,7 @@ export function BillingPageClient() {
     onSuccess: (saved, order) => {
       invalidatePosBillQueries(queryClient);
       setCompleted(saved);
-      printWhenPaid(
-        saved,
-        till.data && {
-          printInvoice: till.data.printInvoice && canPrintBill,
-          printKot: till.data.printKot && canPrintKot,
-        },
-      );
+      printOrder(saved);
       release(order.payload.onlinePaymentId);
       resetBill();
     },
@@ -941,9 +1071,10 @@ export function BillingPageClient() {
       } else if (event.key === 'F9') {
         complete();
       } else if (!typing && line >= 0 && (event.key === '+' || event.key === '-')) {
-        changeQuantity(line, event.key === '+' ? 1 : -1);
+        if (event.key === '+') changeQuantity(line, 1);
+        else takeOff(line, 1);
       } else if (!typing && line >= 0 && event.key === 'Delete') {
-        changeQuantity(line, -cart[line]!.quantity);
+        takeOff(line, cart[line]!.quantity);
       } else if (!typing && /^[\w\](]$/.test(event.key)) {
         // A barcode gun types wherever the focus is: off a text field, its scan goes to the
         // search box (the key itself goes on into it, so nothing is lost).
@@ -970,7 +1101,7 @@ export function BillingPageClient() {
   if (tillProblem) {
     return (
       <section className="space-y-4">
-        <AppPageHeader title="Billing" />
+        <AppPageHeader title="POS" />
         <PosClosed problem={tillProblem} />
       </section>
     );
@@ -979,7 +1110,7 @@ export function BillingPageClient() {
   if (!counter) {
     return (
       <section className="space-y-4">
-        <AppPageHeader title="Billing" />
+        <AppPageHeader title="POS" />
         <NoCounter isLoading={countersQuery.isLoading} />
       </section>
     );
@@ -1003,7 +1134,7 @@ export function BillingPageClient() {
             </div>
           }
           description="Start your shift to open the till."
-          title="Billing"
+          title="POS"
         />
         {/* Straight to billing: the shift opens by itself at the counter shown (the user,
             2026-12-24, tills of several counters too). */}
@@ -1014,10 +1145,6 @@ export function BillingPageClient() {
 
   // The item's last line on the bill: the "−" on its menu card takes one off that.
   const lastLineOf = (menuId: string) => cart.map((line) => line.item.id).lastIndexOf(menuId);
-  const openCategory =
-    categoryId === ALL_ITEMS
-      ? 'All items'
-      : categories.find((category) => category.id === categoryId)?.name;
   const noteLine = noteOpenFor === null ? undefined : cart[noteOpenFor];
   const cashPending = Math.max(totals.grandTotal - cashReceived, 0);
   // Expired packs on the counter's shelf: not sold, they go back to the store.
@@ -1027,7 +1154,7 @@ export function BillingPageClient() {
   const returnHref = `/inventory/returns/new?restaurant=${counter.restaurantId}&counter=${counter.id}&expired=1`;
   /** The most of an MRP item the bill may hold: its other lines, and what its last line's batch has. */
   const limitOf = (item: PosMenuItem) => {
-    const batch = item.itemType === 'MRP' ? lastBatchOf(item) : undefined;
+    const batch = needsScan(item) ? lastBatchOf(item) : undefined;
     return batch
       ? {
           max: quantityInCart(item.id) - batchInCart(item.id, batch) + batch.qty,
@@ -1044,7 +1171,6 @@ export function BillingPageClient() {
       <AppPageHeader
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <ShiftChip counter={counter} />
             <UnsentBillsButton unsent={unsent} />
             {/* The browser's own full screen: no tabs or address bar on the till. Esc leaves it. */}
             <Button
@@ -1083,7 +1209,7 @@ export function BillingPageClient() {
             />
           </div>
         }
-        title="Billing"
+        title="POS"
       />
 
       {channels.length === 0 ? (
@@ -1226,53 +1352,63 @@ export function BillingPageClient() {
               <p className="py-10 text-center text-sm text-ds-muted">
                 {`Nothing on this restaurant's menu is sold for ${channel === 'ROOM' ? 'rooms' : 'the counter'}.`}
               </p>
-            ) : browsing ? (
-              <ul
-                aria-label="Categories"
-                className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(11.5rem,1fr))]"
-              >
-                {[{ count: menu.length, id: ALL_ITEMS, name: 'All items' }, ...categories].map(
-                  (category) => (
-                    <li key={category.id || 'other'}>
-                      <button
-                        className="flex h-full min-h-16 w-full items-center rounded-tile border border-ds-border bg-ds-surface px-4 py-3 text-left text-[15px] leading-snug font-semibold text-ds-text shadow-xs transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary active:scale-[0.98]"
-                        onClick={() => setCategoryId(category.id)}
-                        type="button"
-                      >
-                        <span>
-                          {category.name}{' '}
-                          <span className="font-normal text-ds-muted tabular-nums">
-                            ({category.count})
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  ),
-                )}
-              </ul>
             ) : (
               <div className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <button
-                    aria-label="Back to categories"
-                    className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-ds-border bg-ds-surface text-ds-text-2 hover:border-ds-primary-border hover:text-ds-link pointer-coarse:h-11 pointer-coarse:w-11 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
-                    onClick={() => {
-                      setCategoryId(null);
-                      setSearch('');
-                      setSearchMessage('');
-                    }}
-                    type="button"
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                  </button>
-                  <h2 className="text-[15px] leading-snug font-semibold text-ds-text">
-                    {term ? `Results for “${search.trim()}”` : (openCategory ?? 'All items')}
+                {/* Every item at once, the categories a row of chips above them, pinned while the
+                    items scroll (the user, 2026-12-28: no category screen first). */}
+                <ul
+                  aria-label="Categories"
+                  className="sticky top-0 z-10 -mx-1.5 -mt-1.5 flex flex-wrap gap-1.5 border-b border-ds-divider bg-ds-page/90 px-1.5 pt-1.5 pb-2.5 backdrop-blur-sm"
+                >
+                  {[{ count: menu.length, id: ALL_ITEMS, name: 'All items' }, ...categories].map(
+                    (category) => {
+                      const picked =
+                        !term &&
+                        (category.id === ALL_ITEMS
+                          ? categoryId === null || categoryId === ALL_ITEMS
+                          : categoryId === category.id);
+
+                      return (
+                        <li key={category.id || 'other'}>
+                          <button
+                            aria-pressed={picked}
+                            className={cn(
+                              'flex h-8 items-center rounded-full border px-3.5 text-[13px] font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary active:scale-[0.97] pointer-coarse:h-11 pointer-coarse:px-4',
+                              picked
+                                ? 'border-ds-primary bg-ds-primary text-white shadow-sm shadow-ds-primary/25'
+                                : 'border-ds-border bg-ds-surface text-ds-text hover:border-ds-primary-border hover:bg-ds-primary-soft',
+                            )}
+                            onClick={() => {
+                              setCategoryId(category.id === ALL_ITEMS ? null : category.id);
+                              setSearch('');
+                              setSearchMessage('');
+                            }}
+                            type="button"
+                          >
+                            {category.name}{' '}
+                            <span
+                              className={cn(
+                                'ml-1 font-normal tabular-nums',
+                                picked ? 'text-white/80' : 'text-ds-muted',
+                              )}
+                            >
+                              ({category.count})
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    },
+                  )}
+                </ul>
+                {term ? (
+                  <h2 className="text-[14px] leading-snug font-semibold text-ds-text">
+                    Results for “{search.trim()}”
                   </h2>
-                </div>
+                ) : null}
                 {shown.length === 0 ? (
                   <p className="py-10 text-center text-sm text-ds-muted">No item matches.</p>
                 ) : (
-                  <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(11.5rem,1fr))]">
+                  <ul className="grid grid-cols-2 gap-x-2 gap-y-3 pt-2 sm:grid-cols-[repeat(auto-fill,minmax(10.25rem,1fr))]">
                     {shown.map((item) => {
                       const inCart = quantityInCart(item.id);
                       const reason = unavailableReason(item, inCart);
@@ -1281,10 +1417,10 @@ export function BillingPageClient() {
                       return (
                         <li
                           className={cn(
-                            'relative flex flex-col justify-between gap-2.5 rounded-tile border bg-ds-surface p-3 shadow-xs transition-colors duration-150',
+                            'relative flex flex-col justify-between gap-2 rounded-tile border bg-ds-surface p-2.5 shadow-xs transition-[border-color,background-color,box-shadow,translate] duration-150',
                             inCart > 0
-                              ? 'border-ds-primary bg-ds-primary-soft/40'
-                              : 'border-ds-border hover:border-ds-primary-border',
+                              ? 'border-ds-primary bg-ds-primary-soft/40 shadow-md shadow-ds-primary/10'
+                              : 'border-ds-border hover:border-ds-primary-border hover:shadow-md motion-safe:hover:-translate-y-0.5',
                             reason && inCart === 0 && 'bg-ds-surface/60 shadow-none',
                           )}
                           key={item.id}
@@ -1348,7 +1484,7 @@ export function BillingPageClient() {
                                 <button
                                   aria-label={`One less ${item.itemName}`}
                                   className="grid h-full w-9 place-items-center rounded-l-control pointer-coarse:w-11 hover:bg-ds-primary-hover"
-                                  onClick={() => changeQuantity(lastLineOf(item.id), -1)}
+                                  onClick={() => takeOff(lastLineOf(item.id), 1)}
                                   type="button"
                                 >
                                   <Minus className="h-4 w-4" />
@@ -1378,9 +1514,9 @@ export function BillingPageClient() {
                                 </button>
                               </div>
                             ) : (
-                              // An MRP item goes on the bill by scanning its pack: its button says so.
+                              // An item that goes on the bill by scanning its pack: its button says so.
                               <button
-                                aria-label={`${item.itemType === 'MRP' ? 'Scan' : 'Add'} ${item.itemName}`}
+                                aria-label={`${needsScan(item) ? 'Scan' : 'Add'} ${item.itemName}`}
                                 className={cn(
                                   'h-8 min-w-16 rounded-control border border-ds-primary-border bg-ds-primary-soft px-3 text-[12.5px] font-bold tracking-wide text-ds-link transition-colors duration-150 hover:border-ds-primary hover:bg-ds-primary hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary pointer-coarse:h-11 pointer-coarse:min-w-20 disabled:cursor-not-allowed',
                                   reason &&
@@ -1390,7 +1526,7 @@ export function BillingPageClient() {
                                 onClick={() => addItem(item)}
                                 type="button"
                               >
-                                {item.itemType === 'MRP' ? 'SCAN' : 'ADD'}
+                                {needsScan(item) ? 'SCAN' : 'ADD'}
                               </button>
                             )}
                           </div>
@@ -1427,24 +1563,9 @@ export function BillingPageClient() {
           {/* One column, top to bottom as a bill is taken; it scrolls under its pinned foot (the
             total, Cancel and Complete order), which sticks below the shell header. */}
           <Panel
-            className="flex scroll-mt-[calc(var(--app-header-h)+1rem)] flex-col gap-3 p-4 pb-24 lg:overflow-y-auto lg:pb-4"
+            className="flex scroll-mt-[calc(var(--app-header-h)+1rem)] flex-col gap-2.5 p-3.5 pb-24 lg:overflow-y-auto lg:pb-4"
             id="pos-bill"
           >
-            <div>
-              <Label htmlFor="pos-instructions">
-                Any instruction{' '}
-                <span className="font-normal text-ds-muted">(optional, max 200)</span>
-              </Label>
-              <textarea
-                className="mt-1 field-sizing-content min-h-control w-full resize-none rounded-control border border-ds-input bg-ds-surface px-3.5 py-2 text-[14px] text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary"
-                id="pos-instructions"
-                maxLength={200}
-                onChange={(event) => setInstructions(event.target.value)}
-                placeholder="For the whole order"
-                value={instructions}
-              />
-            </div>
-
             {canAddComplimentary ? (
               <Toggle
                 checked={isComplimentary}
@@ -1477,52 +1598,103 @@ export function BillingPageClient() {
               </div>
             ) : null}
 
-            <div className="grid grid-cols-2 gap-2">
-              {forStaff ? null : (
-                <>
-                  <div>
-                    <Label htmlFor="pos-customer-name">
-                      Customer name
-                      {isComplimentary ? <span className="text-ds-status-bad-fg"> *</span> : null}
-                    </Label>
-                    <Input
-                      autoComplete="off"
-                      id="pos-customer-name"
-                      maxLength={100}
-                      onChange={(event) => setCustomerName(event.target.value)}
-                      placeholder={isComplimentary ? undefined : 'Optional'}
-                      value={customerName}
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="pos-mobile">Customer mobile</Label>
-                    <Input
-                      id="pos-mobile"
-                      inputMode="numeric"
-                      maxLength={10}
-                      onChange={(event) => setCustomerMobile(event.target.value.replace(/\D/g, ''))}
-                      placeholder="Optional"
-                      value={customerMobile}
-                    />
-                  </div>
-                </>
-              )}
-              {isComplimentary && !forStaff ? null : (
+            {/* Who the bill is for and the note, folded to one line when not wanted (the user,
+                2026-12-28); a complimentary meal needs them, so it keeps them open. */}
+            <button
+              aria-controls="pos-details"
+              aria-expanded={showDetails}
+              className="flex min-h-10 w-full items-center justify-between gap-3 rounded-control border border-ds-border bg-ds-surface px-3 py-2 text-left transition-colors duration-150 hover:border-ds-primary-border hover:bg-ds-primary-soft/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary disabled:cursor-default disabled:hover:border-ds-border disabled:hover:bg-ds-surface pointer-coarse:min-h-11"
+              disabled={isComplimentary}
+              onClick={() => setDetailsOpen((open) => !open)}
+              type="button"
+            >
+              <span className="min-w-0">
+                <span className="block text-[13px] font-semibold text-ds-text">
+                  Customer details
+                </span>
+                {showDetails ? null : (
+                  <span className="block truncate text-xs text-ds-muted">
+                    {detailsSummary || 'Optional: instruction, name, mobile, Employee ID'}
+                  </span>
+                )}
+              </span>
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  'h-4 w-4 shrink-0 text-ds-muted transition-[rotate] duration-150',
+                  showDetails && 'rotate-180',
+                )}
+              />
+            </button>
+            {showDetails ? (
+              <div className="expand-in space-y-2.5" id="pos-details">
                 <div>
-                  <Label htmlFor="pos-employee">
-                    Employee ID
-                    {forStaff ? <span className="text-ds-status-bad-fg"> *</span> : null}
+                  <Label htmlFor="pos-instructions">
+                    Any instruction{' '}
+                    <span className="font-normal text-ds-muted">(optional, max 200)</span>
                   </Label>
-                  <Input
-                    id="pos-employee"
-                    maxLength={50}
-                    onChange={(event) => setEmployeeCode(event.target.value)}
-                    placeholder={forStaff ? 'e.g. M030634' : 'Optional'}
-                    value={employeeCode}
+                  <textarea
+                    className="mt-1 field-sizing-content min-h-control w-full resize-none rounded-control border border-ds-input bg-ds-surface px-3.5 py-2 text-[14px] text-ds-text outline-hidden focus:ring-2 focus:ring-ds-primary"
+                    id="pos-instructions"
+                    maxLength={200}
+                    onChange={(event) => setInstructions(event.target.value)}
+                    placeholder="For the whole order"
+                    value={instructions}
                   />
                 </div>
-              )}
-            </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {forStaff ? null : (
+                    <>
+                      <div>
+                        <Label htmlFor="pos-customer-name">
+                          Customer name
+                          {isComplimentary ? (
+                            <span className="text-ds-status-bad-fg"> *</span>
+                          ) : null}
+                        </Label>
+                        <Input
+                          autoComplete="off"
+                          id="pos-customer-name"
+                          maxLength={100}
+                          onChange={(event) => setCustomerName(event.target.value)}
+                          placeholder={isComplimentary ? undefined : 'Optional'}
+                          value={customerName}
+                        />
+                      </div>
+                      <div>
+                        <Label htmlFor="pos-mobile">Customer mobile</Label>
+                        <Input
+                          id="pos-mobile"
+                          inputMode="numeric"
+                          maxLength={10}
+                          onChange={(event) =>
+                            setCustomerMobile(event.target.value.replace(/\D/g, ''))
+                          }
+                          placeholder="Optional"
+                          value={customerMobile}
+                        />
+                      </div>
+                    </>
+                  )}
+                  {isComplimentary && !forStaff ? null : (
+                    <div>
+                      <Label htmlFor="pos-employee">
+                        Employee ID
+                        {forStaff ? <span className="text-ds-status-bad-fg"> *</span> : null}
+                      </Label>
+                      <Input
+                        id="pos-employee"
+                        maxLength={50}
+                        onChange={(event) => setEmployeeCode(event.target.value)}
+                        placeholder={forStaff ? 'e.g. M030634' : 'Optional'}
+                        value={employeeCode}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
             {forStaff && employee?.data ? (
               <dl className="-mt-1.5 grid grid-cols-2 gap-2 text-sm" role="status">
                 <div className="rounded-control bg-ds-subtle px-3 py-2">
@@ -1563,15 +1735,12 @@ export function BillingPageClient() {
                     ))}
                   </select>
                   {!approval?.token && (approval || sendApproverCode.isError) ? (
-                    <Button
+                    <SendAgainButton
                       disabled={!approverId || sendApproverCode.isPending}
+                      key={approval?.sentAt}
                       onClick={() => sendApproverCode.mutate(approverId)}
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      Send again
-                    </Button>
+                      sentAt={approval?.sentAt}
+                    />
                   ) : null}
                 </div>
                 {approval?.token ? (
@@ -1829,18 +1998,20 @@ export function BillingPageClient() {
               </div>
             ) : null}
 
+            {/* The bill's lines head the panel (the user, 2026-12-28: space used well); the order is
+                CSS only, so the form reads as before to a screen reader. */}
             {cart.length === 0 ? (
-              <p className="rounded-control bg-ds-subtle px-3 py-3 text-sm text-ds-muted">
+              <p className="order-first rounded-control border border-dashed border-ds-border px-3 py-3 text-center text-sm text-ds-muted">
                 No items yet. Tap ADD on the menu.
               </p>
             ) : (
-              <div className="space-y-2 border-t border-ds-divider pt-3">
+              <div className="order-first space-y-2 border-b border-ds-divider pb-3">
                 {/* Tap an item for its kitchen note; × takes it off the bill. */}
                 <ul aria-label="Items on the bill" className="flex flex-wrap gap-1.5">
                   {cart.map((line, index) => (
                     <li
                       className={cn(
-                        'flex max-w-full items-center rounded-full border text-[13px] text-ds-text',
+                        'expand-in flex max-w-full items-center rounded-full border text-[13px] text-ds-text transition-colors duration-150',
                         noteOpenFor === index
                           ? 'border-ds-primary bg-ds-primary-soft'
                           : 'border-ds-primary-border bg-ds-primary-soft/50',
@@ -1867,7 +2038,7 @@ export function BillingPageClient() {
                       <button
                         aria-label={`Remove ${line.item.itemName}`}
                         className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ds-status-bad-fg hover:bg-ds-status-bad-bg pointer-coarse:h-10 pointer-coarse:w-10"
-                        onClick={() => changeQuantity(index, -line.quantity)}
+                        onClick={() => takeOff(index, line.quantity)}
                         type="button"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -1892,7 +2063,7 @@ export function BillingPageClient() {
                     value={noteLine.note}
                   />
                 ) : null}
-                <div className="rounded-card bg-ds-subtle px-3.5 py-3">
+                <div className="rounded-card bg-linear-to-br from-ds-primary-soft/70 to-ds-subtle px-3.5 py-3 ring-1 ring-ds-primary-border/40">
                   <BillTotals
                     {...totals}
                     discountPercent={staffDiscount}
@@ -1979,7 +2150,7 @@ export function BillingPageClient() {
                   Cancel
                 </Button>
                 <Button
-                  className="h-11 text-[15px] pointer-coarse:h-12"
+                  className="h-11 bg-linear-to-r from-[#2b82d9] to-ds-primary text-[15px] shadow-lg shadow-ds-primary/25 transition-[translate,box-shadow,filter] duration-150 hover:shadow-xl hover:shadow-ds-primary/30 hover:brightness-105 motion-safe:hover:-translate-y-px motion-safe:active:translate-y-0 pointer-coarse:h-12"
                   disabled={bill.isPending}
                   id="pos-complete"
                   onClick={complete}
@@ -2003,13 +2174,17 @@ export function BillingPageClient() {
           completed ? (
             <div className="flex flex-wrap gap-3">
               {canPrintBill ? (
-                <Button onClick={() => void printBill(completed)} type="button">
+                <Button onClick={() => void printBillCopy(completed)} type="button">
                   <Printer className="h-4 w-4" />
                   Print bill
                 </Button>
               ) : null}
               {canPrintKot ? (
-                <Button onClick={() => printKot(completed)} type="button" variant="outline">
+                <Button
+                  onClick={() => void printKotCopy(completed)}
+                  type="button"
+                  variant="outline"
+                >
                   <Printer className="h-4 w-4" />
                   Print KOT
                 </Button>
@@ -2063,6 +2238,29 @@ export function BillingPageClient() {
             setItemQuantity(quantityFor, quantity);
             setQuantityFor(null);
           }}
+        />
+      ) : null}
+      {returning ? (
+        <ReturnPackDialog
+          count={returning.count}
+          isSaving={isWritingOff}
+          itemName={returning.item.itemName}
+          onClose={() => {
+            if (!isWritingOff) setReturning(null);
+          }}
+          onReturn={(batch, damaged) => void takeBack(returning, batch, damaged)}
+          packs={packsOnBill(returning.item)}
+        />
+      ) : null}
+      {choosing ? (
+        <PackChoiceDialog
+          onClose={() => setChoosing(null)}
+          onPick={(pack) => {
+            setChoosing(null);
+            addItem(pack.item, pack.batch);
+          }}
+          packs={packsHere}
+          unsure={choosing}
         />
       ) : null}
       <UnsentBillsDialog unsent={unsent} />

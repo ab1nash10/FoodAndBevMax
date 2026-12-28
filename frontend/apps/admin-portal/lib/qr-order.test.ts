@@ -176,5 +176,9 @@ describe('my orders on this phone', () => {
     expect(orderStatus(view({ status: 'CLOSED' }))).toBe('Not paid');
     expect(orderStatus(view({ status: 'REFUNDED' }))).toBe('Refunded');
     expect(orderStatus(view({ status: 'PAID_NOT_BILLED' }))).toBe('Paid, not placed');
+    // Placed, then cancelled: its payment is owed back.
+    expect(orderStatus(view({ kitchenStatus: 'CANCELLED', status: 'PAID_NOT_BILLED' }))).toBe(
+      'Cancelled',
+    );
   });
 });

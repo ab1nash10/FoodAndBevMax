@@ -262,7 +262,9 @@ describe('the POS Devices tab', () => {
     ).toBeInTheDocument();
     expect(within(dialog).queryByRole('group', { name: 'Users' })).not.toBeInTheDocument();
     await user.type(within(dialog).getByLabelText('Hostname'), 'PPG-DESK-7');
-    await user.click(within(dialog).getByRole('switch', { name: 'KOT print' }));
+    // A new till prints both by itself until told otherwise (the user, 2026-12-27).
+    expect(within(dialog).getByRole('switch', { name: 'KOT print' })).toBeChecked();
+    await user.click(within(dialog).getByRole('switch', { name: 'Invoice print' }));
     await user.click(within(dialog).getByRole('button', { name: 'Add POS device' }));
 
     await waitFor(() =>

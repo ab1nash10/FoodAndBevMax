@@ -4,13 +4,12 @@ import {
   type PosDaySummary,
   type PosShift,
 } from '@aahar/api-client';
-import { act, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { queryKeys } from '@/lib/query-keys';
-import { signedIn, signOut } from '@/test/auth';
+import { signedIn } from '@/test/auth';
 import { renderScreen, reply } from '@/test/harness';
 import { DayShiftsPanel } from './day-shifts-panel';
-import { ShiftChip, ShiftStartPanel } from './shift-controls';
+import { ShiftStartPanel } from './shift-controls';
 import type * as ApiModule from '@/lib/api';
 
 vi.mock('next/navigation', () => import('@/test/next-navigation'));
@@ -153,156 +152,6 @@ describe('opening a shift', () => {
 
     expect(screen.getByText('Ask a cashier to open a shift at this counter.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Cash in the till')).not.toBeInTheDocument();
-  });
-});
-
-describe('ending a shift', () => {
-  it('lets the cashier who opened it end it, and shows the cash check', async () => {
-    api.endPosShift.mockImplementation(() =>
-      reply(
-        shift({
-          countedCash: 1480,
-          expectedCash: 1500,
-          status: 'CLOSED',
-          summary: {
-            bills: 12,
-            byPaymentMode: [],
-            cancelled: { amount: 0, count: 0 },
-            complimentary: { amount: 0, count: 0 },
-            sales: 3200,
-          },
-        }),
-      ),
-    );
-    const { user } = renderScreen(<ShiftChip counter={counter({ open: shift() })} />);
-
-    await user.click(screen.getByRole('button', { name: /Asha · since .*End shift/ }));
-    const dialog = screen.getByRole('dialog', { name: 'End shift' });
-    expect(within(dialog).getByRole('button', { name: /Close sales/ })).toBeDisabled();
-    await user.type(within(dialog).getByLabelText(/Cash counted in the till/), '1480');
-    await user.type(within(dialog).getByLabelText(/Note/), ' ₹20 short ');
-    await user.click(within(dialog).getByRole('button', { name: /Close sales/ }));
-
-    expect(api.endPosShift).toHaveBeenCalledWith('shift-1', {
-      countedCash: 1480,
-      handover: false,
-      note: '₹20 short',
-    });
-    const done = await screen.findByRole('dialog', { name: 'Shift closed' });
-    expect(within(done).getByText('Difference').nextElementSibling).toHaveTextContent('−₹20.00');
-    expect(done).toHaveTextContent('12 bills · ₹3,200.00 in sales this shift.');
-  });
-
-  // An operator's sign-in lasts until they end their shift (the user, 2026-12-23).
-  it.each([
-    ['an operator who ended their own shift is signed out by Done', ['POS Operator'], 1],
-    ['anyone else stays signed in after Done', ['Admin'], 0],
-  ])('%s', async (_, roles, signOuts) => {
-    signedIn(['POS_SHIFT_MANAGE'], roles);
-    api.endPosShift.mockImplementation(() => reply(shift({ status: 'CLOSED' })));
-    const { user } = renderScreen(<ShiftChip counter={counter({ open: shift() })} />);
-
-    await user.click(screen.getByRole('button', { name: /End shift/ }));
-    const dialog = screen.getByRole('dialog', { name: 'End shift' });
-    await user.type(within(dialog).getByLabelText(/Cash counted in the till/), '0');
-    await user.click(within(dialog).getByRole('button', { name: /Close sales/ }));
-    const done = await screen.findByRole('dialog', { name: 'Shift closed' });
-    if (signOuts) expect(done).toHaveTextContent('Done signs you out.');
-    await user.click(within(done).getByRole('button', { name: 'Done' }));
-
-    expect(signOut).toHaveBeenCalledTimes(signOuts);
-  });
-
-  it('hands the shift over to the next cashier', async () => {
-    api.endPosShift.mockImplementation(() =>
-      reply(shift({ countedCash: 1500, expectedCash: 1500, status: 'HANDED_OVER' })),
-    );
-    const { user } = renderScreen(<ShiftChip counter={counter({ open: shift() })} />);
-
-    await user.click(screen.getByRole('button', { name: /End shift/ }));
-    await user.type(screen.getByLabelText(/Cash counted in the till/), '1500');
-    await user.click(screen.getByRole('button', { name: /Hand over to next person/ }));
-
-    expect(api.endPosShift).toHaveBeenCalledWith('shift-1', {
-      countedCash: 1500,
-      handover: true,
-      note: undefined,
-    });
-    const done = await screen.findByRole('dialog', { name: 'Shift handed over' });
-    expect(within(done).getByText('Difference').nextElementSibling).toHaveTextContent('None');
-  });
-
-  it('offers to return the restaurant’s stock to the store once the shift is closed', async () => {
-    signedIn(['POS_SHIFT_MANAGE', 'RESTAURANT_TRANSFER_SEND']);
-    api.endPosShift.mockImplementation(() =>
-      reply(shift({ countedCash: 500, expectedCash: 500, status: 'CLOSED' })),
-    );
-    const { user } = renderScreen(<ShiftChip counter={counter({ open: shift() })} />);
-
-    await user.click(screen.getByRole('button', { name: /End shift/ }));
-    expect(screen.queryByRole('link', { name: 'Return stock to store' })).toBeNull();
-    await user.type(screen.getByLabelText(/Cash counted in the till/), '500');
-    await user.click(screen.getByRole('button', { name: /Close sales/ }));
-
-    const done = await screen.findByRole('dialog', { name: 'Shift closed' });
-    expect(within(done).getByRole('link', { name: 'Return stock to store' })).toHaveAttribute(
-      'href',
-      '/inventory/returns/new?restaurant=rest-1',
-    );
-  });
-
-  it('does not offer the return to a cashier who may not send stock', async () => {
-    api.endPosShift.mockImplementation(() => reply(shift({ status: 'CLOSED' })));
-    const { user } = renderScreen(<ShiftChip counter={counter({ open: shift() })} />);
-
-    await user.click(screen.getByRole('button', { name: /End shift/ }));
-    await user.type(screen.getByLabelText(/Cash counted in the till/), '500');
-    await user.click(screen.getByRole('button', { name: /Close sales/ }));
-
-    await screen.findByRole('dialog', { name: 'Shift closed' });
-    expect(screen.queryByRole('link', { name: 'Return stock to store' })).toBeNull();
-  });
-
-  // The request still ends the shift: left as it was, the till would bill against a closed one.
-  it('leaves the shift on the till once it ends, even after Cancel was pressed meanwhile', async () => {
-    let ended: (value: Awaited<ReturnType<Client['endPosShift']>>) => void = () => {};
-    api.endPosShift.mockReturnValue(
-      new Promise((resolve) => {
-        ended = resolve;
-      }),
-    );
-    const { queryClient, user } = renderScreen(<ShiftChip counter={counter({ open: shift() })} />);
-    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
-
-    await user.click(screen.getByRole('button', { name: /End shift/ }));
-    await user.type(screen.getByLabelText(/Cash counted in the till/), '500');
-    await user.click(screen.getByRole('button', { name: /Close sales/ }));
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(invalidate).not.toHaveBeenCalled();
-    await act(async () => {
-      ended({ data: shift({ status: 'CLOSED' }), message: 'Success', success: true });
-      await Promise.resolve();
-    });
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.posCounters() });
-    expect(await screen.findByText('Shift closed')).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
-  it('does not let another cashier end someone else’s shift', () => {
-    const { container } = renderScreen(
-      <ShiftChip counter={counter({ open: shift({ openedBy: 'someone-else' }) })} />,
-    );
-
-    expect(within(container).getByRole('button')).toBeDisabled();
-    expect(screen.queryByText('End shift')).not.toBeInTheDocument();
-  });
-
-  it('lets a day-close admin end anyone’s shift', () => {
-    signedIn(['POS_DAY_CLOSE']);
-    renderScreen(<ShiftChip counter={counter({ open: shift({ openedBy: 'someone-else' }) })} />);
-
-    expect(screen.getByRole('button', { name: /End shift/ })).toBeEnabled();
   });
 });
 

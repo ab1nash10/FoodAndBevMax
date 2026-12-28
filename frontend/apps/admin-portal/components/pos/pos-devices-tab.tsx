@@ -142,8 +142,8 @@ function PosDeviceForm({
       legalEntityId: '',
       hostName: '',
       isActive: true,
-      isInvoicePrintEnabled: false,
-      isKotPrintEnabled: false,
+      isInvoicePrintEnabled: true,
+      isKotPrintEnabled: true,
       name: '',
       restaurantIds: [],
     },
@@ -207,8 +207,8 @@ function PosDeviceForm({
         legalEntityId: locationEntityId(scopedHospitalId ?? ''),
         hostName: '',
         isActive: true,
-        isInvoicePrintEnabled: false,
-        isKotPrintEnabled: false,
+        isInvoicePrintEnabled: true,
+        isKotPrintEnabled: true,
         name: '',
         restaurantIds: [],
       });
@@ -416,13 +416,13 @@ function PosDeviceForm({
           </p>
         </Field>
         <ToggleField
-          description="Prints the KOT on this till's printer by itself once a bill is paid."
+          description="Prints the KOT on this till's printer by itself once an order is placed."
           label="KOT print"
           onChange={(checked) => form.setValue('isKotPrintEnabled', checked)}
           value={isKotPrintEnabled}
         />
         <ToggleField
-          description="Prints the bill on this till's printer by itself once it is paid."
+          description="Prints the bill on this till's printer by itself once an order is placed."
           label="Invoice print"
           onChange={(checked) => form.setValue('isInvoicePrintEnabled', checked)}
           value={isInvoicePrintEnabled}

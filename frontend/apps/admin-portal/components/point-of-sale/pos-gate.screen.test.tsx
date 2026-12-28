@@ -48,18 +48,6 @@ beforeEach(() => {
 });
 
 describe('the POS gate', () => {
-  it('lets the back-office pages (Reconciliation, Approvals) open on any computer', async () => {
-    for (const path of ['/pos/reconciliation', '/pos/approvals']) {
-      at(path);
-      const { unmount } = renderScreen(gate);
-
-      expect(await screen.findByText('Billing')).toBeInTheDocument();
-      unmount();
-    }
-    // Not asked which till this is: there is none at a supervisor's desk.
-    expect(api.posWhoAmI).not.toHaveBeenCalled();
-  });
-
   it('opens the till for an assigned user at the till’s location', async () => {
     window.localStorage.setItem('aahar.pos.tillKey', 'key-1');
     renderScreen(gate);

@@ -130,7 +130,6 @@ function TillSetup({ again = false }: Readonly<{ again?: boolean }>) {
  * says why; an admin can set the computer up there.
  */
 export function PosGate({ children }: Readonly<{ children: ReactNode }>) {
-  // Reconciliation and Approvals are done at a desk: no till to ask about.
   return isTillScreen(usePathname()) ? <TillGate>{children}</TillGate> : children;
 }
 

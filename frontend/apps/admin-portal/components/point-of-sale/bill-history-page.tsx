@@ -18,13 +18,7 @@ import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { CollectPaymentDialog } from '@/components/point-of-sale/collect-payment-dialog';
 import { ComplimentaryRequests } from '@/components/point-of-sale/complimentary-requests';
 import { useToast } from '@/components/toast-provider';
-import {
-  AppPageHeader,
-  ListPager,
-  RowAction,
-  StatusChip,
-  tableStyles,
-} from '@/components/design-system';
+import { AppPageHeader, ListPager, RowAction, tableStyles } from '@/components/design-system';
 import {
   FilterField,
   FiltersMenu,
@@ -40,7 +34,7 @@ import {
   counterLabel,
   formatMoney,
   paymentModeLabels,
-  printBill,
+  printBillCopy,
   todayInIndia,
   usePosCounter,
 } from '@/components/point-of-sale/shared';
@@ -141,7 +135,7 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
         queryFn: async () => (await organizationApi.getPosBill(id)).data,
         queryKey: queryKeys.posBill(id),
       });
-      await printBill(bill);
+      await printBillCopy(bill);
     } catch (error) {
       showToast({
         description: getApiErrorMessage(error),
@@ -476,6 +470,10 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
                   >
                     {formatMoney(bill.grandTotal)}
                   </p>
+                  {/* No Status column (the user, 2026-12-27): only a cancelled bill says so. */}
+                  {bill.status === 'CANCELLED' ? (
+                    <p className="text-[12px] text-ds-status-bad-fg">Cancelled</p>
+                  ) : null}
                   {bill.discountTotal ? (
                     <p className={cn('text-[12px] text-ds-muted', tableStyles.num)}>
                       −{formatMoney(bill.discountTotal)}
@@ -550,12 +548,6 @@ export function BillHistoryPageClient({ complimentary = false }: { complimentary
                   header: 'Payment',
                   key: 'payment',
                 },
-            {
-              cell: (bill) => <StatusChip status={bill.status} />,
-              className: 'w-28',
-              header: 'Status',
-              key: 'status',
-            },
             {
               // Printing is ticked per operator (2026-12-07).
               cell: (bill) =>

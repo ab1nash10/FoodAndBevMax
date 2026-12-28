@@ -451,17 +451,47 @@ function invoiceQrText(bill: PosBill, issuer: ReturnType<typeof billIssuer>): st
  * issuer, invoice and order numbers, items with HSN/SAC (marked * when staff discount does not
  * apply to them), staff discount, then CGST and SGST by rate. A reprint is the same invoice.
  */
-export async function printBill(bill: PosBill) {
+export async function printBill(bill: PosBill, copy?: number) {
   if (bill.isComplimentary) {
-    printIhcSlip(bill);
+    printIhcSlip(bill, copy);
     return;
   }
 
-  printHtml(bill.billNumber, await invoiceBody(bill));
+  printHtml(bill.billNumber, await invoiceBody(bill, copy));
+}
+
+/**
+ * On every print after the first, its number among the duplicates (the user, 2026-12-27). The
+ * first print, and a copy no one counts (the guest's own on their phone), carry none.
+ */
+function duplicateMark(copy: number | undefined): string {
+  return copy && copy > 1
+    ? `<p class="c" style="margin-top:4px"><span class="tag">*** DUPLICATE ***</span><br><span class="b">Duplicate print ${copy - 1}</span></p>`
+    : '';
+}
+
+/** Counts this print on the server and says which copy it is: 1 is the original. */
+async function countPrint(bill: PosBill, kind: 'INVOICE' | 'KOT'): Promise<number> {
+  try {
+    return (await organizationApi.recordBillPrint(bill.id, kind)).data.copy;
+  } catch {
+    // Not counted (no network, say): a bill printed before still prints marked a duplicate.
+    return (kind === 'INVOICE' ? (bill.invoicePrints ?? 0) : (bill.kotPrints ?? 0)) + 1;
+  }
+}
+
+/** Prints a bill's invoice (or IHC slip), counted: after the first, marked DUPLICATE. */
+export async function printBillCopy(bill: PosBill): Promise<void> {
+  await printBill(bill, await countPrint(bill, 'INVOICE'));
+}
+
+/** Prints a bill's KOT, counted: after the first, marked DUPLICATE. */
+export async function printKotCopy(bill: PosBill): Promise<void> {
+  printKot(bill, await countPrint(bill, 'KOT'));
 }
 
 /** The tax invoice's printed body (printBill): also the QR guest's own copy on their phone. */
-export async function invoiceBody(bill: PosBill): Promise<string> {
+export async function invoiceBody(bill: PosBill, copy?: number): Promise<string> {
   const issuer = billIssuer(bill);
   const placed = new Date(bill.placedAt);
   // Error correction L, as the old POS's: a higher level packs ~470 characters too finely for 42 mm.
@@ -498,6 +528,7 @@ export async function invoiceBody(bill: PosBill): Promise<string> {
   return `
 ${qr ? `<div class="qr"><img alt="" src="${qr}"></div>` : ''}
 <h1 class="title">TAX INVOICE</h1>
+${duplicateMark(copy)}
 ${bill.status === 'CANCELLED' ? '<p class="c" style="margin-top:4px"><span class="tag">*** CANCELLED ***</span></p>' : ''}
 <p class="issuer">${escapeHtml(issuer.name)}${issuer.address ? `, ${escapeHtml(issuer.address)}` : ''}
 ${issuer.gstNumber ? `<br><span class="b">GSTIN: ${escapeHtml(issuer.gstNumber)}</span>` : ''}${bill.restaurant.fssaiNumber ? `<br>FSSAI License: ${escapeHtml(bill.restaurant.fssaiNumber)}` : ''}
@@ -539,7 +570,7 @@ ${row('GRAND TOTAL', formatMoney(bill.grandTotal), 'grand')}
  * A complimentary bill: the in-house consumption (IHC) slip, laid out as the user's own (Max
  * Dwarka, 2026-12-03). Who had what and for which department, in quantities: no prices or tax.
  */
-function printIhcSlip(bill: PosBill) {
+function printIhcSlip(bill: PosBill, copy?: number) {
   const placed = new Date(bill.placedAt);
   const where = [bill.hospital.hospitalName, bill.hospital.address, bill.hospital.city]
     .filter(Boolean)
@@ -553,6 +584,7 @@ function printIhcSlip(bill: PosBill) {
   const quantity = bill.lines.reduce((total, line) => total + line.quantity, 0);
   const body = `
 <h1 class="title">INHOUSE CONSUMPTION SLIP</h1>
+${duplicateMark(copy)}
 ${bill.status === 'CANCELLED' ? '<p class="c" style="margin-top:4px"><span class="tag">*** CANCELLED ***</span></p>' : ''}
 <p class="issuer">${escapeHtml(where)}${bill.restaurant.fssaiNumber ? `<br>FSSAI License: ${escapeHtml(bill.restaurant.fssaiNumber)}` : ''}
 <span class="brand">${escapeHtml(bill.restaurant.restaurantName)}</span></p>
@@ -588,7 +620,10 @@ ${facts([
  * number for pickup, what the kitchen makes, then the instructions typed at the counter.
  * Printed from a bill at the till, or from a kitchen printer's ticket (KitchenTicket).
  */
-export function printKot(bill: KitchenTicket & { restaurant: { restaurantName: string } }) {
+export function printKot(
+  bill: KitchenTicket & { restaurant: { restaurantName: string } },
+  copy?: number,
+) {
   const placed = new Date(bill.placedAt);
   const lines = bill.lines
     .map(
@@ -598,6 +633,7 @@ export function printKot(bill: KitchenTicket & { restaurant: { restaurantName: s
     .join('');
   const body = `
 <div class="kot">
+${duplicateMark(copy)}
 <p class="pos">POS: ${escapeHtml(bill.restaurant.restaurantName)}</p>
 <p class="order-no">Your Order No. is<strong>${escapeHtml(bill.orderNumber)}</strong></p>
 ${bill.tableName ? `<p class="service">Table: ${escapeHtml(bill.tableName)}</p>` : ''}
@@ -618,21 +654,52 @@ ${bill.instructions ? `<p class="kot-note">Instructions: ${escapeHtml(bill.instr
 
 // One at a time: a printer handed two at once can drop one.
 const PRINT_GAP_MS = 1500;
+let lastPrint = Promise.resolve();
+
+/** After whatever is printing now. One slip that fails never holds back the next. */
+function queuePrint(print: () => Promise<void> | void) {
+  lastPrint = lastPrint
+    .then(print)
+    .catch((error: unknown) => console.error('Slip not printed', error))
+    .then(() => new Promise((resolve) => setTimeout(resolve, PRINT_GAP_MS)));
+}
 
 /**
- * What a till prints by itself once a bill is done (the user, 2026-12-04): per its POS device's
- * KOT print and Invoice print switches, the bill and then its KOT, only once it is paid (a Pay
- * later bill waits for its buttons). The kitchen's own copy comes from the kitchen printer page.
+ * What a till prints by itself once an order is placed (the user, 2026-12-27; Pay later too): the
+ * bill and then its KOT, per its POS device's Invoice print and KOT print switches. The kitchen's
+ * own copy comes from the kitchen printer page.
  */
-export function printWhenPaid(
+export function printPlaced(
   bill: PosBill,
   till: { printInvoice: boolean; printKot: boolean } | undefined,
 ) {
-  if (!till || bill.paymentMode === 'PAY_LATER') return;
-  if (till.printInvoice) void printBill(bill);
-  if (!till.printKot) return;
-  if (till.printInvoice) setTimeout(() => printKot(bill), PRINT_GAP_MS);
-  else printKot(bill);
+  if (till?.printInvoice) queuePrint(() => printBillCopy(bill));
+  if (till?.printKot) queuePrint(() => printKotCopy(bill));
+}
+
+/**
+ * A bill already printed is a duplicate from here on (the user, 2026-12-27): how many duplicate
+ * invoices and KOTs have been printed for it.
+ */
+export function DuplicateCounts({
+  bill,
+}: Readonly<{ bill: Pick<PosBill, 'invoicePrints' | 'kotPrints'> }>) {
+  const invoices = Math.max(0, (bill.invoicePrints ?? 0) - 1);
+  const kots = Math.max(0, (bill.kotPrints ?? 0) - 1);
+
+  if (!bill.invoicePrints && !bill.kotPrints) return null;
+
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-control border border-ds-status-pending-fg/40 bg-ds-status-pending-bg px-3 py-2 text-[13px] text-ds-status-pending-fg">
+      <span className="font-bold uppercase tracking-wide">Duplicate</span>
+      <span>
+        Duplicate invoices printed: <b className="tabular-nums">{invoices}</b>
+      </span>
+      <span>
+        Duplicate KOTs printed: <b className="tabular-nums">{kots}</b>
+      </span>
+    </div>
+  );
 }
 
 export function BillSummary({ bill }: Readonly<{ bill: PosBill }>) {
@@ -822,6 +889,9 @@ export function PosBillPanel({
     },
   });
   const bill = billQuery.data;
+  // The panel's duplicate counts, after a print here.
+  const refreshCounts = () =>
+    queryClient.invalidateQueries({ queryKey: queryKeys.posBill(billId) });
   const canCancel = hasPermission('POS_ORDER_CANCEL') && bill && bill.status !== 'CANCELLED';
 
   useEffect(() => {
@@ -876,13 +946,17 @@ export function PosBillPanel({
             <div className="flex flex-wrap gap-3">
               {/* Each print is ticked per operator (2026-12-07). */}
               {hasPermission('POS_PRINT_BILL') ? (
-                <Button onClick={() => void printBill(bill)} type="button">
+                <Button onClick={() => void printBillCopy(bill).then(refreshCounts)} type="button">
                   <Printer className="h-4 w-4" />
                   Print bill
                 </Button>
               ) : null}
               {hasPermission('POS_PRINT_KOT') ? (
-                <Button onClick={() => printKot(bill)} type="button" variant="outline">
+                <Button
+                  onClick={() => void printKotCopy(bill).then(refreshCounts)}
+                  type="button"
+                  variant="outline"
+                >
                   <Printer className="h-4 w-4" />
                   Print KOT
                 </Button>
@@ -908,7 +982,10 @@ export function PosBillPanel({
       title={bill ? `Bill ${bill.billNumber}` : 'Bill'}
     >
       {bill ? (
-        <BillSummary bill={bill} />
+        <>
+          <DuplicateCounts bill={bill} />
+          <BillSummary bill={bill} />
+        </>
       ) : billQuery.isError ? (
         <p className="text-sm text-ds-status-bad-fg">{getApiErrorMessage(billQuery.error)}</p>
       ) : (

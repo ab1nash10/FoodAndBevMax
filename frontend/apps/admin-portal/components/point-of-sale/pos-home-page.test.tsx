@@ -5,7 +5,7 @@ import { signedIn } from '@/test/auth';
 import { renderScreen, reply } from '@/test/harness';
 import { at } from '@/test/next-navigation';
 import type * as ApiModule from '@/lib/api';
-import { PosHomePageClient } from './pos-home-page';
+import { PosHomePageClient, wideTiles } from './pos-home-page';
 
 vi.mock('next/navigation', () => import('@/test/next-navigation'));
 vi.mock('@/components/auth-provider', () => import('@/test/auth'));
@@ -39,13 +39,13 @@ describe('the POS home (the user, 2026-12-23: tiles, as on the old app)', () => 
     signedIn(['POS_ORDER_CREATE', 'ORDER_VIEW', 'COUNTER_STOCK_RECEIVE']);
     renderScreen(<PosHomePageClient />);
 
-    expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual([
-      'Billing',
-      'Orders',
-      'Day summary',
-      'Receive inventory',
+    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+      '/pos/billing',
+      '/pos/orders',
+      '/pos/receive',
     ]);
-    expect(screen.getByRole('link', { name: 'Orders' })).toHaveAttribute('href', '/pos/orders');
+    expect(screen.getByRole('link', { name: /^POS/ })).toHaveAttribute('href', '/pos/billing');
+    expect(screen.getByRole('link', { name: /^Orders/ })).toHaveAttribute('href', '/pos/orders');
   });
 
   it('counts the stock waiting at any of the till’s counters on Receive inventory', async () => {
@@ -76,5 +76,24 @@ describe('the POS home (the user, 2026-12-23: tiles, as on the old app)', () => 
     renderScreen(<PosHomePageClient />);
     expect(api.listPosCounters).not.toHaveBeenCalled();
     expect(api.listTransfers).not.toHaveBeenCalled();
+  });
+});
+
+describe('the bento (the user, 2026-12-28)', () => {
+  it('widens just enough tiles that billing plus the rest end on a full row of four', () => {
+    const all = [
+      '/pos/orders',
+      '/pos/history',
+      '/pos/complimentary',
+      '/pos/menu',
+      '/pos/stock',
+      '/pos/receive',
+    ];
+    expect([...wideTiles(all)]).toEqual(['/pos/orders', '/pos/receive']);
+    expect([...wideTiles(all.slice(0, 4))]).toEqual([]);
+    expect([...wideTiles(['/pos/orders', '/pos/history', '/pos/receive'])]).toEqual([
+      '/pos/orders',
+    ]);
+    expect([...wideTiles(['/pos/complimentary'])]).toEqual([]);
   });
 });

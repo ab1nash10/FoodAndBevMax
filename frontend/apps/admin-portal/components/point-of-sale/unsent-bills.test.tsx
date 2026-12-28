@@ -38,8 +38,10 @@ const queued = (id: string, patch: Partial<QueuedBill> = {}): QueuedBill => ({
 const kept = (...bills: QueuedBill[]) =>
   window.localStorage.setItem('aahar.pos.unsent-bills.counter-1', JSON.stringify(bills));
 
+const onSent = vi.fn();
+
 function Till() {
-  const unsent = useUnsentBills('counter-1');
+  const unsent = useUnsentBills('counter-1', onSent);
 
   return (
     <>
@@ -71,7 +73,7 @@ describe('bills kept on the till', () => {
 
   it('lists them and sends them on Retry now', async () => {
     kept(queued('a'));
-    api.createPosBill.mockImplementation(() => reply({} as never));
+    api.createPosBill.mockImplementation(() => reply({ billNumber: 'INV/0009' } as never));
     const { user } = renderScreen(<Till />);
 
     await user.click(screen.getByRole('button', { name: '1 waiting to send' }));
@@ -83,6 +85,8 @@ describe('bills kept on the till', () => {
 
     expect(api.createPosBill).toHaveBeenCalledWith(expect.objectContaining({ clientOrderId: 'a' }));
     expect(await screen.findByText('1 saved bill sent')).toBeInTheDocument();
+    // The till prints it now: it had no bill number to print while it waited.
+    expect(onSent.mock.calls).toEqual([[{ billNumber: 'INV/0009' }]]);
     expect(screen.queryByRole('button', { name: /waiting to send/ })).not.toBeInTheDocument();
   });
 
@@ -95,6 +99,7 @@ describe('bills kept on the till', () => {
     await user.click(screen.getByRole('button', { name: 'Retry now' }));
 
     expect(await screen.findByText('Not sent yet')).toBeInTheDocument();
+    expect(onSent).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '1 waiting to send' })).toBeInTheDocument();
   });
 

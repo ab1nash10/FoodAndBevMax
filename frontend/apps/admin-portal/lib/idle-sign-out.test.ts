@@ -99,6 +99,33 @@ test('a computer that slept past the idle limit signs out as soon as the tab is 
   assert.equal(signedOut(), 1);
 });
 
+test('an idle user who may stay (an open shift) is kept, asked again each check', async () => {
+  const fake = fakeWindow();
+  let signedOut = 0;
+  let answer: () => Promise<boolean> = () => Promise.resolve(true);
+  watchIdle(() => (signedOut += 1), {
+    mayStay: () => answer(),
+    now: () => fake.win.now,
+    win: fake.win,
+  });
+  const tick = async () => {
+    fake.tick();
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+
+  fake.win.now = 20 * HOUR;
+  await tick();
+  assert.equal(signedOut, 0, 'their shift is open');
+
+  answer = () => Promise.reject(new Error('Failed to fetch'));
+  await tick();
+  assert.equal(signedOut, 0, 'not known: asked again a minute later');
+
+  answer = () => Promise.resolve(false);
+  await tick();
+  assert.equal(signedOut, 1, 'the shift has ended');
+});
+
 test('a browser opened again after the idle limit is idle too long; a new session is not', () => {
   const storage = fakeWindow().win.localStorage;
   assert.equal(idleTooLong(storage, 9 * HOUR), false, 'nothing recorded yet: not idle');

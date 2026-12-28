@@ -3,26 +3,13 @@
 import type { PosCounter, PosOwnShift, PosShift } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  ArrowRightLeft,
-  Clock3,
-  Loader2,
-  LockKeyhole,
-  PackageCheck,
-  PackageMinus,
-  Wallet,
-} from 'lucide-react';
-import Link from 'next/link';
+import { ArrowRightLeft, Clock3, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { useToast } from '@/components/toast-provider';
 import { Input, Label, Panel } from '@/components/ui';
-import { Modal } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
-import { keepsSessionWhileIdle } from '@/lib/idle-sign-out';
-import { canOpenPath } from '@/lib/navigation';
 import { queryKeys } from '@/lib/query-keys';
-import { cn } from '@/lib/utils';
 import { OpenShiftCard, whereToEndIt } from './open-shift-card';
 import { formatMoney } from './shared';
 
@@ -61,10 +48,6 @@ export function cashValue(text: string): number | null {
 
   return /^\d{1,8}(\.\d{1,2})?$/.test(trimmed) ? Number(trimmed) : null;
 }
-
-// Counters whose shift was ended in this browser tab: they don't open again by themselves, or a
-// shift could never be ended at the till.
-const endedHere = new Set<string>();
 
 function useRefreshShift() {
   const queryClient = useQueryClient();
@@ -155,12 +138,7 @@ export function ShiftStartPanel({
     },
   });
   const opensItself =
-    autoOpen &&
-    hasPermission('POS_SHIFT_MANAGE') &&
-    !handover &&
-    !elsewhere &&
-    !dayClosed &&
-    !endedHere.has(counter.id);
+    autoOpen && hasPermission('POS_SHIFT_MANAGE') && !handover && !elsewhere && !dayClosed;
   const tried = useRef(false);
   useEffect(() => {
     if (!opensItself || tried.current) return;
@@ -237,221 +215,5 @@ export function ShiftStartPanel({
         )}
       </div>
     </Panel>
-  );
-}
-
-/** The open shift on the till's header; ending it counts the cash and closes or hands over. */
-export function ShiftChip({ counter }: Readonly<{ counter: PosCounter }>) {
-  const { currentUser, hasPermission, logout, roles } = useAuth();
-  const { showToast } = useToast();
-  const refresh = useRefreshShift();
-  const shift = counter.shift.open;
-  const [isOpen, setIsOpen] = useState(false);
-  const [cash, setCash] = useState('');
-  const [note, setNote] = useState('');
-  const [ended, setEnded] = useState<PosShift | null>(null);
-  const countedCash = cashValue(cash);
-  const endMutation = useMutation({
-    mutationFn: (handover: boolean) =>
-      organizationApi.endPosShift(shift!.id, {
-        countedCash: countedCash ?? 0,
-        handover,
-        note: note.trim() || undefined,
-      }),
-    onError(error) {
-      showToast({
-        description: getApiErrorMessage(error),
-        title: 'Shift was not ended',
-        variant: 'error',
-      });
-    },
-    // The till refreshes on Done: refreshing now would swap it for the shift screen and take the
-    // cash check away before the cashier has read it. Cancel pressed while it was ending stops
-    // nothing on the server, so then the till refreshes at once rather than bill a closed shift.
-    // (`isOpen` is current here: React Query hands a pending mutation each render's options.)
-    onSuccess(response) {
-      endedHere.add(counter.id);
-      if (isOpen) {
-        setEnded(response.data);
-        return;
-      }
-      showToast({
-        description: 'Cancel could not stop it: the request had already gone.',
-        title: response.data.status === 'HANDED_OVER' ? 'Shift handed over' : 'Shift closed',
-        variant: 'info',
-      });
-      refresh();
-    },
-  });
-
-  if (!shift) return null;
-
-  // An operator's sign-in lasts until they end their own shift (the user, 2026-12-23).
-  const signsOut = shift.openedBy === currentUser?.id && keepsSessionWhileIdle(roles);
-  const mayEnd =
-    (shift.openedBy === currentUser?.id && hasPermission('POS_SHIFT_MANAGE')) ||
-    hasPermission('POS_DAY_CLOSE');
-  const difference = ended ? cashDifference(ended) : null;
-  // Once the shift is over the restaurant may send its MRP stock back to the store.
-  const returnHref = `/inventory/returns/new?restaurant=${counter.restaurantId}`;
-  const close = () => {
-    setIsOpen(false);
-    setCash('');
-    setNote('');
-    if (ended) {
-      setEnded(null);
-      refresh();
-    }
-  };
-
-  return (
-    <>
-      <button
-        className="inline-flex h-9 items-center gap-2 rounded-control border border-white/20 bg-white/10 px-3 text-[13px] font-semibold text-white transition-colors duration-150 hover:bg-white/20 disabled:cursor-default disabled:hover:bg-white/10 pointer-coarse:h-11"
-        disabled={!mayEnd}
-        onClick={() => setIsOpen(true)}
-        title={mayEnd ? 'End this shift' : undefined}
-        type="button"
-      >
-        <span aria-hidden className="h-2 w-2 rounded-full bg-emerald-400" />
-        <span className="max-w-[180px] truncate">
-          {shift.name ? `${shift.name} · ` : ''}
-          {shift.openedByName ?? 'Shift'} · since {timeOf(shift.openedAt)}
-        </span>
-        {mayEnd ? <span className="border-l border-white/25 pl-2">End shift</span> : null}
-      </button>
-      <Modal
-        description={`Opened by ${shift.openedByName ?? '—'} at ${timeOf(shift.openedAt)} with ${formatMoney(shift.openingCash)}`}
-        footer={
-          ended ? (
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              {canOpenPath(returnHref, hasPermission) ? (
-                <Button asChild variant="outline">
-                  <Link href={returnHref} onClick={close}>
-                    <PackageMinus className="h-4 w-4" />
-                    Return stock to store
-                  </Link>
-                </Button>
-              ) : null}
-              <Button
-                onClick={() => {
-                  close();
-                  if (signsOut) void logout();
-                }}
-                type="button"
-              >
-                Done
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button onClick={close} type="button" variant="outline">
-                Cancel
-              </Button>
-              <Button
-                disabled={endMutation.isPending || countedCash === null}
-                onClick={() => endMutation.mutate(true)}
-                type="button"
-                variant="outline"
-              >
-                <ArrowRightLeft className="h-4 w-4" />
-                Hand over to next person
-              </Button>
-              <Button
-                disabled={endMutation.isPending || countedCash === null}
-                onClick={() => endMutation.mutate(false)}
-                type="button"
-              >
-                {endMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                <LockKeyhole className="h-4 w-4" />
-                Close sales
-              </Button>
-            </div>
-          )
-        }
-        onClose={close}
-        open={isOpen}
-        title={
-          ended
-            ? ended.status === 'HANDED_OVER'
-              ? 'Shift handed over'
-              : 'Shift closed'
-            : 'End shift'
-        }
-      >
-        {ended ? (
-          <div className="space-y-3">
-            <dl className="grid grid-cols-3 gap-2 rounded-xl border border-ds-border p-3 text-sm">
-              <div>
-                <dt className="text-ds-muted">Expected cash</dt>
-                <dd className="font-semibold tabular-nums text-ds-text">
-                  {formatMoney(ended.expectedCash)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-ds-muted">Counted</dt>
-                <dd className="font-semibold tabular-nums text-ds-text">
-                  {formatMoney(ended.countedCash)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-ds-muted">Difference</dt>
-                <dd className={cn('font-bold tabular-nums', difference?.tone)}>
-                  {difference?.label}
-                </dd>
-              </div>
-            </dl>
-            <p className="text-sm text-ds-text-2">
-              {ended.summary?.bills ?? 0} bill{ended.summary?.bills === 1 ? '' : 's'} ·{' '}
-              {formatMoney(ended.summary?.sales ?? 0)} in sales this shift.{' '}
-              {ended.status === 'HANDED_OVER'
-                ? 'The next cashier takes on this cash and the counter’s stock when they open their shift.'
-                : 'The till is closed until the next shift opens.'}
-              {signsOut ? ' Done signs you out.' : ''}
-            </p>
-          </div>
-        ) : (
-          <div className="grid gap-4">
-            <div className="grid gap-1.5">
-              <Label htmlFor="shift-counted-cash">
-                <span className="inline-flex items-center gap-1.5">
-                  <Wallet className="h-4 w-4" />
-                  Cash counted in the till
-                </span>
-              </Label>
-              <Input
-                aria-invalid={cash !== '' && countedCash === null}
-                autoFocus
-                id="shift-counted-cash"
-                inputMode="decimal"
-                onChange={(event) => setCash(event.target.value)}
-                placeholder="0"
-                value={cash}
-              />
-              <p className="text-xs text-ds-muted">
-                Count it before you see the bills’ total: the difference is shown next.
-              </p>
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="shift-note">
-                Note <span className="font-normal text-ds-muted">(optional)</span>
-              </Label>
-              <Input
-                id="shift-note"
-                maxLength={300}
-                onChange={(event) => setNote(event.target.value)}
-                placeholder="e.g. ₹20 short, change given from own pocket"
-                value={note}
-              />
-            </div>
-            <p className="flex items-start gap-2 text-sm text-ds-text-2">
-              <PackageCheck className="mt-0.5 h-4 w-4 shrink-0 text-ds-link" />
-              Handing over passes this cash and the counter’s stock to whoever opens the next shift
-              here. Closing ends sales at this till.
-            </p>
-          </div>
-        )}
-      </Modal>
-    </>
   );
 }

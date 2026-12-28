@@ -14,6 +14,8 @@ type Client = typeof ApiModule.organizationApi;
 
 // The API calls the screen makes, each a typed stand-in.
 const api = vi.hoisted(() => ({
+  getOrderPacks: vi.fn<Client['getOrderPacks']>(),
+  setOrderPacks: vi.fn<Client['setOrderPacks']>(),
   listPosCounters: vi.fn<Client['listPosCounters']>(),
   listRestaurantOrders: vi.fn<Client['listRestaurantOrders']>(),
   listRoomDeliveries: vi.fn<Client['listRoomDeliveries']>(),
@@ -220,5 +222,68 @@ describe('the order board’s stages (the user, 2026-12-23)', () => {
       '/pos/history',
     );
     expect(screen.getByRole('link', { name: 'POS' })).toHaveAttribute('href', '/pos/billing');
+  });
+});
+
+describe('the packs of a guest’s order (the user, 2026-12-28)', () => {
+  const batch = (batchNumber: string, patch = {}) => ({
+    batchNumber,
+    expired: false,
+    expiryDate: '2027-03-31',
+    held: false,
+    qty: 1,
+    ...patch,
+  });
+
+  async function openPacks() {
+    signedIn(['POS_ONLINE_ORDER', 'ORDER_UPDATE']);
+    api.listRestaurantOrders.mockImplementation(() =>
+      reply([order('Q-1', { hasPacks: true, source: 'QR' })]),
+    );
+    api.getOrderPacks.mockImplementation(() =>
+      reply([
+        {
+          batches: [batch('W-1'), batch('W-2'), batch('W-OLD', { expired: true })],
+          itemId: 'i1',
+          itemName: 'Mineral Water',
+          quantity: 2,
+        },
+      ]),
+    );
+    const { user } = renderScreen(<PosOrdersPageClient />);
+    await user.click(await screen.findByRole('button', { name: 'Scan packs' }));
+    const box = await screen.findByLabelText('Pack handed over');
+    return { box, user };
+  }
+
+  it('scans them all, then saves their batches by itself', async () => {
+    api.setOrderPacks.mockImplementation(() => reply([]));
+    const { box, user } = await openPacks();
+
+    await user.type(box, 'W-OLD{Enter}');
+    expect(screen.getByRole('alert')).toHaveTextContent('is expired: do not give it.');
+    await user.type(box, 'W-1{Enter}');
+    expect(screen.getByRole('dialog')).toHaveTextContent('1 of 2 scanned');
+    expect(api.setOrderPacks).not.toHaveBeenCalled();
+    await user.type(box, 'W-2{Enter}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const pack = { expiryDate: '2027-03-31', itemId: 'i1', quantity: 1 };
+    expect(api.setOrderPacks).toHaveBeenCalledWith('Q-1', [
+      { ...pack, batchNumber: 'W-1' },
+      { ...pack, batchNumber: 'W-2' },
+    ]);
+  });
+
+  it('a save that fails keeps the scans to save again', async () => {
+    api.setOrderPacks.mockRejectedValueOnce(new ApiClientError(400, 'Only 0 left'));
+    const { box, user } = await openPacks();
+    await user.type(box, 'W-1{Enter}');
+    await user.type(box, 'W-2{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only 0 left');
+    api.setOrderPacks.mockImplementation(() => reply([]));
+    await user.click(screen.getByRole('button', { name: 'Save again' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

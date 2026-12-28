@@ -27,7 +27,7 @@ vi.mock('next/link', () => ({
 // Printing opens the browser's print dialog; the stand-in records what was sent to it.
 vi.mock('./shared', async (importOriginal) => ({
   ...(await importOriginal<typeof SharedModule>()),
-  printBill: vi.fn(),
+  printBillCopy: vi.fn(),
 }));
 type Client = typeof ApiModule.organizationApi;
 
@@ -197,13 +197,13 @@ describe('Pay later room bills in bill history', () => {
 
 describe('bill history', () => {
   it('prints a bill from its row, without opening it', async () => {
-    const { printBill } = await import('./shared');
+    const { printBillCopy } = await import('./shared');
     const { user } = renderScreen(<BillHistoryPageClient />);
 
     const row = (await screen.findByRole('link', { name: 'PPG/2026/0042' })).closest('tr')!;
     await user.click(within(row).getByRole('button', { name: 'Print bill PPG/2026/0042' }));
 
-    await waitFor(() => expect(printBill).toHaveBeenCalledWith(bill()));
+    await waitFor(() => expect(printBillCopy).toHaveBeenCalledWith(bill()));
     expect(api.getPosBill).toHaveBeenCalledWith('bill-1');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -254,6 +254,8 @@ describe('bill history', () => {
 
     const total = await screen.findByText('₹189.00');
     expect(total).toHaveClass('line-through');
+    expect(total.closest('td')).toHaveTextContent('Cancelled');
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument();
     expect(screen.getByText('−₹20.00 · 10%')).toBeInTheDocument();
   });
 
@@ -301,6 +303,17 @@ describe('a bill’s panel', () => {
     expect(within(panel).getByText('Grand total').nextElementSibling).toHaveTextContent('₹210.00');
     expect(within(panel).getByRole('button', { name: 'Print bill' })).toBeInTheDocument();
     expect(within(panel).queryByRole('button', { name: 'Cancel bill' })).not.toBeInTheDocument();
+  });
+
+  it('marks a bill printed before as a duplicate, with how many duplicates were printed', async () => {
+    api.getPosBill.mockImplementation(() => reply(bill({ invoicePrints: 3, kotPrints: 1 })));
+    at('/pos/history', 'id=bill-1');
+    renderScreen(<BillHistoryPageClient />);
+
+    const panel = await screen.findByRole('dialog', { name: 'Bill PPG/2026/0042' });
+    expect(within(panel).getByText('Duplicate')).toBeInTheDocument();
+    expect(within(panel).getByText(/Duplicate invoices printed/)).toHaveTextContent('2');
+    expect(within(panel).getByText(/Duplicate KOTs printed/)).toHaveTextContent('0');
   });
 
   it('cancels a bill with a reason, for someone allowed to', async () => {

@@ -52,9 +52,9 @@ export function progressSteps(order: Progress): Array<{ label: string; state: St
 export function orderStatus(order: Progress): string {
   if (order.status === 'AWAITING_PAYMENT') return 'Waiting for payment';
   if (order.status === 'CLOSED') return 'Not paid';
-  if (order.status === 'PAID_NOT_BILLED') return 'Paid, not placed';
   if (order.status === 'REFUNDED') return 'Refunded';
   if (order.kitchenStatus === 'CANCELLED') return 'Cancelled';
+  if (order.status === 'PAID_NOT_BILLED') return 'Paid, not placed';
 
   return (
     progressSteps(order)

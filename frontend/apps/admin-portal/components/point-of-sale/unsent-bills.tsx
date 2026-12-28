@@ -1,5 +1,6 @@
 'use client';
 
+import type { PosBill } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { CloudOff, Loader2, RefreshCw } from 'lucide-react';
@@ -27,9 +28,10 @@ const isWaiting = (bill: QueuedBill) => !bill.error && !bill.discardedAt;
 /**
  * Bills this till kept while the server was out of reach, sent on their own when the connection
  * is back (the browser says it is online, the tab is looked at again, or every 30 s). Each
- * cashier sends only their own; another cashier's wait for them to sign in here again.
+ * cashier sends only their own; another cashier's wait for them to sign in here again. Each one
+ * sent goes to onSent, for the till to print: it had no bill number to print before.
  */
-export function useUnsentBills(counterId = '') {
+export function useUnsentBills(counterId = '', onSent?: (bill: PosBill) => void) {
   const queryClient = useQueryClient();
   const { currentUser } = useAuth();
   const userId = currentUser?.id;
@@ -38,6 +40,11 @@ export function useUnsentBills(counterId = '') {
   const [isSending, setIsSending] = useState(false);
   const [isOpen, setOpen] = useState(false);
   const sendingRef = useRef(false);
+  const onSentRef = useRef(onSent);
+
+  useEffect(() => {
+    onSentRef.current = onSent;
+  });
 
   const refresh = useCallback(() => setBills(readQueue(counterId)), [counterId]);
 
@@ -53,7 +60,10 @@ export function useUnsentBills(counterId = '') {
         const sent = await sendQueued(
           counterId,
           userId,
-          (payload) => organizationApi.createPosBill(payload),
+          async (payload) => {
+            const { data } = await organizationApi.createPosBill(payload);
+            onSentRef.current?.(data);
+          },
           all,
         );
 
@@ -61,7 +71,7 @@ export function useUnsentBills(counterId = '') {
           invalidatePosBillQueries(queryClient);
           showToast({
             action: { href: '/pos/history', label: 'Bill history' },
-            description: 'They have their bill numbers now; print them from Bill history.',
+            description: 'They have their bill numbers now. Bill history can print them again.',
             title: `${sent} saved bill${sent === 1 ? '' : 's'} sent`,
             variant: 'success',
           });

@@ -254,6 +254,7 @@ export function CounterMenuPageClient() {
           <Panel aria-label="Counter menu" className="overflow-hidden" role="region">
             <ListToolbar>
               <SegmentedControl<PosChannel>
+                className="flex-none! sm:w-56"
                 label="Price channel"
                 onChange={setChannel}
                 options={[
