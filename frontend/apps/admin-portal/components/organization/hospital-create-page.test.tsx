@@ -72,6 +72,10 @@ describe('Add location', () => {
     await user.selectOptions(screen.getByLabelText(/City/), 'Saket');
     await user.type(screen.getByLabelText('Postal code'), '110017');
     await user.click(screen.getByRole('radio', { name: 'Razorpay' }));
+    // Scanning is on for a new location; off, its tills add MRP items by hand.
+    const scanToSell = screen.getByRole('checkbox', { name: 'Scan to sell MRP items' });
+    expect(scanToSell).toBeChecked();
+    await user.click(scanToSell);
     // The location's own gateway account; the secret is a password box. No shared account stands
     // in for missing keys (2026-12-16): the screen says so.
     expect(
@@ -98,6 +102,7 @@ describe('Add location', () => {
           postalCode: '110017',
           razorpayKeyId: 'rzp_live_1',
           razorpayKeySecret: 'secret-1',
+          scanToSell: false,
           state: 'Delhi',
           title: 'Saket',
         }),

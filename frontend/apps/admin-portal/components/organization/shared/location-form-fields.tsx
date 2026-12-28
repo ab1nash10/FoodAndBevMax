@@ -310,6 +310,25 @@ export function LocationMasterFormFields({
         <FieldError>{form.formState.errors.onlinePaymentOption?.message}</FieldError>
       </div>
       <GatewayDetails disabled={disabled} form={form} savedSecrets={savedSecrets} />
+      <div className="space-y-1.5">
+        <CheckboxLine
+          input={
+            <input
+              className="h-4 w-4"
+              disabled={disabled}
+              type="checkbox"
+              {...form.register('scanToSell')}
+            />
+          }
+        >
+          Scan to sell MRP items
+        </CheckboxLine>
+        <p className="text-xs text-ds-muted">
+          {form.watch('scanToSell')
+            ? 'On the till, an MRP item is added only by scanning its pack.'
+            : 'On the till, MRP items are added by hand with ADD. Stock goes out earliest expiry first.'}
+        </p>
+      </div>
       <CheckboxLine
         input={
           <input

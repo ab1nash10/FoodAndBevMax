@@ -386,7 +386,7 @@ describe('the QR checkout', () => {
       vi.useRealTimers();
     });
 
-    it('lets the OTP be sent again only after a minute', async () => {
+    it('lets the OTP be sent again only after 30 seconds', async () => {
       // The clock moves on its own too, so typing and the screen's own waits still work.
       vi.useFakeTimers({ shouldAdvanceTime: true });
       api.sendQrGuestOtp.mockImplementation(() => reply({ sentTo: '******3210' }));
@@ -399,7 +399,7 @@ describe('the QR checkout', () => {
 
       expect(await screen.findByRole('button', { name: /Resend OTP in \d+s/ })).toBeDisabled();
       // One second at a time: each tick of the countdown sets the next.
-      for (let second = 0; second < 61; second += 1) {
+      for (let second = 0; second < 31; second += 1) {
         await act(() => vi.advanceTimersByTimeAsync(1000));
       }
       const resend = screen.getByRole('button', { name: 'Resend OTP' });

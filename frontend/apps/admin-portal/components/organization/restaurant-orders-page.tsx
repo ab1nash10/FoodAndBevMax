@@ -1,5 +1,6 @@
 'use client';
 
+import { OrderPacksDialog } from '@/components/point-of-sale/pack-dialogs';
 import { useAuth } from '@/components/auth-provider';
 import { useBreadcrumbLabel } from '@/components/breadcrumbs';
 import { useConfirm } from '@/components/confirm-provider';
@@ -387,6 +388,7 @@ function OrderCard({
   const needsSteward = order.channel === 'ROOM' && next?.status === 'COLLECTED' && !order.stewardId;
   const [assigning, setAssigning] = useState(false);
   const [more, setMore] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const inKitchen = order.status === 'PREPARING';
   // Paid online by the guest: cancelling it sends the money back.
   const appOrder = order.source === 'QR' || order.source === 'KIOSK';
@@ -624,8 +626,20 @@ function OrderCard({
           Steward: <span className="font-semibold text-ds-text">{order.stewardName}</span>
         </p>
       ) : null}
+      {scanning ? (
+        <OrderPacksDialog
+          onClose={() => setScanning(false)}
+          orderId={order.id}
+          orderNumber={order.orderNumber}
+        />
+      ) : null}
       {canUpdate ? (
         <div className="mt-3 flex flex-wrap gap-2">
+          {order.hasPacks ? (
+            <Button onClick={() => setScanning(true)} size="sm" type="button" variant="outline">
+              Scan packs
+            </Button>
+          ) : null}
           {order.status === 'READY' && order.channel === 'ROOM' && onSteward ? (
             <Button
               disabled={isPending}

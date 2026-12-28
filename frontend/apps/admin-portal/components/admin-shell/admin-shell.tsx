@@ -1,7 +1,7 @@
 'use client';
 
 import { Button } from '@aahar/ui';
-import { AlertTriangle, ArrowLeft, Menu, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, LogOut, Menu, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -107,7 +107,7 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
   const onPending = useCallback((change: 1 | -1) => setPendingLinks((n) => n + change), []);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isPreferencesOpen, setIsPreferencesOpen] = useState(false);
-  // The user's open POS shift, found on Log out: they are asked to end or hand it over first.
+  // The user's open POS shift, found on Log out: they must end or hand it over first.
   const [openShift, setOpenShift] = useState<LogOutShift | null>(null);
   // Where a swipe on the phone menu began; a swipe left of 60px closes it.
   const swipeStartX = useRef<number | null>(null);
@@ -174,19 +174,20 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
     setOpenShift(null);
     void logout().then(() => router.replace('/auth/login'));
   };
+  // Asked only now, on Log out, so no page load waits on it. A failed check never keeps anyone
+  // signed in.
+  const askLogOut = () => {
+    void shiftToEnd(hasPermission('POS_DAY_CLOSE')).then(
+      (shift) => (shift ? setOpenShift(shift) : logOutNow()),
+      logOutNow,
+    );
+  };
   const account = (below = false) => (
     <AccountMenu
       below={below}
       displayName={displayName}
       initials={initials}
-      onLogout={() => {
-        // Asked only now, on Log out, so no page load waits on it. A failed check never keeps
-        // anyone signed in.
-        void shiftToEnd(hasPermission('POS_DAY_CLOSE')).then(
-          (shift) => (shift ? setOpenShift(shift) : logOutNow()),
-          logOutNow,
-        );
-      }}
+      onLogout={askLogOut}
       onPreferences={() => setIsPreferencesOpen(true)}
       roleLabel={roleLabel}
     />
@@ -195,7 +196,6 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
   // POS screens are a till's (the user, 2026-12-23, as on the old app): no menus or tabs, only a
   // bar with a way back to the tiles, the screen's name and its own buttons. The tiles' screen
   // (and anyone who may not open it) has the menu button there instead of the arrow.
-  // Reconciliation and Approvals are desk work, not a till's: they keep the menus and tabs.
   const isPos = isTillScreen(pathname);
   const backToTiles = pathname !== '/pos' && canOpenPath('/pos', hasPermission);
   const posTitle =
@@ -293,7 +293,16 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
                 {posTitle}
               </p>
               {/* The screen's own buttons (AppPageHeader hands them over), in their own colours. */}
-              {pathname === '/pos' ? null : (
+              {pathname === '/pos' ? (
+                <button
+                  className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full border border-white/25 bg-white/10 px-4 text-sm font-semibold transition-colors duration-150 hover:bg-white/20 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white pointer-coarse:h-11"
+                  onClick={askLogOut}
+                  type="button"
+                >
+                  <LogOut aria-hidden="true" className="h-4 w-4" />
+                  Log out
+                </button>
+              ) : (
                 <div className="ml-auto flex text-ds-text">
                   <PageActionsSlot />
                 </div>

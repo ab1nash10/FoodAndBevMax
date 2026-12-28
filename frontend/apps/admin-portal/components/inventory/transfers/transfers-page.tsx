@@ -57,12 +57,8 @@ import { TransferDetails } from '@/components/inventory/transfers/transfer-detai
 import { queryKeys } from '@/lib/query-keys';
 import { useListLimit } from '@/lib/list-limit';
 
-const transferStatuses: TransferStatus[] = [
-  'DRAFT',
-  'PENDING_ACKNOWLEDGEMENT',
-  'ACKNOWLEDGED',
-  'CANCELLED',
-];
+// Cancelled transfers are not shown here (the user, 2026-12-28).
+const transferStatuses: TransferStatus[] = ['DRAFT', 'PENDING_ACKNOWLEDGEMENT', 'ACKNOWLEDGED'];
 
 /** The columns kept while a transfer is open beside the list. */
 const besideDetail = new Set(['reference', 'restaurant', 'status']);
@@ -184,6 +180,7 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
     destinationType: ['RESTAURANT', 'COUNTER'] satisfies InventoryLocationType[],
     toRestaurantId: restaurantFilter || undefined,
     fromDate: dateRangeStart(dateRange),
+    hideCancelled: true,
     hospitalId: hospitalFilter || undefined,
     search: search || undefined,
     sourceId: storeFilter || undefined,
@@ -578,14 +575,14 @@ export function TransfersPageClient({ startNew = false }: Readonly<{ startNew?: 
             </Button>
             {canOpenPath('/inventory/transfers/new', hasPermission) ? (
               <Button onClick={() => setIsNewOpen(true)} type="button">
-                New transfer
+                New distribution
               </Button>
             ) : null}
           </>
         }
         count={totalQuery.data}
         description="Stock sent from the store to a restaurant, which accepts or rejects it on its till."
-        title="Transfers"
+        title="Stock distribute"
       />
 
       <Panel aria-label="Transfer list" className="overflow-hidden" role="region">

@@ -115,6 +115,7 @@ describe('form helpers', () => {
       payuMerchantId: null,
       postalCode: null,
       razorpayKeyId: null,
+      scanToSell: true,
       state: 'Delhi',
       title: 'Saket',
       visitingCardAddress: null,

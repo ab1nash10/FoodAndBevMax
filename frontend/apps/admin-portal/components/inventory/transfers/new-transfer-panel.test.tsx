@@ -240,41 +240,12 @@ describe('a new transfer', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("passes a restaurant's leftovers to another restaurant, with no store or operator", async () => {
-    signedIn(['RESTAURANT_TRANSFER_SEND']);
-    const lounge = '55555555-5555-4555-8555-555555555555';
-    api.listRestaurants.mockReturnValue(
-      page([
-        { id: cafeteriaId, restaurantName: 'Cafeteria' },
-        { id: lounge, restaurantName: 'Lounge' },
-      ]) as never,
-    );
-    api.listRestaurantStock.mockReturnValue(
-      page([batch({ batchNumber: null, businessDate: '2026-12-22', expiryDate: null })]),
-    );
-    const { user } = open();
-    await user.selectOptions(
-      from(),
-      await within(from()).findByRole('option', { name: 'Cafeteria' }),
-    );
-    expect(api.listStores).not.toHaveBeenCalled();
-    expect(screen.queryByRole('combobox', { name: /^Operator/ })).toBeNull();
-    // Only the other restaurant is left to send to.
-    expect(restaurant()).toHaveValue(lounge);
-    await user.type(await rice(), '3');
-    await user.click(send());
-
-    await waitFor(() =>
-      expect(api.createTransfer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          businessDate: '2026-12-22',
-          destinationId: lounge,
-          destinationType: 'RESTAURANT',
-          items: [{ itemId: 'item-rice', sentQty: 3 }],
-          sourceType: 'RESTAURANT',
-        }),
-      ),
-    );
+  it('sends store stock only: no restaurant (kitchen) leftovers to pick from (2026-12-27)', async () => {
+    open();
+    await within(from()).findByRole('option', { name: 'Main Store' });
+    expect(within(from()).queryByRole('option', { name: 'Cafeteria' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'New distribution' })).toBeInTheDocument();
+    expect(api.listRestaurantStock).not.toHaveBeenCalled();
   });
 
   it('starts from the restaurant and quantities in a Send from store link', async () => {

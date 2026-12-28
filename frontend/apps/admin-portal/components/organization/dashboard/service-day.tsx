@@ -582,15 +582,7 @@ function ChannelMix({ sales }: Readonly<{ sales: Sales }>) {
 
 function CountersNow({ sales }: Readonly<{ sales: Sales }>) {
   return (
-    <Panel
-      action={
-        <Link className="text-[13px] font-semibold text-ds-link hover:underline" href="/pos/day">
-          Day summary
-        </Link>
-      }
-      className="lg:col-span-8"
-      title="Counters right now"
-    >
+    <Panel className="lg:col-span-8" title="Counters right now">
       {sales.counters.length ? (
         <div className="overflow-x-auto rounded-b-card">
           <table className={cn(tableStyles.table, 'min-w-[620px]')}>
@@ -928,7 +920,7 @@ export function ServiceDay() {
           <Button asChild size="sm">
             <Link href="/inventory/transfers/new">
               <Plus aria-hidden="true" className="h-4 w-4" strokeWidth={2} />
-              New transfer
+              New distribution
             </Link>
           </Button>
         </IfCanOpen>

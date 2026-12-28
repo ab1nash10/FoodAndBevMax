@@ -58,7 +58,7 @@ test('a store transfer to a restaurant goes to its counter and shows in the list
     store.hospitalId,
   );
   await page.goto('inventory/transfers/new');
-  const panel = page.getByRole('dialog', { name: 'New transfer' });
+  const panel = page.getByRole('dialog', { name: 'New distribution' });
   await panel.getByRole('combobox', { name: /^From/ }).selectOption(`STORE:${store.id}`);
   const to = panel.getByRole('combobox', { name: /^To/ });
   await to.selectOption(counter.id);
@@ -80,7 +80,7 @@ test('a store transfer to a restaurant goes to its counter and shows in the list
   try {
     const saved = await api<Transfer>(request, 'GET', `/transfers/${id}`);
     expect([saved.destinationType, saved.destinationId]).toEqual(['COUNTER', counter.id]);
-    // The Transfers list shows what went to a counter.
+    // The Stock distribute list shows what went to a counter.
     await expect(
       page.getByRole('table').getByRole('link', { name: saved.transferNumber }),
     ).toBeVisible();

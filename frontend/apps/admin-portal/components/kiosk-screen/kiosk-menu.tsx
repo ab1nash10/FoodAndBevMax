@@ -521,7 +521,7 @@ export type KioskGuest = QrGuest & { discountPercent: number };
 
 export const mobilePattern = /^[6-9]\d{9}$/;
 
-const RESEND_SECONDS = 60;
+const RESEND_SECONDS = 30;
 
 /**
  * Tapping a count: type how many on big keys instead of pressing + over and over, as at the till.

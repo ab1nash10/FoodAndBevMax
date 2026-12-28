@@ -41,7 +41,6 @@ const screens = [
   'masters/restaurant-menus',
   'masters/restaurants',
   'masters/stores',
-  'pos/day',
   'pos/history',
   'pos/menu',
   'pos/orders',

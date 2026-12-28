@@ -54,7 +54,7 @@ export const createCommands: Array<Command & { permissions: string[] }> = [
     hint: 'Store or kitchen to a restaurant',
     href: '/inventory/transfers/new',
     keys: 'N T',
-    label: 'New transfer',
+    label: 'New distribution',
     permissions: routePermissions('/inventory/transfers/new'),
     tone: 'info',
   },

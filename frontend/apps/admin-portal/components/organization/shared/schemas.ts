@@ -58,6 +58,7 @@ export const hospitalSchema = z.object({
   postalCode: postalCodeSchema,
   razorpayKeyId: optionalText(200),
   razorpayKeySecret: optionalText(500),
+  scanToSell: z.boolean(),
   state: z.string().trim().min(1, 'State is required.').max(100),
   title: z.string().trim().min(1, 'Title is required.').max(255),
   visitingCardAddress: optionalText(500),

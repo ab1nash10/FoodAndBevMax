@@ -173,21 +173,21 @@ describe('the transfer list', () => {
     });
   });
 
-  it('opens New transfer over the list', async () => {
+  it('opens New distribution over the list', async () => {
     const { user } = renderScreen(<TransfersPageClient />);
-    await user.click(await screen.findByRole('button', { name: 'New transfer' }));
+    await user.click(await screen.findByRole('button', { name: 'New distribution' }));
 
-    const panel = within(screen.getByRole('dialog', { name: 'New transfer' }));
+    const panel = within(screen.getByRole('dialog', { name: 'New distribution' }));
     await user.click(panel.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(router.replace).not.toHaveBeenCalled();
   });
 
-  it('opens on New transfer from a link, and goes back to the list', async () => {
+  it('opens on New distribution from a link, and goes back to the list', async () => {
     at('/inventory/transfers/new');
     const { user } = renderScreen(<TransfersPageClient startNew />);
 
-    const panel = within(await screen.findByRole('dialog', { name: 'New transfer' }));
+    const panel = within(await screen.findByRole('dialog', { name: 'New distribution' }));
     await user.click(panel.getByRole('button', { name: 'Cancel' }));
     expect(router.replace).toHaveBeenCalledWith('/inventory/transfers');
   });
@@ -201,11 +201,11 @@ describe('the transfer list', () => {
     expect(screen.queryByRole('link', { name: /Acknowledge/ })).toBeNull();
   });
 
-  it('offers New transfer only to someone who may send', async () => {
+  it('offers New distribution only to someone who may send', async () => {
     signedIn(['TRANSFER_VIEW']);
     renderScreen(<TransfersPageClient />);
     await table().findByRole('link', { name: 'TR-002' });
-    expect(screen.queryByRole('button', { name: /new transfer/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /new distribution/i })).toBeNull();
   });
 
   it('asks for the location in the header, then by status, source and date', async () => {
@@ -242,6 +242,19 @@ describe('the transfer list', () => {
     );
     // From the start of the day a week ago.
     expect(listRequests().at(-1)?.fromDate).toBeTruthy();
+  });
+
+  it('never shows cancelled transfers, nor offers them in Status (the user, 2026-12-28)', async () => {
+    const { user } = renderScreen(<TransfersPageClient />);
+    await table().findByRole('link', { name: 'TR-001' });
+    expect(listRequests().every((query) => query?.hideCancelled === true)).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: /^Filters/ }));
+    expect(
+      within(screen.getByRole('combobox', { name: 'Status' })).queryByRole('option', {
+        name: /cancelled/i,
+      }),
+    ).not.toBeInTheDocument();
   });
 
   // Store stock goes to a restaurant's counter (2026-12-15): the list shows both,

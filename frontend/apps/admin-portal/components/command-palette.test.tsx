@@ -74,7 +74,7 @@ describe('the command palette', () => {
 
     const create = within(screen.getByRole('group', { name: 'Create' }));
     expect(create.getAllByRole('option').map((option) => option.textContent)).toEqual([
-      expect.stringContaining('New transfer'),
+      expect.stringContaining('New distribution'),
     ]);
     const goTo = within(screen.getByRole('group', { name: 'Go to' }));
     expect(goTo.getAllByRole('option').map((option) => option.textContent)).toEqual([

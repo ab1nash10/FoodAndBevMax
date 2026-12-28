@@ -1313,7 +1313,7 @@ export function MyOrders({
   );
 }
 
-const RESEND_SECONDS = 60;
+const RESEND_SECONDS = 30;
 
 /** A sign-in the server refused (lapsed or not its own): the guest confirms their number again. */
 const signedOut = (failure: unknown) => failure instanceof ApiClientError && failure.status === 403;
@@ -1699,7 +1699,11 @@ function OrderProgress({
         <Notice
           tone="bad"
           title={
-            view.status === 'REFUNDED' ? 'Payment refunded' : 'Payment received, order not placed'
+            view.status === 'REFUNDED'
+              ? 'Payment refunded'
+              : view.kitchenStatus === 'CANCELLED'
+                ? 'Order cancelled'
+                : 'Payment received, order not placed'
           }
         >
           {view.message} Amount paid: {money(view.grandTotal)}. Reference: {view.id.slice(0, 8)}.

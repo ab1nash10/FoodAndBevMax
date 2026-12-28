@@ -112,7 +112,7 @@ function StockDashboard() {
                 <Button asChild>
                   <Link href="/inventory/transfers/new">
                     <Plus aria-hidden="true" className="h-4 w-4" strokeWidth={2} />
-                    New transfer
+                    New distribution
                   </Link>
                 </Button>
               </IfCanOpen>

@@ -313,7 +313,7 @@ export function StockLedgersPageClient() {
       <PageHeader
         count={stats?.all}
         subtitle="Read-only movement history across store, kitchen, restaurant and counter stock."
-        title="Stock ledgers"
+        title="Inventory ledger"
       />
       <Panel aria-label="Stock ledger" className="overflow-hidden" role="region">
         <ListToolbar>

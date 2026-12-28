@@ -7,11 +7,10 @@ import { newSession } from './sign-in';
  * one item it can sell now, and it stays in the database like any other bill.
  */
 const screens: Array<[string, string]> = [
-  ['pos/billing', 'Billing'],
+  ['pos/billing', 'POS'],
   ['pos/orders', 'Orders'],
   ['pos/history', 'Bill history'],
   ['pos/complimentary', 'Complimentary'],
-  ['pos/day', 'Day summary'],
   ['pos/menu', 'Counter menu'],
   ['pos/stock', 'Counter stock'],
   ['pos/receive', 'Receive inventory'],
@@ -136,7 +135,7 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
     await page.goto('pos/billing');
     // The till opens once a shift is started; one this test starts, it ends again below.
     const openShift = page.getByRole('button', { name: /open shift$/i });
-    // The menu opens on its categories; "All items" lists every dish.
+    // The menu opens on every dish, the categories chips above (2026-12-28).
     const allItems = page.getByRole('button', { name: /^All items/ });
     // Wait for the till to load: either the shift step or the menu.
     await expect(openShift.or(allItems).first()).toBeVisible();
@@ -148,7 +147,7 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
     await allItems.click();
     // A card's marks (stock count, discountable dot) stay within its width, so the cards beside
     // it never meet them (the user, 2026-12-24).
-    await expect(page.getByRole('button', { name: 'Back to categories' })).toBeVisible();
+    await expect(allItems).toHaveAttribute('aria-pressed', 'true');
     const strays = await page.locator('ul > li.relative').evaluateAll((cards) =>
       cards.flatMap((card) => {
         const box = card.getBoundingClientRect();
@@ -168,7 +167,7 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
     await expect(sellable, 'the counter has an item it can sell now').toBeVisible();
     const itemName = (await sellable.getAttribute('aria-label'))!.replace(/^Add /, '');
     await sellable.click();
-    await expect(page.getByRole('button', { name: 'Back to categories' })).toBeVisible();
+    await expect(allItems).toHaveAttribute('aria-pressed', 'true');
     // Tapping the count opens a box to type how many; past the line limit it is refused.
     await page.getByRole('button', { name: /^Type how many .+ \(now 1\)$/ }).click();
     const howMany = page.getByRole('dialog', { name: /^How many / });

@@ -13,12 +13,17 @@ type AuthApi = typeof ApiModule.authApi;
 const authApi = vi.hoisted(() => ({
   logout: vi.fn<AuthApi['logout']>(),
 }));
+type OrganizationApi = typeof ApiModule.organizationApi;
+const organizationApi = vi.hoisted(() => ({
+  getMyPosShift: vi.fn<OrganizationApi['getMyPosShift']>(),
+}));
 type UserApi = typeof ApiModule.userApi;
 const userApi = vi.hoisted(() => ({
   getMyAccess: vi.fn<UserApi['getMyAccess']>(),
 }));
 vi.mock('@/lib/api', () => ({
   authApi,
+  organizationApi,
   refreshStoredSession: vi.fn(),
   setApiSessionExpiredHandler: vi.fn(),
   userApi,
@@ -90,6 +95,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   at('/dashboard');
   authApi.logout.mockReturnValue(reply({ loggedOut: true }));
+  organizationApi.getMyPosShift.mockReturnValue(reply(null));
   // The session check every few minutes: nothing to say in these tests.
   userApi.getMyAccess.mockReturnValue(new Promise(() => undefined));
 });
@@ -245,7 +251,7 @@ describe('signing out after an hour without activity (the user, 2026-12-23; was 
     expect(router.replace).not.toHaveBeenCalled();
   });
 
-  it.each(['/pos/billing', '/pos/approvals'])(
+  it.each(['/pos/billing', '/pos/history'])(
     'signs out the POS (%s) after an idle hour for a role that is not an operator',
     async (path) => {
       at(path);
@@ -256,6 +262,36 @@ describe('signing out after an hour without activity (the user, 2026-12-23; was 
       await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/auth/login?reason=idle'));
     },
   );
+
+  // The user, 2026-12-24: an open shift keeps its cashier signed in, whatever their role.
+  it('keeps an idle user signed in while their shift is open', async () => {
+    organizationApi.getMyPosShift.mockReturnValue(
+      reply({
+        counterName: 'Counter 2',
+        hasTill: true,
+        id: 'shift-1',
+        openedAt: new Date().toISOString(),
+        restaurantName: 'Cafe Max',
+      }),
+    );
+    storeSession(asha());
+    lastInput(5);
+    renderProvider();
+
+    expect(await screen.findByText('signed in as Asha Rao')).toBeInTheDocument();
+    await act(() => Promise.resolve());
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(authApi.logout).not.toHaveBeenCalled();
+  });
+
+  it('signs out an idle screen opened again when the shift cannot be checked', async () => {
+    organizationApi.getMyPosShift.mockRejectedValue(new Error('Failed to fetch'));
+    storeSession(asha());
+    lastInput(5);
+    renderProvider();
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/auth/login?reason=idle'));
+  });
 
   // Operators stay signed in until they log out or end their shift (the user, 2026-12-23).
   it.each(['POS Operator', 'Delivery Operator', 'Kitchen Operator'])(

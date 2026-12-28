@@ -101,6 +101,7 @@ test('a location needs title, code, city and state; its IP may be v4, v6 or blan
     postalCode: '110017',
     razorpayKeyId: '',
     razorpayKeySecret: '',
+    scanToSell: true,
     state: 'Delhi',
     title: 'Max Saket',
     visitingCardAddress: '',
@@ -122,7 +123,11 @@ test('a field with several problems shows the first, so a blank name says it is 
     clearErrors: () => {},
     setError: (name: string, error: { message?: string }) => (shown[name] = error.message),
   } as unknown as Parameters<typeof applyValidationErrors>[0];
-  const name = z.string().trim().min(1, 'Name is required.').regex(/[a-z]/i, 'Name needs a letter.');
+  const name = z
+    .string()
+    .trim()
+    .min(1, 'Name is required.')
+    .regex(/[a-z]/i, 'Name needs a letter.');
 
   applyValidationErrors(form, z.object({ name }).safeParse({ name: ' ' }).error!);
   assert.deepEqual(shown, { name: 'Name is required.' });

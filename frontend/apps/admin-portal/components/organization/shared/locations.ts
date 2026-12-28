@@ -89,6 +89,7 @@ export function toHospitalFormDefaults(hospital?: HospitalRecord): HospitalFormV
     postalCode: hospital ? (getLocationPostalCode(hospital) ?? '') : '',
     razorpayKeyId: hospital?.razorpayKeyId ?? '',
     razorpayKeySecret: '',
+    scanToSell: hospital?.scanToSell ?? true,
     state: hospital?.state ?? '',
     title: hospital ? getLocationTitle(hospital) : '',
     visitingCardAddress: hospital?.visitingCardAddress ?? '',
@@ -130,6 +131,7 @@ export function toHospitalInput(values: HospitalFormValues): HospitalInput {
     ...(optionalValue(values.razorpayKeySecret)
       ? { razorpayKeySecret: optionalValue(values.razorpayKeySecret) }
       : {}),
+    scanToSell: values.scanToSell,
     state: values.state.trim(),
     title,
     visitingCardAddress: clearable(values.visitingCardAddress),

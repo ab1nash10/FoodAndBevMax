@@ -10,7 +10,13 @@ import {
   saveStoredAuth,
   type StoredAuth,
 } from '@/lib/auth-storage';
-import { authApi, refreshStoredSession, setApiSessionExpiredHandler, userApi } from '@/lib/api';
+import {
+  authApi,
+  organizationApi,
+  refreshStoredSession,
+  setApiSessionExpiredHandler,
+  userApi,
+} from '@/lib/api';
 import { isServiceUnavailable, serviceRetries, serviceRetryDelay } from '@/lib/query-client';
 import { isAccessTokenExpired, sessionUserFromAccessToken, type SessionUser } from '@/lib/session';
 import { watchSession } from '@/lib/session-watch';
@@ -35,6 +41,9 @@ import {
 } from 'react';
 
 const IDLE_NOTICE = 'You were signed out after an hour without activity. Please login again.';
+
+/** An open POS shift of their own keeps an idle user signed in (the user, 2026-12-24). */
+const hasOpenShift = async () => (await organizationApi.getMyPosShift()).data !== null;
 
 interface AuthContextValue {
   accessToken: string | null;
@@ -112,26 +121,31 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
     let isMounted = true;
 
     async function bootstrapSession() {
-      const storedAuth = readStoredAuth();
+      const found = readStoredAuth();
 
-      if (!storedAuth) {
+      // Opened again after an idle hour (a closed browser, a computer that slept): sign out
+      // before anything shows. Operators keep their session (the user, 2026-12-23), and so does
+      // anyone whose shift is open; not known counts as none here, as nobody is at work yet.
+      if (
+        found &&
+        !keepsSessionWhileIdle(sessionUserFromAccessToken(found.accessToken)?.roles ?? []) &&
+        idleTooLong(window.localStorage, Date.now()) &&
+        !(await hasOpenShift().catch(() => false))
+      ) {
         if (isMounted) {
-          setAuth(null);
+          signOutIdle(getStoredRefreshToken() ?? found.refreshToken);
           setIsReady(true);
         }
 
         return;
       }
 
-      // Opened again after an idle hour (a closed browser, a computer that slept): sign out
-      // before anything shows or renews. Operators keep their session (the user, 2026-12-23).
-      if (
-        !keepsSessionWhileIdle(sessionUserFromAccessToken(storedAuth.accessToken)?.roles ?? []) &&
-        idleTooLong(window.localStorage, Date.now())
-      ) {
-        signOutIdle(storedAuth.refreshToken);
+      // Read after the check above, which may have renewed the session.
+      const storedAuth = readStoredAuth();
 
+      if (!storedAuth) {
         if (isMounted) {
+          setAuth(null);
           setIsReady(true);
         }
 
@@ -270,7 +284,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
       return undefined;
     }
 
-    return watchIdle(() => signOutIdle(getStoredRefreshToken()));
+    return watchIdle(() => signOutIdle(getStoredRefreshToken()), { mayStay: hasOpenShift });
   }, [isSignedIn, operator, signOutIdle]);
 
   const signIn = useCallback(

@@ -92,10 +92,6 @@ export function NewTransferPanel({
     name: storeName,
     value: `STORE:${id}`,
   }));
-  const restaurantOptions = (restaurants.data ?? []).map(({ id, restaurantName }) => ({
-    name: restaurantName,
-    value: `RESTAURANT:${id}`,
-  }));
   // Until chosen: the link's store, else the location's only one.
   const from =
     pickedFrom ??
@@ -283,7 +279,7 @@ export function NewTransferPanel({
       }
       onClose={() => onClose()}
       open={open}
-      title="New transfer"
+      title="New distribution"
     >
       <div className="grid gap-4">
         {givenHospitalId ? null : (
@@ -308,23 +304,12 @@ export function NewTransferPanel({
             onChange={(event) => chooseFrom(event.target.value)}
             value={from}
           >
-            <option value="">
-              {mayUseStores ? 'Choose the store' : 'Choose the restaurant it leaves'}
-            </option>
+            <option value="">Choose the store</option>
             {storeOptions.map(({ name, value }) => (
               <option key={value} value={value}>
                 {name}
               </option>
             ))}
-            {restaurantOptions.length > 0 ? (
-              <optgroup label="Leftovers from a restaurant">
-                {restaurantOptions.map(({ name, value }) => (
-                  <option key={value} value={value}>
-                    {name}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null}
           </Select>
         </Field>
         <Field label="To" name="transfer-to" required>

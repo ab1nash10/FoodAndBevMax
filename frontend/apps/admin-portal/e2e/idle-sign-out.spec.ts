@@ -33,6 +33,11 @@ test('a screen opened again after an idle hour signs out, says why, and ends the
     await route.fulfill({ json: { data: { loggedOut: true }, message: 'Success', success: true } });
   });
 
+  // An open shift would keep them signed in (the user, 2026-12-24): none here.
+  await page.route('**/pos/my-shift', (route) =>
+    route.fulfill({ json: { data: null, message: 'Success', success: true } }),
+  );
+
   await page.goto('dashboard');
 
   await expect(page).toHaveURL(/\/auth\/login\?reason=idle$/);

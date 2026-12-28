@@ -14,7 +14,7 @@ import { ListToolbar, RefreshButton } from '@/components/list-toolbar';
 import { useLocationContext } from '@/components/location-context';
 import { QueryState } from '@/components/location-empty-states';
 import { providerLabels } from '@/components/point-of-sale/online-payment-dialog';
-import { formatMoney, printBill, todayInIndia } from '@/components/point-of-sale/shared';
+import { formatMoney, printBillCopy, todayInIndia } from '@/components/point-of-sale/shared';
 import { useToast } from '@/components/toast-provider';
 import { Field, Input, Label, Panel, Select } from '@/components/ui';
 import { FilterSearch, Modal, SavedViewTabs } from '@/components/ui-controls';
@@ -675,7 +675,7 @@ function OrdersTab({ complimentary }: Readonly<{ complimentary: boolean }>) {
   async function printInvoice(row: OrderReportRow) {
     setPrinting(row.id);
     try {
-      await printBill((await organizationApi.getOrderReportBill(row.id)).data);
+      await printBillCopy((await organizationApi.getOrderReportBill(row.id)).data);
     } catch (error) {
       showToast({
         description: getApiErrorMessage(error),
