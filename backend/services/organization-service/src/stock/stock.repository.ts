@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   Counter,
   InventoryLocationType,
+  ItemType,
   Kitchen,
   Prisma,
   Restaurant,
@@ -344,6 +345,52 @@ export class StockRepository {
       orderBy: { restaurantName: 'asc' },
       select: { hospitalId: true, id: true, restaurantCode: true, restaurantName: true },
       where: { ...where, deletedAt: null, isActive: true },
+    });
+  }
+
+  /** The live restaurants with their counters and the kitchen-made items on their menus. */
+  async findRestaurantsWithReadymade(where: Prisma.RestaurantWhereInput) {
+    const item = { select: { id: true, itemCode: true, itemName: true, type: true } };
+
+    return this.prisma.restaurant.findMany({
+      orderBy: { restaurantName: 'asc' },
+      select: {
+        counters: { select: { id: true }, where: { deletedAt: null, isActive: true } },
+        id: true,
+        restaurantMenus: {
+          select: { item },
+          where: {
+            deletedAt: null,
+            isActive: true,
+            item: { deletedAt: null, isActive: true, itemType: ItemType.READYMADE },
+            kitchenId: { not: null },
+          },
+        },
+        restaurantName: true,
+      },
+      where: { ...where, deletedAt: null, isActive: true },
+    });
+  }
+
+  /** Ready-made stock at these counters, each item's days added up. */
+  async sumCounterReadymade(counterIds: string[]) {
+    return this.prisma.stockBalance.groupBy({
+      _max: { lastUpdatedOn: true },
+      _sum: { availableQty: true },
+      by: ['locationId', 'itemId'],
+      where: {
+        deletedAt: null,
+        itemType: ItemType.READYMADE,
+        locationId: { in: counterIds },
+        locationType: InventoryLocationType.COUNTER,
+      },
+    });
+  }
+
+  async findItemsByIds(ids: string[]) {
+    return this.prisma.item.findMany({
+      select: { id: true, itemCode: true, itemName: true, type: true },
+      where: { id: { in: ids } },
     });
   }
 

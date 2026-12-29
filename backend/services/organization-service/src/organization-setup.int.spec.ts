@@ -856,7 +856,6 @@ describe.skipIf(!databaseUrl)(
         // The terminal Pine Labs pushes bills to (zero-click).
         pinelabClientId: '4296453',
         pinelabSecurityToken: 'secret-token-1234',
-        pinelabStoreId: '1501344',
         posDeviceId: device,
         primaryUpi: 'PHONEPE',
         serialNumber: '12345',
@@ -870,7 +869,6 @@ describe.skipIf(!databaseUrl)(
         isDefault: true,
         pinelabClientId: '4296453',
         pinelabSecurityToken: '••••1234',
-        pinelabStoreId: '1501344',
         posDeviceId: device,
         primaryUpi: 'PHONEPE',
         serialNumber: '12345',

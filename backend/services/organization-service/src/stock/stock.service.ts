@@ -114,6 +114,20 @@ export class StockService {
       ...(query.itemType ? { itemType: query.itemType } : {}),
       ...(query.locationId ? { locationId: query.locationId } : {}),
       ...(query.locationType ? { locationType: query.locationType } : {}),
+      ...(query.menuRestaurantId
+        ? {
+            item: {
+              restaurantMenus: {
+                some: {
+                  deletedAt: null,
+                  isActive: true,
+                  kitchenId: { not: null },
+                  restaurantId: query.menuRestaurantId,
+                },
+              },
+            },
+          }
+        : {}),
       ...(query.search
         ? {
             OR: [
@@ -548,6 +562,78 @@ export class StockService {
       ...query,
       locationType: InventoryLocationType.COUNTER,
     });
+  }
+
+  /**
+   * Kitchen → Current stock: what each restaurant's counters hold now of every ready-made item,
+   * as its till counts it. Items on its menu show at 0 too; one off the menu only while some is
+   * left.
+   */
+  async listRestaurantReadymade(query: LocationLevelsQueryDto) {
+    const restaurants = await this.stock.findRestaurantsWithReadymade({
+      ...(query.hospitalId ? { hospitalId: query.hospitalId } : {}),
+      ...(query.locationId ? { id: query.locationId } : {}),
+    });
+    const held = await this.stock.sumCounterReadymade(
+      restaurants.flatMap((restaurant) => restaurant.counters.map((counter) => counter.id)),
+    );
+    const itemById = new Map(
+      restaurants.flatMap(({ restaurantMenus }) =>
+        restaurantMenus.map(({ item }) => [item.id, item] as const),
+      ),
+    );
+    const offMenu = [...new Set(held.map((row) => row.itemId))].filter((id) => !itemById.has(id));
+    if (offMenu.length > 0) {
+      for (const item of await this.stock.findItemsByIds(offMenu)) itemById.set(item.id, item);
+    }
+
+    const items = restaurants.flatMap((restaurant) => {
+      const counterIds = new Set(restaurant.counters.map((counter) => counter.id));
+      const onMenu = new Set(restaurant.restaurantMenus.map((menu) => menu.item.id));
+      const stock = new Map<string, { lastUpdatedOn: Date | null; quantity: number }>(
+        [...onMenu].map((itemId) => [itemId, { lastUpdatedOn: null, quantity: 0 }]),
+      );
+
+      for (const row of held) {
+        if (!counterIds.has(row.locationId)) continue;
+        const entry = stock.get(row.itemId) ?? { lastUpdatedOn: null, quantity: 0 };
+        const updated = row._max.lastUpdatedOn;
+        stock.set(row.itemId, {
+          lastUpdatedOn:
+            updated && (!entry.lastUpdatedOn || updated > entry.lastUpdatedOn)
+              ? updated
+              : entry.lastUpdatedOn,
+          quantity: entry.quantity + toNumber(row._sum.availableQty ?? 0),
+        });
+      }
+
+      return [...stock].flatMap(([itemId, { lastUpdatedOn, quantity }]) => {
+        const item = itemById.get(itemId);
+        if (!item || (quantity === 0 && !onMenu.has(itemId))) return [];
+        return [
+          {
+            itemCode: item.itemCode,
+            itemId,
+            itemName: item.itemName,
+            lastUpdatedOn,
+            quantity: Number(quantity.toFixed(3)),
+            restaurantId: restaurant.id,
+            restaurantName: restaurant.restaurantName,
+            type: item.type,
+          },
+        ];
+      });
+    });
+    items.sort(
+      (left, right) =>
+        left.itemName.localeCompare(right.itemName) ||
+        left.restaurantName.localeCompare(right.restaurantName),
+    );
+
+    return {
+      items,
+      restaurants: restaurants.map(({ id, restaurantName }) => ({ id, name: restaurantName })),
+    };
   }
 
   /** Each store item's days of cover (see listLevels), named by its store. */

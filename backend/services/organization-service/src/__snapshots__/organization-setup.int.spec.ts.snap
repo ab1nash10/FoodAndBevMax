@@ -296,7 +296,6 @@ exports[`organization setup masters (integration) > payment machines: create, ma
     "pinelabMerchantId": null,
     "pinelabMerchantStorePosCode": null,
     "pinelabSecurityToken": "string",
-    "pinelabStoreId": "string",
     "posDevice": {
       "code": "string",
       "id": "string",

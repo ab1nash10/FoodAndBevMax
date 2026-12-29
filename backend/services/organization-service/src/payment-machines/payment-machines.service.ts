@@ -39,7 +39,6 @@ function toPaymentMachineResponse(paymentMachine: PaymentMachineWithRelations) {
     pinelabMerchantId: paymentMachine.pinelabMerchantId,
     pinelabMerchantStorePosCode: paymentMachine.pinelabMerchantStorePosCode,
     pinelabSecurityToken: maskSecret(openField(paymentMachine.pinelabSecurityToken)),
-    pinelabStoreId: paymentMachine.pinelabStoreId,
     posDevice: {
       code: paymentMachine.posDevice.code,
       id: paymentMachine.posDevice.id,
@@ -173,7 +172,6 @@ export class PaymentMachinesService {
             pinelabMerchantId: dto.pinelabMerchantId,
             pinelabMerchantStorePosCode: dto.pinelabMerchantStorePosCode,
             pinelabSecurityToken: sealField(dto.pinelabSecurityToken),
-            pinelabStoreId: dto.pinelabStoreId,
             posDeviceId: dto.posDeviceId,
             primaryUpi: dto.primaryUpi,
             serialNumber: dto.serialNumber,
@@ -246,10 +244,6 @@ export class PaymentMachinesService {
 
         if (dto.pinelabClientId !== undefined) {
           data.pinelabClientId = dto.pinelabClientId;
-        }
-
-        if (dto.pinelabStoreId !== undefined) {
-          data.pinelabStoreId = dto.pinelabStoreId;
         }
 
         if (dto.pinelabImei !== undefined) {

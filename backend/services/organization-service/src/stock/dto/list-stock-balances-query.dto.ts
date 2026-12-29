@@ -36,6 +36,11 @@ export class ListStockBalancesQueryDto extends StatusCountsQueryDto {
   @IsUUID()
   itemId?: string;
 
+  @ApiPropertyOptional({ description: "Only items a kitchen makes for this restaurant's menu" })
+  @IsOptional()
+  @IsUUID()
+  menuRestaurantId?: string;
+
   @ApiPropertyOptional({ enum: ItemType })
   @IsEnum(ItemType)
   @IsOptional()

@@ -75,6 +75,7 @@ describe('restaurant fields', () => {
 
   test('an image is one the portal uploaded', () => {
     for (const url of [
+      '/api/v1/restaurants/images/0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b.png',
       '/uploads/restaurants/1730000000000-0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b.webp',
       '/uploads/restaurants/1730000000000-0b8f6a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b.jpg',
     ]) {

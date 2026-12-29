@@ -1110,6 +1110,91 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     ).toBe(true);
   });
 
+  // The user, 2026-12-29: Distribute stock shows the chosen restaurant's items only.
+  it("kitchen stock of one restaurant's menu only", async () => {
+    const restaurantId = idOf(
+      await ok('POST', '/restaurants', {
+        hospitalId: fx.hospitalId,
+        restaurantName: `Menu stock ${run}`,
+      }),
+    );
+    const itemId = idOf(await ok('POST', '/items', { itemName: `Menu Stock ${run}`, type: 'VEG' }));
+    await ok('POST', '/kitchen-items', {
+      categoryId: fx.categoryId,
+      itemId,
+      kitchenId: fx.kitchenId,
+    });
+    const production = await ok('POST', '/kitchen-productions', {
+      businessDate: today,
+      hospitalId: fx.hospitalId,
+      items: [{ itemId, producedQty: 2, wastageQty: 0 }],
+      kitchenId: fx.kitchenId,
+      productionDate: new Date().toISOString(),
+    });
+    await ok('PATCH', `/kitchen-productions/${idOf(production)}/post`);
+    const onMenu = async () =>
+      (
+        (await ok(
+          'GET',
+          `/kitchen-stock?hospitalId=${fx.hospitalId}&businessDate=${today}&menuRestaurantId=${restaurantId}`,
+        )) as { items: Body[] }
+      ).items.map((row) => row.itemId);
+
+    expect(await onMenu()).toEqual([]);
+    const menu = await ok('POST', '/restaurant-menus', {
+      categoryId: fx.categoryId,
+      gstPercent: 5,
+      itemId,
+      kitchenId: fx.kitchenId,
+      price: 10,
+      restaurantId,
+      roomPrice: 12,
+    });
+    expect(await onMenu()).toEqual([itemId]);
+
+    // Kitchen → Current stock: the restaurant's items from its menu at 0, then what its counters
+    // hold, days added up.
+    const current = async () =>
+      (
+        (await ok('GET', `/kitchen-stock/restaurants?hospitalId=${fx.hospitalId}`)) as {
+          items: Body[];
+          restaurants: Body[];
+        }
+      ).items
+        .filter((row) => row.restaurantId === restaurantId)
+        .map((row) => [row.itemId, row.quantity]);
+    expect(await current()).toEqual([[itemId, 0]]);
+    const counterId = idOf(
+      await ok('POST', '/counters', {
+        counterCode: `CS${run}`,
+        counterName: `Current ${run}`,
+        hospitalId: fx.hospitalId,
+        restaurantId,
+      }),
+    );
+    for (const [day, qty] of [
+      ['2026-12-01', 3],
+      ['2026-12-02', 4],
+    ] as const) {
+      await rawQuery(
+        `INSERT INTO stock_balances (stock_balance_id, hospital_id, location_type, location_id,
+           item_id, item_type, business_date, available_qty, updated_at)
+         VALUES (gen_random_uuid(), $1::uuid, 'COUNTER', $2::uuid, $3::uuid, 'READYMADE', $4::date, $5::numeric, now())`,
+        fx.hospitalId,
+        counterId,
+        itemId,
+        day,
+        qty,
+      );
+    }
+    expect(await current()).toEqual([[itemId, 7]]);
+    // Taken off the menu: not sent there any more.
+    await ok('DELETE', `/restaurant-menus/${idOf(menu)}`);
+    expect(await onMenu()).toEqual([]);
+    // What is still at its counter is still its stock.
+    expect(await current()).toEqual([[itemId, 7]]);
+  });
+
   it('shifts: count the cash, hand over, close; a closed day bills on the next one', async () => {
     const counterId = idOf(
       await ok('POST', '/counters', {

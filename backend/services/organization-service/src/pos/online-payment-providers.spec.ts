@@ -425,7 +425,7 @@ test('Pine Labs: a payment goes to the machine in paise, for cards, under a shor
 });
 
 // Smart's machine with zero-click on still waited for its PTRN (2026-12-14): Plutus pushes a bill
-// to a terminal only when the upload names it by Client ID (and Store ID).
+// to a terminal only when the upload names it by Client ID and Store ID, which is the start of its POS code (2026-12-29).
 test('Pine Labs: a machine with its Client ID gets the bill pushed, and its cancel too', async () => {
   answer = () =>
     Response.json({
@@ -436,7 +436,7 @@ test('Pine Labs: a machine with its Client ID gets the bill pushed, and its canc
   const provider = pinelabs('https://plutus.example.test/V1', {
     ...machine,
     clientId: '4296453',
-    storeId: '1501344',
+    merchantStorePosCode: '1501344453',
   });
   calls = [];
 
@@ -448,7 +448,18 @@ test('Pine Labs: a machine with its Client ID gets the bill pushed, and its canc
   assert.equal(sent(1).ClientId, '4296453');
   assert.equal(sent(1).StoreId, '1501344');
 
+  // A POS code of another shape says nothing about the store: none is guessed.
+  calls = [];
+  await pinelabs('https://plutus.example.test/V1', {
+    ...machine,
+    clientId: '4296453',
+    merchantStorePosCode: '1501',
+  }).create({ amount: 1, description: 'x', reference: 'y' });
+  assert.equal(sent().ClientId, '4296453');
+  assert.equal('StoreId' in sent(), false);
+
   // Without them the bill still uploads, for the cashier to fetch by its PTRN.
+  calls = [];
   await plutus().create({ amount: 1, description: 'x', reference: 'y' });
   assert.equal('ClientId' in sent(), false);
   assert.equal('StoreId' in sent(), false);
@@ -659,6 +670,14 @@ test('a location offers only the gateway it picked, on its own keys; without the
       .digest('hex'),
   );
   assert.match(signed.get('var1')!, /"email":"fnb@example.test"/);
+
+  // No PayU email on the server (AWS, 2026-12-29: every guest was refused): the portal's own sender.
+  calls = [];
+  const senderOnly = new ConfigService({ MAIL_SENDER: 'portal@example.test' });
+  await locationProviders(senderOnly, { ...smart, payuClientId: 'def456' })
+    .get('PAYU')!
+    .create({ amount: 1, description: 'x', reference: 'y' });
+  assert.match(new URLSearchParams(calls[0]!.body).get('var1')!, /"email":"portal@example.test"/);
 });
 
 // Refund button on Orders & reports (the user, 2026-12-09): the gateway sends it back, no webhook.

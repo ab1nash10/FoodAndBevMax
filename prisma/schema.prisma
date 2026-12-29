@@ -1399,6 +1399,7 @@ model PaymentMachine {
   pinelabMerchantStorePosCode String?             @map("pinelab_merchant_store_pos_code")
   /// The terminal Plutus pushes a bill to (zero-click): without it the cashier types the PTRN.
   pinelabClientId             String?             @map("pinelab_client_id")
+  /// Unused since 2026-12-29: the store ID is read off the POS code (see pinelabs()).
   pinelabStoreId              String?             @map("pinelab_store_id")
   primaryUpi                  PrimaryUpiProvider? @map("primary_upi")
   isDefault                   Boolean             @default(false) @map("is_default")
@@ -2354,4 +2355,18 @@ model ComplimentaryRequest {
   @@unique([counterId, clientOrderId])
   @@index([hospitalId, status])
   @@map("complimentary_requests")
+}
+
+/// A restaurant's uploaded picture (thumbnail or cover), served by GET /restaurants/images/:name;
+/// restaurants keep its address.
+/// ponytail: a replaced picture stays here (5 MB at most each); clear unused ones, or move to S3, if
+/// this grows.
+model RestaurantImage {
+  id          String   @id @default(uuid()) @db.Uuid
+  contentType String   @map("content_type")
+  data        Bytes
+  createdBy   String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("restaurant_images")
 }

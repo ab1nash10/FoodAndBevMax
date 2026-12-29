@@ -23,9 +23,11 @@ const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 // Indian formats, checked once a code is trimmed and in capitals (@CodeCase runs first).
 const panPattern = /^[A-Z]{5}\d{4}[A-Z]$/;
 const ifscPattern = /^[A-Z]{4}0[A-Z0-9]{6}$/;
-// What the portal's image upload returns, and nothing else: the portal's CSP loads images from
-// its own origin only, and the value goes inside a CSS url().
-const imageUrlPattern = /^\/uploads\/restaurants\/[A-Za-z0-9-]+\.(?:jpe?g|png|webp)$/;
+// What the image upload returns (restaurant-images.controller; /uploads/ is from before
+// 2026-12-29), and nothing else: the portal's CSP loads images from its own origin only, and the
+// value goes inside a CSS url().
+const imageUrlPattern =
+  /^\/(?:api\/v1\/restaurants\/images|uploads\/restaurants)\/[A-Za-z0-9-]+\.(?:jpe?g|png|webp)$/;
 const imageUrlMessage = 'must be an image uploaded here.';
 
 /** One fixed shift, e.g. Morning 07:00–15:00 (one ending before it starts runs past midnight). */
@@ -105,14 +107,18 @@ export class CreateRestaurantDto {
   @MaxLength(30)
   mobile?: string;
 
-  @ApiPropertyOptional({ example: '/uploads/restaurants/1730000000000-0b8f6a2e.webp' })
+  @ApiPropertyOptional({
+    example: '/api/v1/restaurants/images/0b8f6a2e-6f0c-4b52-9a51-0f6a3c1d2e4b.webp',
+  })
   @IsOptional()
   @IsString()
   @Matches(imageUrlPattern, { message: `thumbnailUrl ${imageUrlMessage}` })
   @MaxLength(500)
   thumbnailUrl?: string;
 
-  @ApiPropertyOptional({ example: '/uploads/restaurants/1730000000000-1c3d4e5f.webp' })
+  @ApiPropertyOptional({
+    example: '/api/v1/restaurants/images/1c3d4e5f-6f0c-4b52-9a51-0f6a3c1d2e4b.webp',
+  })
   @IsOptional()
   @IsString()
   @Matches(imageUrlPattern, { message: `coverImageUrl ${imageUrlMessage}` })

@@ -83,13 +83,6 @@ export class CreatePaymentMachineDto {
   @MaxLength(100)
   pinelabClientId?: string;
 
-  @ApiPropertyOptional({ example: '1501344' })
-  @IsOptional()
-  @IsString()
-  @Matches(alphanumericPattern, { message: alphanumericMessage })
-  @MaxLength(100)
-  pinelabStoreId?: string;
-
   @ApiPropertyOptional({ enum: PrimaryUpiProvider })
   @IsEnum(PrimaryUpiProvider)
   @IsOptional()

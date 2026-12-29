@@ -210,6 +210,18 @@ export class KitchenStockController {
       success: true,
     };
   }
+
+  @Get('restaurants')
+  @Permissions('KITCHEN_STOCK_VIEW')
+  @ApiOperation({ summary: 'Get what each restaurant holds now of every ready-made item' })
+  @ApiOkResponse({ description: 'Ready-made stock by restaurant returned successfully.' })
+  async restaurants(@Query() query: LocationLevelsQueryDto) {
+    return {
+      data: await this.stock.listRestaurantReadymade(query),
+      message: 'Success',
+      success: true,
+    };
+  }
 }
 
 @ApiBearerAuth('access-token')

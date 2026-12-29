@@ -335,7 +335,6 @@ export interface PinelabsMachine {
   merchantId: string;
   merchantStorePosCode: string;
   securityToken: string;
-  storeId?: string;
 }
 
 /** Plutus' own AllowedPaymentMode codes, used until others are saved. */
@@ -374,11 +373,12 @@ export function pinelabs(
     MerchantStorePosCode: machine.merchantStorePosCode,
     SecurityToken: machine.securityToken,
   };
-  // Names the terminal, so the upload pops up on it and a cancel clears it.
-  const terminal = {
-    ...(machine.clientId ? { ClientId: machine.clientId } : {}),
-    ...(machine.storeId ? { StoreId: machine.storeId } : {}),
-  };
+  // Names the terminal, so the upload pops up on it and a cancel clears it. Pine Labs' store ID is
+  // the first 7 digits of the 10-digit POS code (1501344453 is store 1501344), so no one types it.
+  const storeId = /^(\d{7})\d{3}$/.exec(machine.merchantStorePosCode)?.[1];
+  const terminal = machine.clientId
+    ? { ClientId: machine.clientId, ...(storeId ? { StoreId: storeId } : {}) }
+    : {};
   const post = (path: string, body: Json) =>
     call('PINELABS', `${baseUrl}/${path}`, {
       body: JSON.stringify(body),
@@ -512,7 +512,6 @@ function pinelabsDetails(machine: {
   pinelabMerchantId: string | null;
   pinelabMerchantStorePosCode: string | null;
   pinelabSecurityToken: string | null;
-  pinelabStoreId: string | null;
 }): PinelabsMachine | null {
   const details: PinelabsMachine = {
     imei: machine.pinelabImei?.trim() ?? '',
@@ -525,7 +524,6 @@ function pinelabsDetails(machine: {
     ? {
         ...details,
         clientId: machine.pinelabClientId?.trim() || undefined,
-        storeId: machine.pinelabStoreId?.trim() || undefined,
       }
     : null;
 }
@@ -609,7 +607,7 @@ export function locationProviders(config: ConfigService, location: LocationPayme
     // 2026-12-09). They are kept in the payuClientId and payuClientSecret columns, named for an
     // OAuth client PayU refused (401) for Smart. The MID is kept for reference only.
     const [key, salt] = own(location.payuClientId, openField(location.payuClientSecret));
-    const email = value('PAYU_INVOICE_EMAIL');
+    const email = value('PAYU_INVOICE_EMAIL') || value('MAIL_SENDER');
     let provider: PaymentProvider;
 
     if (!key || !salt) {

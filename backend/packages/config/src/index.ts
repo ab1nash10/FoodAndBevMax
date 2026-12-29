@@ -62,7 +62,7 @@ const serviceEnvSchema = z
     OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
     // Online UPI (organization-service): each location's own Razorpay or PayU keys, saved on the
     // location; the server holds none (2026-12-16). PayU also needs an email it puts on its links
-    // (PAYU_INVOICE_EMAIL), and uses its live service unless PAYU_POSTSERVICE_URL names another.
+    // (PAYU_INVOICE_EMAIL, else MAIL_SENDER), and uses its live service unless PAYU_POSTSERVICE_URL names another.
     // Listed, or this check drops them and no till can use PayU.
     PAYU_INVOICE_EMAIL: z.string().optional(),
     PAYU_POSTSERVICE_URL: z.string().url().optional(),
