@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,6 +54,43 @@ describe('Swiss motion: the chosen item’s indicator slides along its row', () 
 
     await userEvent.click(screen.getByRole('tab', { name: 'Draft' }));
     expect(indicator(container)!.style.transform).toBe('translate(100px, 44px) scaleX(60)');
+  });
+
+  it('follows the chosen item when one before it grows (a count arriving)', () => {
+    const observed: Array<{ target: Element; run: () => void }> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly run: () => void) {}
+        disconnect() {}
+        observe(target: Element) {
+          observed.push({ run: this.run, target });
+        }
+      },
+    );
+    boxes({
+      All: { height: 46, left: 12, width: 80 },
+      Draft: { height: 46, left: 100, width: 60 },
+    });
+    const { container } = render(
+      <SavedViewTabs
+        label="Views"
+        onChange={() => undefined}
+        value="draft"
+        views={[
+          { label: 'All', value: 'all' },
+          { label: 'Draft', value: 'draft' },
+        ]}
+      />,
+    );
+    boxes({
+      All: { height: 46, left: 12, width: 110 },
+      Draft: { height: 46, left: 130, width: 60 },
+    });
+    act(() => observed.find(({ target }) => target.textContent === 'All')!.run());
+    vi.unstubAllGlobals();
+
+    expect(indicator(container)!.style.transform).toBe('translate(130px, 44px) scaleX(60)');
   });
 
   it('slides the segmented switch’s thumb to the option pressed', async () => {

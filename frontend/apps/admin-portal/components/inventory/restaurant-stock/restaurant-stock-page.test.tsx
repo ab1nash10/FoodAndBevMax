@@ -99,20 +99,6 @@ describe('restaurant stock', () => {
     expect(within(curryRow).getByText('Out of stock')).toBeInTheDocument();
   });
 
-  it('offers Return to store to restaurant staff who may send stock', async () => {
-    const { unmount } = renderScreen(<RestaurantStockPageClient />);
-    await screen.findByText('Water bottle');
-    expect(screen.queryByRole('link', { name: /Return to store/ })).toBeNull();
-    unmount();
-
-    signedIn(['RESTAURANT_STOCK_VIEW', 'RESTAURANT_TRANSFER_SEND']);
-    renderScreen(<RestaurantStockPageClient />);
-    expect(await screen.findByRole('link', { name: /Return to store/ })).toHaveAttribute(
-      'href',
-      '/inventory/returns/new',
-    );
-  });
-
   it('asks for Store items when the source is the store', async () => {
     const { user } = renderScreen(<RestaurantStockPageClient />);
     await screen.findByText('Water bottle');

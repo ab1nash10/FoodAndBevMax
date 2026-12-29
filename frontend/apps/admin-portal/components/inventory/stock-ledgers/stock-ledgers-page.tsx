@@ -58,6 +58,7 @@ const stockReferenceTypes: StockReferenceType[] = [
   'TRANSFER',
   'TRANSFER_ACKNOWLEDGEMENT',
   'ORDER',
+  'SHIFT',
 ];
 
 const stockTransactionTypes: StockTransactionType[] = [
@@ -78,6 +79,8 @@ const stockTransactionTypes: StockTransactionType[] = [
   'RESTAURANT_TRANSFER_OUT',
   'RESTAURANT_RETURN_OUT',
   'STORE_RETURN_IN',
+  'KITCHEN_RETURN_OUT',
+  'KITCHEN_RETURN_IN',
 ];
 
 // The filter's names, which have to tell every type apart.
@@ -89,6 +92,8 @@ const transactionLabels: Partial<Record<StockTransactionType, string>> = {
   GRN_IN: 'GRN receipt',
   GRN_RETURN_OUT: 'GRN return to vendor',
   KITCHEN_PRODUCTION_IN: 'Kitchen production',
+  KITCHEN_RETURN_IN: 'Handover return counted in',
+  KITCHEN_RETURN_OUT: 'Returned to kitchen',
   KITCHEN_TRANSFER_OUT: 'Kitchen transfer out',
   RESTAURANT_TRANSFER_IN: 'Restaurant transfer in',
   RESTAURANT_RETURN_OUT: 'Returned to store',
@@ -109,6 +114,8 @@ const shortTransactionLabels: Partial<Record<StockTransactionType, string>> = {
   GRN_BATCH_FIX_OUT: 'Batch fixed (out)',
   GRN_RETURN_OUT: 'Returned to vendor',
   KITCHEN_PRODUCTION_IN: 'Production',
+  KITCHEN_RETURN_IN: 'Returned from counter',
+  KITCHEN_RETURN_OUT: 'Returned to kitchen',
   KITCHEN_TRANSFER_OUT: 'Transfer out',
   RESTAURANT_TRANSFER_IN: 'Transfer in',
   RESTAURANT_RETURN_OUT: 'Returned to store',

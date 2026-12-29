@@ -1,13 +1,19 @@
 'use client';
 
-import type { CounterShiftListItem, ShiftHandover } from '@aahar/api-client';
+import type { CounterShiftListItem } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Download, XCircle } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, Download, Loader2, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useAuth } from '@/components/auth-provider';
 import { ClearFiltersButton } from '@/components/clear-filters-button';
 import { DataTable } from '@/components/data-table';
 import { AppPageHeader, ListPager, tableStyles } from '@/components/design-system';
+import {
+  handoverQuery,
+  HandoverTable,
+  wastageOf,
+} from '@/components/inventory/counter-shifts/handover-table';
 import { useCounterOptions } from '@/components/inventory/distribute/distribute-stock-page';
 import { HospitalSelect } from '@/components/kitchen/shared/components';
 import { useHospitals } from '@/components/kitchen/shared/utils';
@@ -45,100 +51,122 @@ const longStamp = india({
   weekday: 'short',
   year: 'numeric',
 });
-const dayOnly = india({ day: '2-digit', month: '2-digit', year: 'numeric' });
 const when = (value: string | null) => (value ? stamp.format(new Date(value)) : '-');
-const qty = (value: number) => String(Number(value.toFixed(3)));
-
-/** The old sheet's columns, in its order. */
-export const handoverColumns: Array<[string, (row: ShiftHandover['rows'][number]) => number]> = [
-  ['Received', (row) => row.received],
-  ['POS sale', (row) => row.posSale],
-  ['Online sale', (row) => row.onlineSale],
-  ['Total sale', (row) => row.totalSale],
-  ['Closing', (row) => row.closing],
-  ['Wastage', (row) => row.wastage],
-  ['Return', (row) => row.returned],
-];
-
-/** One shift's handover sheet and sessions: every button of a shift reads this one request. */
-const handoverQuery = (id: string) => ({
-  queryFn: async () => (await organizationApi.getShiftHandover(id)).data,
-  queryKey: queryKeys.stockLedgers('counter-shift', id),
-});
-
 function useHandover(id: string | null) {
   return useQuery({ ...handoverQuery(id ?? ''), enabled: Boolean(id) });
 }
 
+const downloadHint = 'Available once the day’s handover is reviewed';
+
+/** Whether a shift closed for the day still waits for its handover to be approved. */
+const isWaiting = (shift: CounterShiftListItem) => shift.reviewNeeded && !shift.reviewedAt;
+
+/**
+ * A shift's handover. One closed for the day is reviewed here (the user, 2026-12-29): a Kitchen
+ * Supervisor or Super Admin sets the wastage and approves it, and the button becomes the download.
+ */
 function HandoverSheet({ id, onClose }: Readonly<{ id: string | null; onClose: () => void }>) {
+  const { hasPermission } = useAuth();
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const [typed, setTyped] = useState<Record<string, string>>({});
   const handover = useHandover(id);
   const sheet = handover.data;
+  const reviewing = Boolean(sheet && isWaiting(sheet) && hasPermission('POS_DAY_CLOSE'));
+  const wastage = (sheet?.rows ?? []).map((row) => ({
+    itemId: row.itemId,
+    itemName: row.itemName,
+    wastage: wastageOf(row, typed[row.itemId]),
+  }));
+  const wrong = wastage.find((row) => row.wastage === null);
+  const wrongRow = sheet?.rows.find((row) => row.itemId === wrong?.itemId);
+  const approve = useMutation({
+    mutationFn: async () =>
+      (
+        await organizationApi.approveShiftHandover(
+          id!,
+          wastage.map((row) => ({ itemId: row.itemId, wastage: row.wastage ?? 0 })),
+        )
+      ).data,
+    onError(error) {
+      showToast({
+        description: getApiErrorMessage(error),
+        title: 'Handover was not approved',
+        variant: 'error',
+      });
+      // Something changed under it (a guest's order, another approval): show it as it is now.
+      void handover.refetch();
+    },
+    async onSuccess(approved) {
+      setTyped({});
+      queryClient.setQueryData(handoverQuery(approved.id).queryKey, approved);
+      showToast({ title: 'Handover approved', variant: 'success' });
+      await Promise.all(
+        // The list's marks, and the kitchen's stock the leftovers went back to.
+        [queryKeys.stockLedgers(), queryKeys.kitchenStock(), queryKeys.transferKitchenStock()].map(
+          (queryKey) => queryClient.invalidateQueries({ queryKey }),
+        ),
+      );
+    },
+  });
 
   return (
     <Modal
       footer={
-        <Button disabled={!sheet} onClick={() => sheet && printShiftHandover(sheet)}>
-          <Download aria-hidden="true" className="h-4 w-4" />
-          Download handover
-        </Button>
+        reviewing ? (
+          <Button disabled={approve.isPending || Boolean(wrong)} onClick={() => approve.mutate()}>
+            {approve.isPending ? (
+              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+            ) : (
+              <CheckCircle2 aria-hidden="true" className="h-4 w-4" />
+            )}
+            Approve handover
+          </Button>
+        ) : (
+          <span title={sheet && !sheet.canDownload ? downloadHint : undefined}>
+            <Button
+              disabled={!sheet?.canDownload}
+              onClick={() => sheet && printShiftHandover(sheet)}
+            >
+              <Download aria-hidden="true" className="h-4 w-4" />
+              Download handover
+            </Button>
+          </span>
+        )
       }
-      onClose={onClose}
+      onClose={() => {
+        setTyped({});
+        onClose();
+      }}
       open={Boolean(id)}
-      title={sheet ? `Shift handover - #${sheet.shiftNumber}` : 'Shift handover'}
+      title={
+        sheet
+          ? `${reviewing ? 'Review handover' : 'Shift handover'} - #${sheet.shiftNumber}`
+          : 'Shift handover'
+      }
     >
       {sheet ? (
         <div className="space-y-5">
-          <div className="overflow-x-auto">
-            <table className={cn(tableStyles.table, 'min-w-[640px] border border-ds-border')}>
-              <tbody>
-                <tr className="bg-ds-subtle font-semibold text-ds-text">
-                  <td className={tableStyles.td}>{sheet.restaurantName}</td>
-                  <td className={tableStyles.td} colSpan={2}>
-                    #{sheet.shiftNumber}
-                  </td>
-                  <td className={tableStyles.td} colSpan={2}>
-                    {dayOnly.format(new Date(sheet.openedAt))}
-                  </td>
-                  <td className={tableStyles.td} colSpan={3}>
-                    {sheet.operatorName ?? '-'}
-                  </td>
-                </tr>
-              </tbody>
-              <thead className={tableStyles.head}>
-                <tr>
-                  <th className={tableStyles.th}>Item name</th>
-                  {handoverColumns.map(([label]) => (
-                    <th className={cn(tableStyles.th, 'text-right')} key={label}>
-                      {label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {sheet.rows.length === 0 ? (
-                  <tr>
-                    <td className={cn(tableStyles.td, 'text-ds-muted')} colSpan={8}>
-                      No stock moved in this shift.
-                    </td>
-                  </tr>
-                ) : (
-                  sheet.rows.map((row) => (
-                    <tr className={tableStyles.row} key={row.itemId}>
-                      <td className={cn(tableStyles.td, tableStyles.title)}>{row.itemName}</td>
-                      {handoverColumns.map(([label, value]) => (
-                        <td
-                          className={cn(tableStyles.td, tableStyles.num, 'text-right')}
-                          key={label}
-                        >
-                          {qty(value(row))}
-                        </td>
-                      ))}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+          <HandoverTable
+            lastColumn={sheet.reviewNeeded ? 'Return' : 'Transfer'}
+            onWastage={
+              reviewing
+                ? (itemId, value) => setTyped((current) => ({ ...current, [itemId]: value }))
+                : undefined
+            }
+            sheet={sheet}
+            typed={typed}
+          />
+          {reviewing && wrongRow ? (
+            <p className="text-[13px] font-medium text-ds-status-bad-fg" role="alert">
+              {`Wastage of ${wrongRow.itemName} must be from ${wrongRow.wastage} to ${Number((wrongRow.wastage + wrongRow.left).toFixed(3))}.`}
+            </p>
+          ) : null}
+          {reviewing ? (
+            <p className="text-[13px] text-ds-muted">
+              Approving writes the wastage off and returns the rest to the kitchen.
+            </p>
+          ) : null}
           <div className="flex justify-between gap-4 text-[13px]">
             <div>
               <p className="text-ds-muted">Reviewed at</p>
@@ -207,10 +235,11 @@ function SessionsPanel({ id, onClose }: Readonly<{ id: string | null; onClose: (
 
 /**
  * Restaurant → Counter shifts, as the user's old app (2026-12-17): every shift by its number, whether
- * its operator reviewed the handover (they do as they end it), its login sessions, and its handover
- * sheet to view or download.
+ * its handover is reviewed, its login sessions, and its handover sheet to view, review (one closed
+ * for the day) or, once the day is reviewed, download.
  */
 export function CounterShiftsPageClient() {
+  const { hasPermission } = useAuth();
   const { scopedHospitalId } = useLocationContext();
   const [hospitalId, setHospitalId] = useState(scopedHospitalId ?? '');
   const today = indiaDay(new Date());
@@ -389,10 +418,16 @@ export function CounterShiftsPageClient() {
                   </Button>
                   {shift.closedAt ? (
                     <>
-                      <Button onClick={() => setViewing(shift.id)} size="sm" variant="outline">
-                        View handover
-                      </Button>
-                      <DownloadButton id={shift.id} />
+                      {isWaiting(shift) && hasPermission('POS_DAY_CLOSE') ? (
+                        <Button onClick={() => setViewing(shift.id)} size="sm">
+                          Review handover
+                        </Button>
+                      ) : (
+                        <Button onClick={() => setViewing(shift.id)} size="sm" variant="outline">
+                          View handover
+                        </Button>
+                      )}
+                      <DownloadButton enabled={shift.canDownload} id={shift.id} />
                     </>
                   ) : null}
                 </span>
@@ -429,7 +464,7 @@ export function CounterShiftsPageClient() {
 }
 
 /** Downloads a shift's handover sheet straight from the list (fetched on the click). */
-function DownloadButton({ id }: Readonly<{ id: string }>) {
+function DownloadButton({ enabled, id }: Readonly<{ enabled: boolean; id: string }>) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -449,8 +484,10 @@ function DownloadButton({ id }: Readonly<{ id: string }>) {
   };
 
   return (
-    <Button disabled={busy} onClick={() => void download()} size="sm">
-      Download handover
-    </Button>
+    <span title={enabled ? undefined : downloadHint}>
+      <Button disabled={busy || !enabled} onClick={() => void download()} size="sm">
+        Download handover
+      </Button>
+    </span>
   );
 }

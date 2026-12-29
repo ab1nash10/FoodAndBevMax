@@ -43,7 +43,7 @@ type OrganizationApi = typeof ApiModule.organizationApi;
 const organizationApi = vi.hoisted(() => ({
   getDashboardNavCounts: vi.fn<OrganizationApi['getDashboardNavCounts']>(),
   endPosShift: vi.fn<OrganizationApi['endPosShift']>(),
-  getMyPosShift: vi.fn<OrganizationApi['getMyPosShift']>(),
+  listMyPosShifts: vi.fn<OrganizationApi['listMyPosShifts']>(),
   listPosCounters: vi.fn<OrganizationApi['listPosCounters']>(),
 }));
 type UserApi = typeof ApiModule.userApi;
@@ -86,7 +86,7 @@ beforeEach(() => {
   organizationApi.getDashboardNavCounts.mockReturnValue(
     reply({ grns: 3, productions: 0, transfers: 0 }),
   );
-  organizationApi.getMyPosShift.mockReturnValue(reply(null));
+  organizationApi.listMyPosShifts.mockReturnValue(reply([]));
   window.localStorage.removeItem('aahar.pos.tillKey');
   window.localStorage.removeItem('aahar.pos.counter');
 });
@@ -292,7 +292,7 @@ describe('the portal shell', () => {
   it('logs out from the button on the POS home bar, asking about an open shift first', async () => {
     at('/pos');
     signedIn(['POS_ORDER_CREATE'], ['POS Operator']);
-    organizationApi.getMyPosShift.mockReturnValue(reply(openShift));
+    organizationApi.listMyPosShifts.mockReturnValue(reply([openShift]));
     const { user } = renderShell();
 
     await user.click(screen.getByRole('button', { name: 'Log out' }));
@@ -317,54 +317,68 @@ describe('the portal shell', () => {
 
   // The user, 2026-12-24: no log out until their shift is ended or closed for the day.
   it('offers no way out that leaves the user’s own shift open', async () => {
-    organizationApi.getMyPosShift.mockReturnValue(reply(openShift));
+    organizationApi.listMyPosShifts.mockReturnValue(reply([openShift]));
     organizationApi.endPosShift.mockReturnValue(reply({} as never));
     window.localStorage.setItem('aahar.pos.tillKey', 'till_k');
     const { dialog, user } = await askToLogOut();
 
     expect(dialog.queryByRole('button', { name: /leave the shift open/ })).not.toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'End current shift' }));
+    await user.click(dialog.getByRole('button', { name: 'End current shift and handover' }));
     expect(logout).not.toHaveBeenCalled();
-    await user.type(dialog.getByLabelText('Cash counted in the till'), '500');
     await user.click(dialog.getByRole('button', { name: 'OK' }));
 
     await waitFor(() => expect(logout).toHaveBeenCalled());
     expect(organizationApi.endPosShift).toHaveBeenCalledWith(
       'shift-1',
-      { countedCash: 500, handover: false },
+      { handover: true },
       'till_k',
     );
   });
 
   it('stays signed in when the shift could not be ended', async () => {
-    organizationApi.getMyPosShift.mockReturnValue(reply(openShift));
+    organizationApi.listMyPosShifts.mockReturnValue(reply([openShift]));
     organizationApi.endPosShift.mockRejectedValue(new Error('Failed to fetch'));
     const { dialog, user } = await askToLogOut();
 
-    await user.click(dialog.getByRole('button', { name: 'End current shift' }));
-    await user.type(dialog.getByLabelText('Cash counted in the till'), '0');
+    await user.click(dialog.getByRole('button', { name: 'End current shift and handover' }));
     await user.click(dialog.getByRole('button', { name: 'OK' }));
 
     expect(await screen.findByText('Shift was not ended')).toBeInTheDocument();
     expect(logout).not.toHaveBeenCalled();
   });
 
-  it('closes the shift with the cash counted, hands over and logs out', async () => {
-    organizationApi.getMyPosShift.mockReturnValue(reply(openShift));
+  // The user, 2026-12-29: one plain question each, no cash count and no stock sheet.
+  it('asks only whether they are sure', async () => {
+    organizationApi.listMyPosShifts.mockReturnValue(reply([openShift]));
+    const { dialog, user } = await askToLogOut();
+
+    await user.click(dialog.getByRole('button', { name: 'End current shift and handover' }));
+    expect(
+      dialog.getByText('Are you sure you want to log out from this session?'),
+    ).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    await user.click(dialog.getByRole('button', { name: 'Close shift for the day' }));
+    expect(
+      dialog.getByText('Are you sure you want to close the shift for the day?'),
+    ).toBeInTheDocument();
+    expect(dialog.queryByRole('table')).not.toBeInTheDocument();
+    expect(dialog.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('closes the shift for the day without asking for a cash count, and logs out', async () => {
+    organizationApi.listMyPosShifts.mockReturnValue(reply([openShift]));
     organizationApi.endPosShift.mockReturnValue(reply({} as never));
     window.localStorage.setItem('aahar.pos.tillKey', 'till_k');
     const { dialog, user } = await askToLogOut();
 
-    await user.click(dialog.getByRole('button', { name: 'Close counter & handover' }));
-    expect(dialog.getByRole('button', { name: 'OK' })).toBeDisabled();
-    await user.type(dialog.getByLabelText('Cash counted in the till'), '750');
+    await user.click(dialog.getByRole('button', { name: 'Close shift for the day' }));
     await user.click(dialog.getByRole('button', { name: 'OK' }));
 
     await waitFor(() => expect(logout).toHaveBeenCalled());
     // With the till's key: the tiles' screen and the pages outside the POS send none by themselves.
     expect(organizationApi.endPosShift).toHaveBeenCalledWith(
       'shift-1',
-      { countedCash: 750, handover: true },
+      { handover: false },
       'till_k',
     );
   });
@@ -392,14 +406,13 @@ describe('the portal shell', () => {
 
     expect(organizationApi.listPosCounters).toHaveBeenCalledWith('till_k');
     expect(dialog.getByText('The open shift at First is Kalinga’s.')).toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'Close counter & handover' }));
-    await user.type(dialog.getByLabelText('Cash counted in the till'), '0');
+    await user.click(dialog.getByRole('button', { name: 'Close shift for the day' }));
     await user.click(dialog.getByRole('button', { name: 'OK' }));
 
     await waitFor(() =>
       expect(organizationApi.endPosShift).toHaveBeenCalledWith(
         'shift-2',
-        { countedCash: 0, handover: true },
+        { handover: false },
         'till_k',
       ),
     );
@@ -431,11 +444,11 @@ describe('the portal shell', () => {
   });
 
   it('sends a user whose shift no till can end to an admin, not out with it open', async () => {
-    organizationApi.getMyPosShift.mockReturnValue(reply({ ...openShift, hasTill: false }));
+    organizationApi.listMyPosShifts.mockReturnValue(reply([{ ...openShift, hasTill: false }]));
     const { dialog } = await askToLogOut();
 
-    expect(dialog.getByRole('button', { name: 'End current shift' })).toBeDisabled();
-    expect(dialog.getByRole('button', { name: 'Close counter & handover' })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'End current shift and handover' })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Close shift for the day' })).toBeDisabled();
     expect(
       dialog.getByText(/Ask an admin to end it under POS & payment machines/),
     ).toBeInTheDocument();
@@ -443,19 +456,55 @@ describe('the portal shell', () => {
     expect(logout).not.toHaveBeenCalled();
   });
 
-  it('Cancel goes back to the choices', async () => {
-    organizationApi.getMyPosShift.mockReturnValue(reply(openShift));
+  // The user, 2026-12-29: one operator with shifts at several restaurants of their till.
+  it('asks which restaurant’s shift to end, and logs out after the last', async () => {
+    organizationApi.listMyPosShifts.mockReturnValue(
+      reply([openShift, { ...openShift, id: 'shift-2', restaurantName: 'First' }]),
+    );
+    organizationApi.endPosShift.mockReturnValue(reply({} as never));
+    window.localStorage.setItem('aahar.pos.tillKey', 'till_k');
     const { dialog, user } = await askToLogOut();
 
-    await user.click(dialog.getByRole('button', { name: 'End current shift' }));
+    expect(dialog.getByText(/shifts open at 2 restaurants/)).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Close shift for the day at First' }));
+    expect(
+      dialog.getByText('Are you sure you want to close the shift at First for the day?'),
+    ).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'OK' }));
+    expect(organizationApi.endPosShift).toHaveBeenLastCalledWith(
+      'shift-2',
+      { handover: false },
+      'till_k',
+    );
+
+    // Cafe Max's is still open: still signed in, asked about that one alone.
+    expect(await dialog.findByText(/Your shift at Cafe Max is still open/)).toBeInTheDocument();
+    expect(logout).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: 'End current shift and handover' }));
+    await user.click(dialog.getByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(logout).toHaveBeenCalled());
+    expect(organizationApi.endPosShift).toHaveBeenLastCalledWith(
+      'shift-1',
+      { handover: true },
+      'till_k',
+    );
+  });
+
+  it('Cancel goes back to the choices', async () => {
+    organizationApi.listMyPosShifts.mockReturnValue(reply([openShift]));
+    const { dialog, user } = await askToLogOut();
+
+    await user.click(dialog.getByRole('button', { name: 'End current shift and handover' }));
     await user.click(dialog.getByRole('button', { name: 'Cancel' }));
 
-    expect(dialog.getByRole('button', { name: 'End current shift' })).toBeInTheDocument();
+    expect(
+      dialog.getByRole('button', { name: 'End current shift and handover' }),
+    ).toBeInTheDocument();
     expect(logout).not.toHaveBeenCalled();
   });
 
   it('logs out even when the shift check fails', async () => {
-    organizationApi.getMyPosShift.mockRejectedValue(new Error('Failed to fetch'));
+    organizationApi.listMyPosShifts.mockRejectedValue(new Error('Failed to fetch'));
     const { user } = renderShell();
 
     await user.click(screen.getAllByRole('menuitem', { name: 'Log out' })[0]!);

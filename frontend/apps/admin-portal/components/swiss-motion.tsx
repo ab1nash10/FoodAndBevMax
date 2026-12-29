@@ -19,7 +19,7 @@ export interface IndicatorBox {
 
 /**
  * Measures the chosen item of a row (found by `selector`, e.g. '[aria-selected="true"]') each
- * time `chosen` changes or the row resizes.
+ * time `chosen` changes, or the row or one of its items resizes.
  */
 export function useSlidingIndicator<T extends HTMLElement>(selector: string, chosen: unknown) {
   const rowRef = useRef<T>(null);
@@ -53,7 +53,13 @@ export function useSlidingIndicator<T extends HTMLElement>(selector: string, cho
     const row = rowRef.current;
     const observer = new ResizeObserver(() => moveTo());
 
-    if (row) observer.observe(row);
+    if (row) {
+      observer.observe(row);
+      // An item before the chosen one may grow (a count arriving) and push it along.
+      for (const item of row.querySelectorAll(':scope > :not([aria-hidden])')) {
+        observer.observe(item);
+      }
+    }
     // Web fonts change the items' widths once they load.
     void document.fonts?.ready.then(() => moveTo());
 

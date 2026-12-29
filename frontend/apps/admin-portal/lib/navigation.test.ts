@@ -96,7 +96,6 @@ test('stock work is split by kind of location: Store, Kitchen, Restaurant (the u
   expect(group('Kitchen')).toEqual(['/inventory/stock', '/inventory/distribute']);
   expect(group('Restaurant')).toEqual([
     '/inventory/restaurant-stock',
-    '/inventory/returns/new',
     '/inventory/counter-stock',
     '/inventory/counter-shifts',
   ]);
@@ -286,7 +285,7 @@ describe('the seeded roles', () => {
         'ERP GRNs',
         'Store stock',
         'Stock distribute',
-        'Count returns',
+        'Return from store',
       ]),
     );
     expect(store).not.toContain('Orders & reports');
@@ -306,16 +305,17 @@ describe('the seeded roles', () => {
   });
 });
 
-test('a restaurant returns stock to the store, and the store team counts it in', () => {
-  expect(findPage('/inventory/returns/new')?.label).toBe('Return to store');
-  expect(canOpenPath('/inventory/returns/new', holding('RESTAURANT_TRANSFER_SEND'))).toBe(true);
-  expect(canOpenPath('/inventory/returns/new', holding('TRANSFER_CREATE'))).toBe(true);
-  expect(canOpenPath('/inventory/returns/new', holding('RESTAURANT_STOCK_VIEW'))).toBe(false);
-  expect(findPage('/inventory/returns')?.label).toBe('Count returns');
+test('a till returns stock to the store, and the store team reviews it', () => {
+  // From the till only (the user, 2026-12-29): the Restaurant module's own screen is gone.
+  expect(
+    navigationGroups
+      .flatMap((group) => group.items)
+      .filter((page) => page.label === 'Return to store')
+      .map((page) => page.href),
+  ).toEqual(['/pos/return']);
+  expect(findPage('/inventory/returns')?.label).toBe('Return from store');
   expect(canOpenPath('/inventory/returns', holding('GRN_POST'))).toBe(true);
   expect(canOpenPath('/inventory/returns', holding('TRANSFER_VIEW'))).toBe(false);
-  // Counting one in opens the acknowledge page, with GRN_POST alone.
-  expect(canOpenPath('/inventory/transfers/t1/acknowledge', holding('GRN_POST'))).toBe(true);
 });
 
 test('Logs lists the ERP GRN log (the ERP GRNs page) for whoever may view GRNs', () => {
@@ -349,9 +349,10 @@ test('a POS Operator sees the POS screens and no other module (the user, 2026-12
   expect(getPermittedPages(operator).filter((page) => !page.href.startsWith('/pos'))).toEqual([]);
   expect(canOpenPath('/pos/billing', operator)).toBe(true);
   expect(canOpenPath('/pos/receive', operator)).toBe(true);
+  expect(canOpenPath('/pos/return', operator)).toBe(true);
   expect(canOpenPath('/dashboard', operator)).toBe(false);
   expect(canOpenPath('/masters/items', operator)).toBe(false);
-  expect(canOpenPath('/inventory/returns/new', operator)).toBe(false);
+  expect(canOpenPath('/inventory/returns', operator)).toBe(false);
   expect(homeHref(operator, '/dashboard')).toBe('/pos/billing');
   // A supervisor who also bills keeps their own modules.
   const both = holding('role:POS Operator', 'role:Store Supervisor', 'STOCK_VIEW', 'ITEM_VIEW');

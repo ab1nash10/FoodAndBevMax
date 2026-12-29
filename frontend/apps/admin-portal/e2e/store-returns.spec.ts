@@ -19,10 +19,9 @@ async function held(request: APIRequestContext, type: string, id: string, batch:
   return rows.reduce((total, row) => total + Number(row.availableQty), 0);
 }
 
-// A restaurant sends a batch back on Return to store; the store counts it on Count returns and
-// finds one short, so the counted stock goes into the store and the missing one back to the
-// restaurant.
-test('a restaurant returns stock to the store and the store counts it in', async ({
+// A batch is sent back to the store (POS → Return to store does it on a till); the store reviews it on Return from store:
+// one of the 3 is wastage, so the other 2 go into its stock.
+test('a restaurant returns stock to the store and the store reviews it', async ({
   page,
   request,
 }) => {
@@ -80,21 +79,24 @@ test('a restaurant returns stock to the store and the store counts it in', async
   });
   expect(await held(request, 'RESTAURANT', restaurant.id, batch)).toBe(3);
 
-  // Return to store: no more than the restaurant holds, then all 3 go back.
+  // All 3 go back to the store.
   await page.addInitScript(
     (id) => window.localStorage.setItem('aahar.location-context', id),
     hospital.id,
   );
-  await page.goto(`inventory/returns/new?restaurant=${restaurant.id}`);
-  const qty = page.getByLabel(`Return quantity of ${mapped.item.itemName}, batch ${batch}`);
-  await qty.fill('4');
-  await expect(page.getByText(/^Only 3 of this batch at /)).toBeVisible();
-  await qty.fill('3');
-  await page.getByRole('button', { name: /^Return to / }).click();
-  await expect(page.getByText('Returned to the store')).toBeVisible();
+  const back = await api<Transfer>(request, 'POST', '/transfers', {
+    destinationId: store.id,
+    destinationType: 'STORE',
+    hospitalId: hospital.id,
+    items: [{ batchNumber: batch, expiryDate, itemId: mapped.itemId, sentQty: 3 }],
+    sourceId: restaurant.id,
+    sourceType: 'RESTAURANT',
+    transferDate: new Date().toISOString(),
+  });
+  await api(request, 'PATCH', `/transfers/${back.id}/dispatch`);
   expect(await held(request, 'RESTAURANT', restaurant.id, batch)).toBe(0);
 
-  // Count returns: the store counts 2 of the 3.
+  // Return from store: 1 of the 3 is written off.
   const returns = await list<Transfer>(
     request,
     `/transfers?destinationType=STORE&status=PENDING_ACKNOWLEDGEMENT&hospitalId=${hospital.id}&limit=100`,
@@ -103,13 +105,11 @@ test('a restaurant returns stock to the store and the store counts it in', async
     transfer.lines.some((line) => line.batchNumber === batch),
   )!;
   await page.goto('inventory/returns');
-  await page.getByRole('link', { name: `Count ${sentBack.transferNumber}` }).click();
-  await page.getByLabel(`actual count of ${mapped.item.itemName}`, { exact: true }).fill('2');
-  await page
-    .getByLabel(`Why ${mapped.item.itemName} is missing`)
-    .selectOption('Short in the return');
-  await page.getByRole('button', { name: /^Confirm/ }).click();
+  await page.getByRole('button', { name: `Review return ${sentBack.transferNumber}` }).click();
+  await page.getByLabel(`Wastage of ${mapped.item.itemName}, batch ${batch}`).fill('1');
+  await page.getByRole('button', { name: 'Approve return' }).click();
+  await expect(page.getByRole('button', { name: 'Download return' })).toBeEnabled();
 
-  await expect.poll(() => held(request, 'STORE', store.id, batch)).toBe(2);
-  expect(await held(request, 'RESTAURANT', restaurant.id, batch)).toBe(1);
+  expect(await held(request, 'STORE', store.id, batch)).toBe(2);
+  expect(await held(request, 'RESTAURANT', restaurant.id, batch)).toBe(0);
 });

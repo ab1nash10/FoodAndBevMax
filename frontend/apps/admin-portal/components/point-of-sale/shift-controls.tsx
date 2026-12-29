@@ -69,12 +69,14 @@ function HandoverCard({ shift }: Readonly<{ shift: PosShift }>) {
         Handed over by {shift.openedByName ?? 'the last cashier'} at {timeOf(shift.closedAt)}
       </p>
       <dl className="mt-2 grid grid-cols-2 gap-2 text-sm">
-        <div>
-          <dt className="text-ds-muted">Cash handed over</dt>
-          <dd className="font-semibold tabular-nums text-ds-text">
-            {formatMoney(shift.countedCash)}
-          </dd>
-        </div>
+        {shift.countedCash === null ? null : (
+          <div>
+            <dt className="text-ds-muted">Cash handed over</dt>
+            <dd className="font-semibold tabular-nums text-ds-text">
+              {formatMoney(shift.countedCash)}
+            </dd>
+          </div>
+        )}
         <div>
           <dt className="text-ds-muted">Stock passed on</dt>
           <dd className="font-semibold text-ds-text">
@@ -104,8 +106,9 @@ function HandoverCard({ shift }: Readonly<{ shift: PosShift }>) {
  * Shown on the till while no shift is open at the counter: billing needs one. It opens with the
  * cash in the till, taking on a handover when the last cashier passed theirs on.
  *
- * With `autoOpen` (the till) it opens by itself with ₹0 (the user, 2026-12-23),
- * except where there is something to see first: a handover, a shift open elsewhere, a closed day.
+ * With `autoOpen` (the till) it opens by itself: whoever signs in bills at once (the user,
+ * 2026-12-23), after a handover and on a closed day too (2026-12-29). It starts with the cash the
+ * handover leaves, else ₹0. Only a shift the cashier still has open elsewhere stops it.
  */
 export function ShiftStartPanel({
   autoOpen = false,
@@ -115,10 +118,9 @@ export function ShiftStartPanel({
   const { showToast } = useToast();
   const refresh = useRefreshShift();
   const { dayClosed, elsewhere, handover } = counter.shift;
+  // Not counted on log out (the user, 2026-12-29): what its bills say should be in the till.
   const [cash, setCash] = useState(() =>
-    handover?.countedCash !== null && handover?.countedCash !== undefined
-      ? String(handover.countedCash)
-      : '',
+    String(handover?.countedCash ?? handover?.expectedCash ?? ''),
   );
   const openingCash = cashValue(cash);
   const openMutation = useMutation({
@@ -134,17 +136,22 @@ export function ShiftStartPanel({
     },
     onSuccess() {
       refresh();
-      showToast({ title: 'Shift opened. You can bill now.', variant: 'success' });
+      showToast({
+        description: dayClosed
+          ? 'Today is closed at this counter, so bills from this shift go on tomorrow.'
+          : undefined,
+        title: 'Shift opened. You can bill now.',
+        variant: 'success',
+      });
     },
   });
-  const opensItself =
-    autoOpen && hasPermission('POS_SHIFT_MANAGE') && !handover && !elsewhere && !dayClosed;
+  const opensItself = autoOpen && hasPermission('POS_SHIFT_MANAGE') && !elsewhere;
   const tried = useRef(false);
   useEffect(() => {
     if (!opensItself || tried.current) return;
     tried.current = true;
-    openMutation.mutate(0);
-  }, [openMutation, opensItself]);
+    openMutation.mutate(openingCash ?? 0);
+  }, [openMutation, openingCash, opensItself]);
 
   // Refused: the form below, to see why and try again.
   if (opensItself && !openMutation.isError) {

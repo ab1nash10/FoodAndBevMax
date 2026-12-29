@@ -7,7 +7,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   LogOutShiftDialog,
-  shiftToEnd,
+  shiftsToEnd,
   type LogOutShift,
 } from '@/components/admin-shell/log-out-shift-dialog';
 import { MobileTabBar } from '@/components/admin-shell/mobile-tab-bar';
@@ -107,8 +107,8 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
   const onPending = useCallback((change: 1 | -1) => setPendingLinks((n) => n + change), []);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isPreferencesOpen, setIsPreferencesOpen] = useState(false);
-  // The user's open POS shift, found on Log out: they must end or hand it over first.
-  const [openShift, setOpenShift] = useState<LogOutShift | null>(null);
+  // The user's open POS shifts, found on Log out: they must end or hand each over first.
+  const [openShifts, setOpenShifts] = useState<LogOutShift[]>([]);
   // Where a swipe on the phone menu began; a swipe left of 60px closes it.
   const swipeStartX = useRef<number | null>(null);
 
@@ -171,14 +171,14 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
   const roleLabel = roles[0] ?? 'Active user';
   const openPalette = openCommandPalette;
   const logOutNow = () => {
-    setOpenShift(null);
+    setOpenShifts([]);
     void logout().then(() => router.replace('/auth/login'));
   };
   // Asked only now, on Log out, so no page load waits on it. A failed check never keeps anyone
   // signed in.
   const askLogOut = () => {
-    void shiftToEnd(hasPermission('POS_DAY_CLOSE')).then(
-      (shift) => (shift ? setOpenShift(shift) : logOutNow()),
+    void shiftsToEnd(hasPermission('POS_DAY_CLOSE')).then(
+      (shifts) => (shifts.length ? setOpenShifts(shifts) : logOutNow()),
       logOutNow,
     );
   };
@@ -397,9 +397,13 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
       <CommandPalette pages={palettePages} />
       {isPreferencesOpen ? <PreferencesDialog onClose={() => setIsPreferencesOpen(false)} /> : null}
       <LogOutShiftDialog
-        onClose={() => setOpenShift(null)}
-        onLogOut={logOutNow}
-        shift={openShift}
+        onClose={() => setOpenShifts([])}
+        onEnded={(ended) => {
+          const left = openShifts.filter((shift) => shift.id !== ended.id);
+          if (left.length) setOpenShifts(left);
+          else logOutNow();
+        }}
+        shifts={openShifts}
       />
     </div>
   );

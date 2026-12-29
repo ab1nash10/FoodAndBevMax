@@ -3,8 +3,7 @@
 import type { PosDaySummary, PosShift } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Loader2, LockKeyhole, PackageMinus } from 'lucide-react';
-import Link from 'next/link';
+import { Loader2, LockKeyhole } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { useConfirm } from '@/components/confirm-provider';
 import { DataTable } from '@/components/data-table';
@@ -12,7 +11,6 @@ import { tableStyles } from '@/components/design-system';
 import { useToast } from '@/components/toast-provider';
 import { Panel } from '@/components/ui';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
-import { canOpenPath } from '@/lib/navigation';
 import { queryKeys } from '@/lib/query-keys';
 import { cn } from '@/lib/utils';
 import { cashDifference, timeOf } from './shift-controls';
@@ -60,15 +58,6 @@ export function DayShiftsPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-divider px-4 py-3">
         <h2 className="text-sm font-semibold text-ds-text">Shifts</h2>
         <div className="flex flex-wrap items-center gap-2">
-          {/* Day end: the restaurant may send its MRP stock back to the store. */}
-          {canOpenPath('/inventory/returns/new', hasPermission) ? (
-            <Button asChild size="sm" variant="outline">
-              <Link href={`/inventory/returns/new?restaurant=${summary.counter.restaurantId}`}>
-                <PackageMinus className="h-4 w-4" />
-                Return stock to store
-              </Link>
-            </Button>
-          ) : null}
           {summary.dayClose ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-ds-subtle px-3 py-1 text-xs font-semibold text-ds-text-2">
               <LockKeyhole className="h-3.5 w-3.5" />

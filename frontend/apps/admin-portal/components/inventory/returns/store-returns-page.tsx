@@ -1,136 +1,214 @@
 'use client';
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import Link from 'next/link';
 import type { Transfer } from '@aahar/api-client';
-import { DataTable } from '@/components/data-table';
-import { AppPageHeader, tableStyles, TypeTag } from '@/components/design-system';
+import { Button } from '@aahar/ui';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, XCircle } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
-import { useLocationContext } from '@/components/location-context';
-import { Panel } from '@/components/ui';
+import { DataTable } from '@/components/data-table';
+import { AppPageHeader, ListPager, tableStyles } from '@/components/design-system';
 import { QueryState } from '@/components/inventory/shared/components';
-import { formatQuantity, formatWhen } from '@/components/inventory/shared/utils';
+import { formatQuantity, plural } from '@/components/inventory/shared/utils';
 import { useLocationNames } from '@/components/inventory/use-locations';
+import { ListToolbar, RefreshButton } from '@/components/list-toolbar';
+import { useLocationContext } from '@/components/location-context';
+import { formatDateTime } from '@/components/point-of-sale/shared';
+import { Panel } from '@/components/ui';
+import { FilterSearch, SegmentedControl } from '@/components/ui-controls';
 import { organizationApi } from '@/lib/api';
 import { prefetchOnIntent, transferDetailQuery } from '@/lib/detail-queries';
+import { useListLimit } from '@/lib/list-limit';
 import { queryKeys } from '@/lib/query-keys';
+import { useUrlNumberParam, useUrlParam, useUrlSearchParam } from '@/lib/use-url-state';
 import { cn } from '@/lib/utils';
+import { ReturnSheet } from './return-sheet';
+
+type ReturnsView = 'ACKNOWLEDGED' | 'PENDING_ACKNOWLEDGEMENT';
 
 const sentTotal = (transfer: Transfer) =>
   transfer.lines.reduce((total, line) => total + line.sentQty, 0);
 
 /**
- * Stock restaurants sent back to the store, oldest first, until the store team counts each in
- * (the transfer acknowledgement screen, as a return count against an actual count).
+ * Store → Return from store (the user, 2026-12-29, was Count returns): the MRP stock tills sent
+ * back, each reviewed on a sheet like Counter shifts'.
  */
 export function StoreReturnsPageClient() {
   const { scopedHospitalId } = useLocationContext();
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
   const locationName = useLocationNames(hasPermission);
-  // ponytail: first 100 only; page it if a location ever has more waiting.
+  const [view, setView] = useUrlParam<ReturnsView>('view', 'PENDING_ACKNOWLEDGEMENT', [
+    'ACKNOWLEDGED',
+    'PENDING_ACKNOWLEDGEMENT',
+  ]);
+  // The dashboard's queue links straight to one return.
+  const [openId, setOpenId] = useUrlParam('id');
+  const [searchInput, setSearch, search] = useUrlSearchParam('q');
+  const [page, setPage] = useUrlNumberParam('page');
+  const [limit, setLimit] = useListLimit(setPage, 25);
+  const isWaiting = view === 'PENDING_ACKNOWLEDGEMENT';
   const returnsQuery = useQuery({
     queryFn: async () =>
       (
         await organizationApi.listTransfers({
           destinationType: 'STORE',
           hospitalId: scopedHospitalId,
-          limit: 100,
+          limit,
+          page,
+          search: search.trim() || undefined,
           sortBy: 'createdAt',
-          sortOrder: 'asc',
-          status: 'PENDING_ACKNOWLEDGEMENT',
+          sortOrder: isWaiting ? 'asc' : 'desc',
+          status: view,
         })
       ).data,
-    queryKey: queryKeys.transfers('store-returns', scopedHospitalId ?? 'all'),
+    queryKey: queryKeys.transfers(
+      'store-returns',
+      scopedHospitalId ?? 'all',
+      view,
+      search,
+      page,
+      limit,
+    ),
   });
-  const returns = returnsQuery.data?.items ?? [];
+  const meta = returnsQuery.data?.meta ?? { limit, page, total: 0, totalPages: 1 };
 
   return (
     <section className="space-y-4">
+      <ReturnSheet canReview id={openId || null} onClose={() => setOpenId('')} />
       <AppPageHeader
         count={returnsQuery.data?.meta.total}
-        description="Stock restaurants sent back to the store. Count each one in: what is counted goes into the store, anything missing goes back to the restaurant."
-        title="Count returns"
+        description="MRP stock the tills sent back to the store, reviewed here."
+        title="Return from store"
       />
-      <Panel aria-label="Returns waiting to be counted" className="overflow-hidden" role="region">
-        <DataTable
-          className="min-w-[640px]"
+      <Panel aria-label="Returns to the store" className="overflow-hidden" role="region">
+        <ListToolbar>
+          <FilterSearch
+            label="Search returns"
+            onChange={(value) => {
+              setSearch(value);
+              setPage(1);
+            }}
+            placeholder="Return number or item"
+            value={searchInput}
+          />
+          <SegmentedControl<ReturnsView>
+            className="flex-none! sm:w-72"
+            label="Show"
+            onChange={(value) => {
+              setView(value);
+              setPage(1);
+            }}
+            options={[
+              { label: 'To review', value: 'PENDING_ACKNOWLEDGEMENT' },
+              { label: 'Reviewed', value: 'ACKNOWLEDGED' },
+            ]}
+            value={view}
+          />
+          <RefreshButton onClick={() => void returnsQuery.refetch()} />
+        </ListToolbar>
+        <DataTable<Transfer>
+          className="sm:min-w-[900px]"
           columns={[
             {
               cell: (transfer) => (
-                <>
-                  <span className={cn(tableStyles.num, tableStyles.title)}>
-                    {transfer.transferNumber}
-                  </span>
-                  <span className="block text-[12px] text-ds-muted">
-                    Sent {formatWhen(transfer.updatedAt)}
-                  </span>
-                </>
-              ),
-              header: 'Return',
-              key: 'return',
-              sortValue: (transfer) => transfer.updatedAt,
-            },
-            {
-              cell: (transfer) => (
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <TypeTag type={transfer.sourceType} />
-                  <span className="truncate text-ds-text">
-                    {locationName(transfer.sourceType, transfer.sourceId)}
-                  </span>
+                <span className={cn('whitespace-nowrap', tableStyles.num, tableStyles.title)}>
+                  {transfer.transferNumber}
                 </span>
               ),
+              header: 'Return number',
+              key: 'number',
+            },
+            {
+              cell: (transfer) =>
+                transfer.acknowledgedAt ? (
+                  <CheckCircle2
+                    aria-label="Reviewed"
+                    className="h-5 w-5 text-ds-status-ok-fg"
+                    role="img"
+                  />
+                ) : (
+                  <XCircle
+                    aria-label="Not reviewed"
+                    className="h-5 w-5 text-ds-status-bad-fg"
+                    role="img"
+                  />
+                ),
+              className: 'w-24',
+              header: 'Reviewed',
+              key: 'reviewed',
+            },
+            {
+              cell: (transfer) => locationName(transfer.sourceType, transfer.sourceId),
               header: 'From',
               key: 'from',
-              sortValue: (transfer) => locationName(transfer.sourceType, transfer.sourceId),
             },
             {
-              align: 'end',
-              cell: (transfer) => transfer.lines.length,
-              cellClassName: tableStyles.num,
-              header: 'Lines',
-              key: 'lines',
-              sortValue: (transfer) => transfer.lines.length,
-            },
-            {
-              align: 'end',
-              cell: (transfer) => formatQuantity(sentTotal(transfer)),
-              cellClassName: tableStyles.num,
+              cell: (transfer) =>
+                `${plural(transfer.lines.length, 'batch', 'batches')} · ${formatQuantity(sentTotal(transfer))}`,
               header: 'Quantity',
               key: 'quantity',
-              sortValue: sentTotal,
+            },
+            {
+              cell: (transfer) => transfer.createdByName ?? '-',
+              header: 'Sent by',
+              key: 'by',
+            },
+            {
+              cell: (transfer) => formatDateTime(transfer.transferDate),
+              cellClassName: 'whitespace-nowrap',
+              header: 'Sent at',
+              key: 'sent',
+            },
+            {
+              cell: (transfer) =>
+                transfer.acknowledgedAt ? formatDateTime(transfer.acknowledgedAt) : '-',
+              cellClassName: 'whitespace-nowrap',
+              header: 'Reviewed at',
+              key: 'reviewedAt',
             },
             {
               cell: (transfer) => (
-                <Link
-                  aria-label={`Count ${transfer.transferNumber}`}
-                  className="inline-flex h-8 items-center rounded-full bg-ds-primary-soft px-3 text-[12.5px] font-semibold whitespace-nowrap text-ds-link transition-colors duration-150 hover:bg-ds-primary hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary"
-                  href={`/inventory/transfers/${transfer.id}/acknowledge`}
+                <Button
+                  aria-label={`${isWaiting ? 'Review' : 'View'} return ${transfer.transferNumber}`}
+                  onClick={() => setOpenId(transfer.id)}
+                  size="sm"
+                  variant={isWaiting ? 'default' : 'outline'}
                   {...prefetchOnIntent(() =>
                     queryClient.prefetchQuery(transferDetailQuery(transfer.id)),
                   )}
                 >
-                  Count
-                </Link>
+                  {isWaiting ? 'Review return' : 'View return'}
+                </Button>
               ),
-              cellClassName: 'text-right',
-              header: 'Count',
-              hideHeader: true,
-              key: 'count',
+              header: 'Actions',
+              key: 'actions',
             },
           ]}
           placeholder={(colSpan) => (
             <QueryState
               colSpan={colSpan}
               error={returnsQuery.error}
-              hint="A restaurant's return shows here until the store counts it in."
+              hint={
+                isWaiting
+                  ? 'A return sent from a till (POS → Return to store) shows here until it is reviewed.'
+                  : 'Returns the store has reviewed show here.'
+              }
               isError={returnsQuery.isError}
               isLoading={returnsQuery.isLoading}
-              label="returns to count"
+              label={isWaiting ? 'returns to review' : 'reviewed returns'}
             />
           )}
           rowKey={(transfer) => transfer.id}
-          rows={returns}
+          rows={returnsQuery.data?.items ?? []}
+        />
+        <ListPager
+          limit={meta.limit}
+          noun="return"
+          onLimitChange={setLimit}
+          onPageChange={setPage}
+          page={meta.page}
+          total={meta.total}
+          totalPages={meta.totalPages}
         />
       </Panel>
     </section>

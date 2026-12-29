@@ -296,6 +296,13 @@ export const navigationGroups: NavGroup[] = [
         permissions: ['COUNTER_STOCK_RECEIVE'],
       },
       {
+        // The till sends its MRP stock back; the store reviews it (the user, 2026-12-29).
+        href: '/pos/return',
+        icon: PackageMinus,
+        label: 'Return to store',
+        permissions: ['RESTAURANT_TRANSFER_SEND'],
+      },
+      {
         // A steward's own room orders, marked delivered at the bed: the Delivery Operator role's
         // phone screen. By role, not permission: admins hold ORDER_DELIVER too (they hold all).
         href: '/deliveries',
@@ -359,11 +366,12 @@ export const navigationGroups: NavGroup[] = [
         record: 'id',
       },
       {
-        // The store counts a return in, which the API allows to those who post GRNs.
+        // The store reviews a return, which the API allows to those who post GRNs.
         href: '/inventory/returns',
         icon: PackagePlus,
-        label: 'Count returns',
+        label: 'Return from store',
         permissions: ['GRN_POST'],
+        record: 'id',
       },
     ],
     label: 'Store',
@@ -398,13 +406,6 @@ export const navigationGroups: NavGroup[] = [
         icon: Utensils,
         label: 'Restaurant stock',
         permissions: ['RESTAURANT_STOCK_VIEW'],
-      },
-      {
-        // A restaurant sends MRP stock back; the transfer API lets either permission send it.
-        href: '/inventory/returns/new',
-        icon: PackageMinus,
-        label: 'Return to store',
-        permissions: ['RESTAURANT_TRANSFER_SEND', 'TRANSFER_CREATE'],
       },
       {
         // Every counter's stock at the location (the till's POS → Counter stock shows one).
@@ -508,20 +509,6 @@ export const subRoutes: SubRoute[] = [
     parent: '/inventory/transfers',
     pattern: '/inventory/transfers/new',
     permissions: ['TRANSFER_CREATE'],
-  },
-  {
-    label: 'Acknowledge',
-    parent: '/inventory/transfers',
-    pattern: '/inventory/transfers/[id]/acknowledge',
-    // The page reads the transfer like the list does; acknowledging needs TRANSFER_ACKNOWLEDGE
-    // (or RESTAURANT_TRANSFER_RECEIVE for another restaurant's leftovers, GRN_POST for the store
-    // counting a restaurant's return in).
-    permissions: [
-      'TRANSFER_VIEW',
-      'KITCHEN_TRANSFER_VIEW',
-      'RESTAURANT_TRANSFER_RECEIVE',
-      'GRN_POST',
-    ],
   },
   {
     label: 'New location',

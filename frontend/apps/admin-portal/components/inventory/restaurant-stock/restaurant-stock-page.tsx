@@ -7,7 +7,7 @@ import {
 } from '@/components/inventory/discard-stock-dialog';
 import { Button } from '@aahar/ui';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRightLeft, PackageMinus } from 'lucide-react';
+import { ArrowRightLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type {
@@ -31,8 +31,7 @@ import { Panel, Select } from '@/components/ui';
 import { IfCanOpen, RecordLink } from '@/components/record-link';
 import { Chip, levelChip } from '@/components/inventory/stock-levels/parts';
 import { sendFromStoreHref } from '@/components/inventory/transfers/transfer-prefill';
-import { useAuth } from '@/components/auth-provider';
-import { canOpenPath, locationHref, recordHref } from '@/lib/navigation';
+import { locationHref, recordHref } from '@/lib/navigation';
 import { organizationApi } from '@/lib/api';
 import {
   useOnScopeChange,
@@ -87,7 +86,6 @@ function RestaurantSelect({
 export function RestaurantStockPageClient() {
   const [discarding, setDiscarding] = useState<DiscardableBatch | null>(null);
   const { isLoadingLocations, scopedHospitalId } = useLocationContext();
-  const { hasPermission } = useAuth();
   // Phones show three of the seven columns; a row that spans them all has to say so.
   const columns = useIsPhone() ? 3 : 7;
   const [page, setPage] = useUrlNumberParam('page');
@@ -217,18 +215,6 @@ export function RestaurantStockPageClient() {
     <section className="space-y-4">
       <DiscardStockDialog batch={discarding} onClose={() => setDiscarding(null)} />
       <PageHeader
-        action={
-          canOpenPath('/inventory/returns/new', hasPermission) ? (
-            <Button asChild variant="outline">
-              <Link
-                href={`/inventory/returns/new${restaurantFilter ? `?restaurant=${restaurantFilter}` : ''}`}
-              >
-                <PackageMinus aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
-                Return to store
-              </Link>
-            </Button>
-          ) : undefined
-        }
         count={stats?.all}
         subtitle="Current restaurant stock received from acknowledged transfers."
         title="Restaurant stock"

@@ -115,6 +115,26 @@ describe('opening a shift', () => {
     expect(screen.getByRole('button', { name: 'Take over and open shift' })).toBeEnabled();
   });
 
+  // No cash is counted on log out (the user, 2026-12-29).
+  it('takes over an uncounted handover with the cash its bills say is there', () => {
+    renderScreen(
+      <ShiftStartPanel
+        counter={counter({
+          handover: shift({
+            closedAt: '2026-12-29T09:30:00.000Z',
+            countedCash: null,
+            expectedCash: 640,
+            status: 'HANDED_OVER',
+          }),
+        })}
+      />,
+    );
+
+    expect(screen.queryByText('Cash handed over')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Cash in the till')).toHaveValue('640');
+    expect(screen.getByRole('button', { name: 'Take over and open shift' })).toBeEnabled();
+  });
+
   it('will not open while the cashier has a shift open at another counter', () => {
     renderScreen(
       <ShiftStartPanel
@@ -181,22 +201,6 @@ describe("the day's shifts", () => {
     const [, row] = screen.getAllByRole('row');
     expect(row).toHaveTextContent('AshaMorning');
     expect(row).toHaveTextContent('₹500.00₹1,500.00₹1,520.00+₹20.00Closed');
-  });
-
-  it('offers the restaurant’s return to the store at day end', () => {
-    signedIn(['POS_DAY_CLOSE', 'RESTAURANT_TRANSFER_SEND']);
-    renderScreen(
-      <DayShiftsPanel
-        counterId="counter-1"
-        date="2026-11-19"
-        summary={summary({ counter: { restaurantId: 'rest-1' } as PosDaySummary['counter'] })}
-      />,
-    );
-
-    expect(screen.getByRole('link', { name: 'Return stock to store' })).toHaveAttribute(
-      'href',
-      '/inventory/returns/new?restaurant=rest-1',
-    );
   });
 
   it('says when no shift was opened that day', () => {

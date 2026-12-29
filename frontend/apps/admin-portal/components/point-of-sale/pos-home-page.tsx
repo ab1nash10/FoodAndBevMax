@@ -40,6 +40,11 @@ const cards: Record<string, { about: string; glow: string; tint: string }> = {
     glow: 'from-fuchsia-100/80',
     about: 'Accept or reject stock sent here',
   },
+  '/pos/return': {
+    tint: 'bg-orange-50 text-orange-600 ring-orange-200/70',
+    glow: 'from-orange-100/80',
+    about: 'Send MRP items back to the store',
+  },
 };
 const otherCard = {
   about: '',

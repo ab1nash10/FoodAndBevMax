@@ -15,13 +15,20 @@ vi.mock('@/components/location-context', () => import('@/components/inventory/te
 vi.mock('@/lib/inventory-prints', () => ({ printShiftHandover: vi.fn() }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  organizationApi: { getShiftHandover: vi.fn(), listCounterShifts: vi.fn(), listCounters: vi.fn() },
+  organizationApi: {
+    approveShiftHandover: vi.fn(),
+    getShiftHandover: vi.fn(),
+    listCounterShifts: vi.fn(),
+    listCounters: vi.fn(),
+  },
 }));
 
 const api = mockedApi(organizationApi);
 
-// The user's old app (2026-12-17): an open shift, and one ended (so reviewed) by its operator.
+// The user's old app (2026-12-17): an open shift, and one handed over (so reviewed) by its operator.
 const open = {
+  canDownload: false,
+  reviewNeeded: false,
   closedAt: null,
   counterId: 'c-2',
   id: 's-2',
@@ -34,6 +41,8 @@ const open = {
   shiftNumber: 'SHIFT-031126-0485',
 };
 const ended = {
+  canDownload: true,
+  reviewNeeded: false,
   closedAt: '2026-10-26T07:44:00.000Z',
   counterId: 'c-1',
   id: 's-1',
@@ -52,6 +61,7 @@ const handover = {
       closing: 49,
       itemId: 'i-1',
       itemName: 'Samosa',
+      left: 40,
       onlineSale: 0,
       posSale: 1,
       received: 50,
@@ -68,6 +78,18 @@ const handover = {
     },
   ],
 };
+
+// Closed for the day (the user, 2026-12-29): its handover waits for a supervisor.
+const closed = {
+  ...ended,
+  canDownload: false,
+  id: 's-3',
+  reviewNeeded: true,
+  reviewedAt: null,
+  reviewedByName: null,
+  shiftNumber: 'SHIFT-291226-0600',
+};
+const waiting = { ...handover, ...closed };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -134,7 +156,7 @@ describe('counter shifts', () => {
       'Total sale',
       'Closing',
       'Wastage',
-      'Return',
+      'Transfer',
     ]);
     expect(cells(within(sheet).getByText('Samosa').closest('tr')!)).toEqual([
       'Samosa',
@@ -151,6 +173,88 @@ describe('counter shifts', () => {
 
     await user.click(within(sheet).getByRole('button', { name: 'Download handover' }));
     expect(printShiftHandover).toHaveBeenCalledWith(handover);
+  });
+
+  it('reviews a shift closed for the day: wastage edited, approved, then downloaded', async () => {
+    signedIn(['STOCK_VIEW', 'POS_DAY_CLOSE']);
+    api.listCounterShifts.mockReturnValue(reply([closed, ended]));
+    api.getShiftHandover.mockReturnValue(reply(waiting));
+    const approved = {
+      ...waiting,
+      canDownload: true,
+      reviewedAt: '2026-12-29T15:00:00.000Z',
+      reviewedByName: 'Sonal Supervisor',
+      rows: [{ ...waiting.rows[0]!, left: 0, returned: 37, wastage: 12 }],
+    };
+    api.approveShiftHandover.mockImplementation(() => {
+      api.getShiftHandover.mockReturnValue(reply(approved));
+      return reply(approved);
+    });
+    const { user } = renderScreen(<CounterShiftsPageClient />);
+
+    const row = (await screen.findByText('SHIFT-291226-0600')).closest('tr')!;
+    expect(within(row).getByLabelText('Not reviewed')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Download handover' })).toBeDisabled();
+    await user.click(within(row).getByRole('button', { name: 'Review handover' }));
+
+    const sheet = await screen.findByRole('dialog', {
+      name: 'Review handover - #SHIFT-291226-0600',
+    });
+    expect(within(sheet).getByRole('columnheader', { name: 'Return' })).toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: 'Download handover' })).toBeNull();
+    // Only the wastage can be edited, from what was already written off to all that is left.
+    const wastage = within(sheet).getByRole('textbox', { name: 'Wastage of Samosa' });
+    expect(within(sheet).getAllByRole('textbox')).toEqual([wastage]);
+    const approve = within(sheet).getByRole('button', { name: 'Approve handover' });
+    for (const wrong of ['8', '50', 'x', '']) {
+      await user.clear(wastage);
+      if (wrong) await user.type(wastage, wrong);
+      expect(approve).toBeDisabled();
+    }
+    expect(within(sheet).getByRole('alert')).toHaveTextContent(
+      'Wastage of Samosa must be from 9 to 49.',
+    );
+    await user.clear(wastage);
+    await user.type(wastage, '12');
+    // The return follows it: 49 closing less 12.
+    expect(cells(within(sheet).getByText('Samosa').closest('tr')!).at(-1)).toBe('37');
+
+    await user.click(approve);
+    expect(api.approveShiftHandover).toHaveBeenCalledWith('s-3', [{ itemId: 'i-1', wastage: 12 }]);
+    const download = await within(sheet).findByRole('button', { name: 'Download handover' });
+    expect(download).toBeEnabled();
+    expect(within(sheet).queryByRole('textbox')).toBeNull();
+    expect(within(sheet).getByText('Sonal Supervisor')).toBeInTheDocument();
+    await user.click(download);
+    expect(printShiftHandover).toHaveBeenCalledWith(approved);
+  });
+
+  it('only lets others view a handover waiting for its review', async () => {
+    api.listCounterShifts.mockReturnValue(reply([closed]));
+    api.getShiftHandover.mockReturnValue(reply(waiting));
+    const { user } = renderScreen(<CounterShiftsPageClient />);
+
+    const row = (await screen.findByText('SHIFT-291226-0600')).closest('tr')!;
+    expect(within(row).queryByRole('button', { name: 'Review handover' })).toBeNull();
+    await user.click(within(row).getByRole('button', { name: 'View handover' }));
+    const sheet = await screen.findByRole('dialog', {
+      name: 'Shift handover - #SHIFT-291226-0600',
+    });
+    expect(within(sheet).queryByRole('textbox')).toBeNull();
+    expect(within(sheet).getByRole('button', { name: 'Download handover' })).toBeDisabled();
+  });
+
+  it('keeps a handed-over shift’s download off until its day is reviewed', async () => {
+    api.listCounterShifts.mockReturnValue(reply([{ ...ended, canDownload: false }]));
+    renderScreen(<CounterShiftsPageClient />);
+
+    const row = (await screen.findByText('SHIFT-261026-0465')).closest('tr')!;
+    const download = within(row).getByRole('button', { name: 'Download handover' });
+    expect(download).toBeDisabled();
+    expect(download.parentElement).toHaveAttribute(
+      'title',
+      'Available once the day’s handover is reviewed',
+    );
   });
 
   it("shows the operator's sign-in sessions in the shift", async () => {

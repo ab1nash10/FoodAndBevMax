@@ -1,4 +1,4 @@
-import type { ShiftHandover } from '@aahar/api-client';
+import type { ShiftHandover, Transfer } from '@aahar/api-client';
 import { escapeHtml, printHtml } from './print';
 
 /** An A4 sheet, ruled like the old app's memo and handover. */
@@ -73,7 +73,10 @@ const longDateTime = india({
   year: 'numeric',
 });
 
-/** The old app's handover sheet (the user's SHIFT-261026-0465.pdf, 2026-12-17). */
+/**
+ * The old app's handover sheet (the user's SHIFT-261026-0465.pdf, 2026-12-17). The last column is
+ * Return for a shift closed for the day, Transfer for one handed to the next shift (2026-12-29).
+ */
 export function shiftHandoverHtml(report: ShiftHandover): string {
   const columns = [
     'Item Name',
@@ -83,7 +86,7 @@ export function shiftHandoverHtml(report: ShiftHandover): string {
     'Total Sale',
     'Closing',
     'Wastage',
-    'Return',
+    report.reviewNeeded ? 'Return' : 'Transfer',
   ];
   const rows = report.rows
     .map(
@@ -110,12 +113,62 @@ export function shiftHandoverHtml(report: ShiftHandover): string {
 <td colspan="2">${e(report.operatorName)}</td>
 </tr>
 <tr>${columns.map((c) => `<th>${c}</th>`).join('')}</tr>
-${rows || `<tr><td colspan="${columns.length}">No stock moved in this shift.</td></tr>`}</table>
+${rows || `<tr><td colspan="${columns.length}">No ready-made items in this shift.</td></tr>`}</table>
 <div class="sign">
 <div><p>Reviewed At</p><p class="b">${report.reviewedAt ? e(longDateTime.format(new Date(report.reviewedAt))) : 'Not reviewed yet'}</p></div>
 <div style="text-align:right"><p>Reviewed By</p><p class="b">${e(report.reviewedByName)}</p></div>
 </div>`;
 }
+
+/** A reviewed return to the store, on the handover's sheet: its MRP items batch by batch. */
+export function storeReturnHtml(transfer: Transfer): string {
+  const sheet = new Map(transfer.returnSheet?.rows.map((row) => [row.lineId, row]));
+  const columns = [
+    'Item Name',
+    'Received',
+    'POS Sale',
+    'Online Sale',
+    'Total Sale',
+    'Closing',
+    'Sent Back',
+    'Wastage',
+    'To Store',
+  ];
+  const rows = transfer.lines
+    .map((line) => {
+      const row = sheet.get(line.id);
+      const cells = [
+        row?.received ?? 0,
+        row?.posSale ?? 0,
+        row?.onlineSale ?? 0,
+        (row?.posSale ?? 0) + (row?.onlineSale ?? 0),
+        row?.closing ?? 0,
+        line.sentQty,
+        line.wastedQty,
+        line.acceptedQty - line.wastedQty,
+      ];
+      const batch = `Batch ${e(line.batchNumber)}${line.expiryDate ? `, exp ${dayOnly.format(new Date(line.expiryDate))}` : ''}`;
+      return `<tr><td>${e(line.item.itemName)}<br>${batch}</td>${cells.map((value) => `<td>${qty(value)}</td>`).join('')}</tr>`;
+    })
+    .join('');
+
+  return `<h1>RETURN TO STORE</h1>
+<table class="grid"><tr>
+<td>${e(transfer.returnSheet?.restaurantName)}</td>
+<td colspan="3">#${e(transfer.transferNumber)}</td>
+<td colspan="2">${dayOnly.format(new Date(transfer.transferDate))}</td>
+<td colspan="3">${e(transfer.createdByName)}</td>
+</tr>
+<tr>${columns.map((c) => `<th>${c}</th>`).join('')}</tr>
+${rows}</table>
+<div class="sign">
+<div><p>Reviewed At</p><p class="b">${transfer.acknowledgedAt ? e(longDateTime.format(new Date(transfer.acknowledgedAt))) : 'Not reviewed yet'}</p></div>
+<div style="text-align:right"><p>Reviewed By</p><p class="b">${e(transfer.returnSheet?.reviewedByName)}</p></div>
+</div>`;
+}
+
+export const printStoreReturn = (transfer: Transfer) =>
+  printHtml(transfer.transferNumber, storeReturnHtml(transfer), sheetCss);
 
 export const printDistributionMemo = (memo: DistributionMemo) =>
   printHtml(`Distribution memo ${memo.transferNumber}`, distributionMemoHtml(memo), sheetCss);

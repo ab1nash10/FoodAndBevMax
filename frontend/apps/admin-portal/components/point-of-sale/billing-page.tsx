@@ -273,6 +273,12 @@ function SendAgainButton({
  */
 export function BillingPageClient() {
   const { counter, counters, query: countersQuery, setCounterId } = usePosCounter();
+  // Counters whose shift was open on this screen: once ended (logging out, say) it must not open
+  // itself again behind the person leaving.
+  const seenOpen = useRef(new Set<string>());
+  useEffect(() => {
+    if (counter?.shift.open) seenOpen.current.add(counter.id);
+  }, [counter]);
   // Its print switches: what this till prints by itself once a bill is paid.
   const till = usePosTill();
   const { currentUser, hasPermission } = useAuth();
@@ -1137,8 +1143,12 @@ export function BillingPageClient() {
           title="POS"
         />
         {/* Straight to billing: the shift opens by itself at the counter shown (the user,
-            2026-12-24, tills of several counters too). */}
-        <ShiftStartPanel autoOpen counter={counter} key={counter.id} />
+            2026-12-24, tills of several counters too; 2026-12-29, after a handover too). */}
+        <ShiftStartPanel
+          autoOpen={!seenOpen.current.has(counter.id)}
+          counter={counter}
+          key={counter.id}
+        />
       </section>
     );
   }
@@ -1151,7 +1161,7 @@ export function BillingPageClient() {
   const expiredHere = menu.flatMap((item) =>
     (item.batches ?? []).filter((batch) => batch.expired).map((batch) => ({ batch, item })),
   );
-  const returnHref = `/inventory/returns/new?restaurant=${counter.restaurantId}&counter=${counter.id}&expired=1`;
+  const returnHref = '/pos/return?expired=1';
   /** The most of an MRP item the bill may hold: its other lines, and what its last line's batch has. */
   const limitOf = (item: PosMenuItem) => {
     const batch = needsScan(item) ? lastBatchOf(item) : undefined;
@@ -1220,6 +1230,15 @@ export function BillingPageClient() {
           You cannot bill orders here: no kind of order is ticked on your operator record
           {hasPermission('POS_ROOM_ORDER') ? ', and this restaurant takes no room orders' : ''}. An
           admin ticks them on Access, Operators.
+        </p>
+      ) : null}
+      {menuQuery.data?.handoverWaiting ? (
+        <p
+          className="rounded-card border border-ds-border bg-ds-subtle px-4 py-3 text-sm text-ds-text-2"
+          role="note"
+        >
+          Kitchen items can’t be sold yet: the last shift’s handover is waiting for its review. MRP
+          items sell as usual.
         </p>
       ) : null}
       {/* One strip for what shapes the menu: order type, the room, food types and search. */}

@@ -273,20 +273,45 @@ describe('the till before billing', () => {
     expect(api.openPosShift).toHaveBeenCalledWith(expect.stringMatching(/^counter-[12]$/), 0);
   });
 
-  it('asks for the cash in the till where the day is closed, rather than open by itself', async () => {
+  it('takes over a handover by itself, with the cash it left (the user, 2026-12-29)', async () => {
+    const handover = { ...shift, countedCash: null, expectedCash: 640, status: 'HANDED_OVER' };
+    api.listPosCounters.mockImplementation(() =>
+      reply([counter({ shift: { dayClosed: false, handover, open: null } as never })]),
+    );
+    api.openPosShift.mockImplementation(() => reply(shift));
+    renderScreen(<BillingPageClient />);
+
+    await waitFor(() => expect(api.openPosShift).toHaveBeenCalledWith('counter-1', 640));
+    expect(api.openPosShift).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText('Cash in the till')).not.toBeInTheDocument();
+  });
+
+  it('opens by itself on a closed day too, saying the bills go on tomorrow', async () => {
     api.listPosCounters.mockImplementation(() =>
       reply([counter({ shift: { dayClosed: true, handover: null, open: null } })]),
     );
     api.openPosShift.mockImplementation(() => reply(shift));
-    const { user } = renderScreen(<BillingPageClient />);
+    renderScreen(<BillingPageClient />);
 
-    expect(await screen.findByText('Start your shift to open the till.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Complete order' })).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText('Cash in the till'), '500');
-    await user.click(screen.getByRole('button', { name: 'Open shift' }));
+    expect(await screen.findByText(/bills from this shift go on tomorrow/)).toBeInTheDocument();
+    expect(api.openPosShift).toHaveBeenCalledWith('counter-1', 0);
+  });
 
-    expect(api.openPosShift).toHaveBeenCalledWith('counter-1', 500);
-    expect(api.openPosShift).toHaveBeenCalledTimes(1);
+  it('does not open again behind someone who has just ended the shift to log out', async () => {
+    api.openPosShift.mockImplementation(() => reply(shift));
+    const { queryClient } = renderScreen(<BillingPageClient />);
+    await screen.findByRole('button', { name: 'Complete order' });
+
+    const handover = { ...shift, countedCash: null, expectedCash: 640, status: 'HANDED_OVER' };
+    api.listPosCounters.mockImplementation(() =>
+      reply([counter({ shift: { dayClosed: false, handover, open: null } as never })]),
+    );
+    await act(() => queryClient.invalidateQueries());
+
+    expect(
+      await screen.findByRole('button', { name: 'Take over and open shift' }),
+    ).toBeInTheDocument();
+    expect(api.openPosShift).not.toHaveBeenCalled();
   });
 });
 
@@ -327,6 +352,21 @@ describe('the till menu', () => {
     expect(tile('Thali')).toHaveTextContent('No price');
     expect(within(tile('Thali')).getByRole('button', { name: 'Add Thali' })).toBeDisabled();
     expect(tile('Masala Chai')).toHaveTextContent('2 left');
+  });
+
+  it('says kitchen items wait for the last shift’s handover review', async () => {
+    api.getPosMenu.mockImplementation(() =>
+      reply({
+        counter: counter(),
+        handoverWaiting: true,
+        items: [{ ...sandwich, isOnSale: false }, chai, omelette, thali],
+      }),
+    );
+    const { user } = renderScreen(<BillingPageClient />);
+    await openAllItems(user);
+
+    expect(screen.getByText(/the last shift’s handover is waiting for its review/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Add Veg Sandwich' })).toBeDisabled();
   });
 
   it('says when the stock left is on hold for a return to the vendor', async () => {
@@ -782,7 +822,7 @@ describe('MRP items sell by the batch scanned off the pack', () => {
     expect(expired).toHaveTextContent('Mineral Water batch W-OLD (4)');
     expect(within(expired).getByRole('link', { name: 'Return to store' })).toHaveAttribute(
       'href',
-      '/inventory/returns/new?restaurant=r1&counter=counter-1&expired=1',
+      '/pos/return?expired=1',
     );
   });
 

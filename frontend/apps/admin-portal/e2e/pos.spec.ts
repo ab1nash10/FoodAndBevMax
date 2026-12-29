@@ -239,7 +239,9 @@ test('point of sale: every screen opens, and a bill goes from the till to the ki
 
       const asked = page.getByRole('dialog', { name: 'Logout confirmation' });
       await expect(asked).toBeVisible();
-      await expect(asked.getByRole('button', { name: 'End current shift' })).toBeVisible();
+      await expect(
+        asked.getByRole('button', { name: 'End current shift and handover' }),
+      ).toBeVisible();
       await asked.getByRole('button', { exact: true, name: 'Close' }).click();
       await expect(asked).toHaveCount(0);
       // Still signed in, and back on the till.
