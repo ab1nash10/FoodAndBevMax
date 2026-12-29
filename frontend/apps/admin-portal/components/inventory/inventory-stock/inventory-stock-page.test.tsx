@@ -177,9 +177,15 @@ describe('Add stock', () => {
     await user.click(await screen.findByRole('button', { name: 'Add stock' }));
     const panel = screen.getByRole('dialog', { name: 'Add stock' });
     await within(panel).findByText('Samosa');
-    // Live items are made to order: not stocked, so not asked for.
+    // Live items are made to order: not stocked, so not asked for. Nor is one on no menu (the
+    // user, 2026-12-29): no till could sell it.
     expect(api.listKitchenItems).toHaveBeenCalledWith(
-      expect.objectContaining({ hospitalId: ppg.id, isActive: true, itemType: 'READYMADE' }),
+      expect.objectContaining({
+        hospitalId: ppg.id,
+        isActive: true,
+        itemType: 'READYMADE',
+        onMenu: true,
+      }),
     );
 
     await user.click(within(panel).getByRole('button', { name: 'One more Samosa' }));

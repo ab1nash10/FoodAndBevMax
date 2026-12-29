@@ -3,8 +3,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test';
 import signIn from './sign-in';
 
 // What a test browser's canvas does that jsdom cannot: the restaurant photo placed in its frame
-// and saved as a JPEG; the ticked rooms' QR codes as JPEGs in a .zip; a multi-restaurant QR
-// opening its restaurants on a guest's phone (2026-12-23).
+// and saved as a JPEG; the ticked rooms' QR codes as JPEGs in a .zip.
 test.beforeAll(() => signIn());
 
 const organizationApi = process.env.E2E_ORGANIZATION_URL ?? 'http://localhost:4003/api/v1';
@@ -120,59 +119,4 @@ test('with nothing ticked, every restaurant’s QR downloads from the top', asyn
   const zip = readFileSync(await file.path());
   expect(zip.subarray(0, 2).toString()).toBe('PK');
   expect(zip.toString('latin1').match(/\.jpg/g)!.length).toBeGreaterThan(2);
-});
-
-test('a multi-restaurant QR opens its restaurants on a guest’s phone', async ({
-  browser,
-  page,
-  request,
-}) => {
-  page.setDefaultTimeout(30_000);
-  const location = await patparganj(request);
-  test.skip(!location, 'no active location');
-  const { items: restaurants } = await call<{ items: Array<{ id: string }> }>(
-    request,
-    'GET',
-    `/restaurants?hospitalId=${location!.id}&isActive=true&limit=100`,
-  );
-  test.skip(restaurants.length < 2, 'fewer than two restaurants here');
-
-  // A fixed name: a second run updates it, so nothing piles up.
-  const name = 'E2E Food court';
-  const restaurantIds = restaurants.slice(0, 2).map((restaurant) => restaurant.id);
-  const { items: existing } = await call<{ items: Array<{ id: string; name: string }> }>(
-    request,
-    'GET',
-    `/multi-restaurant-qrs?hospitalId=${location!.id}&limit=100`,
-  );
-  const found = existing.find((qr) => qr.name === name);
-  const qr = found
-    ? await call<{ id: string }>(request, 'PUT', `/multi-restaurant-qrs/${found.id}`, {
-        isActive: true,
-        restaurantIds,
-      })
-    : await call<{ id: string }>(request, 'POST', '/multi-restaurant-qrs', {
-        hospitalId: location!.id,
-        name,
-        restaurantIds,
-      });
-
-  await page.addInitScript(
-    (id) => localStorage.setItem('aahar.location-context', id),
-    location!.id,
-  );
-  await page.goto('masters/multi-restaurant-qr');
-  await expect(page.getByRole('heading', { name: 'Multi-restaurant QR' })).toBeVisible();
-  await expect(page.getByText(name, { exact: true })).toBeVisible();
-
-  // The guest: not signed in, on a phone.
-  const guest = await browser.newContext({
-    storageState: { cookies: [], origins: [] },
-    viewport: { height: 800, width: 390 },
-  });
-  const phone = await guest.newPage();
-  await phone.goto(`order/multi/${qr.id}`);
-  await expect(phone.getByRole('heading', { name })).toBeVisible();
-  await expect(phone.getByRole('heading', { name: 'Choose a restaurant' })).toBeVisible();
-  await guest.close();
 });

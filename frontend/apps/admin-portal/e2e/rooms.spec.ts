@@ -183,7 +183,12 @@ test('tables are added to a restaurant in a run or imported, each with its own Q
   await page.getByRole('tab', { name: 'Tables' }).click();
   await page.getByRole('button', { name: 'Add tables' }).click();
   const adding = page.getByRole('dialog', { name: 'Add tables' });
-  await adding.getByRole('combobox', { name: /Restaurant/ }).selectOption(restaurant!.id);
+  await adding.getByRole('button', { name: /Restaurants/ }).click();
+  // The only one at the location is ticked already.
+  await adding
+    .getByRole('checkbox', { exact: true, name: restaurant!.restaurantName })
+    .setChecked(true);
+  await adding.getByRole('button', { name: 'Done' }).click();
   await adding.getByLabel('Name before the number').fill('E2E T');
   await adding.getByLabel('To number').fill('2');
   await adding.getByRole('button', { name: 'Add E2E T1 to E2E T2' }).click();

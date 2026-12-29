@@ -23,7 +23,8 @@ export function formatDate(value: string | null | undefined): string {
 export { useMyLocations as useHospitals } from '@/components/location-context';
 
 /**
- * The ready-made items of a location's open kitchens, one entry per item: an item mapped under
+ * The ready-made items of a location's open kitchens that are on a restaurant's menu there (no till
+ * could sell another: the user, 2026-12-29), one entry per item: an item mapped under
  * several categories is still one item, and one of both kitchens is the Main Kitchen's.
  */
 export function useReadymadeItems(hospitalId?: string) {
@@ -37,6 +38,7 @@ export function useReadymadeItems(hospitalId?: string) {
           isActive: true,
           itemType: 'READYMADE',
           limit: 100,
+          onMenu: true,
           page,
           sortBy: 'createdAt',
           sortOrder: 'asc',

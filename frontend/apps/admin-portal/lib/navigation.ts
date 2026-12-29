@@ -38,7 +38,6 @@ import {
   Truck,
   Tags,
   UserCog,
-  QrCode,
   Utensils,
   UtensilsCrossed,
   UsersRound,
@@ -156,12 +155,6 @@ export const navigationGroups: NavGroup[] = [
         icon: BedDouble,
         label: 'Rooms & tables',
         permissions: ['ROOM_VIEW'],
-      },
-      {
-        href: '/masters/multi-restaurant-qr',
-        icon: QrCode,
-        label: 'Multi-restaurant QR',
-        permissions: ['RESTAURANT_VIEW'],
       },
       {
         href: '/masters/employees',

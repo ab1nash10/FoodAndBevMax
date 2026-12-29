@@ -465,7 +465,7 @@ describe('Rooms & tables: dine-in tables', () => {
     expect(screen.getByRole('button', { name: 'Import' })).toBeInTheDocument();
   });
 
-  it('adds a table without filtering first: its restaurant is picked in the form', async () => {
+  it('adds a table without filtering first: its restaurants are picked in the form', async () => {
     at('/masters/rooms', 'kind=tables');
     listOf([]);
     api.listRestaurants.mockImplementation(() =>
@@ -479,21 +479,26 @@ describe('Rooms & tables: dine-in tables', () => {
 
     await user.click(await screen.findByRole('button', { name: /New table/ }));
     const dialog = screen.getByRole('dialog', { name: 'New table' });
-    const restaurant = within(dialog).getByRole('combobox', { name: /Restaurant/ });
-    expect(restaurant).toHaveValue('');
+    const restaurants = within(dialog).getByRole('button', { name: /Restaurants/ });
+    expect(restaurants).toHaveTextContent('Choose restaurants');
     await user.type(within(dialog).getByLabelText(/^Table/), 'Window 2');
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
-    expect(await within(dialog).findByText('Choose the table’s restaurant.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Choose at least one restaurant.')).toBeInTheDocument();
     expect(api.createRoom).not.toHaveBeenCalled();
 
-    await user.selectOptions(restaurant, 'Cafe Max');
+    // One QR for both.
+    await user.click(restaurants);
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Cafe Max' }));
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Bistro' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Done' }));
+    expect(restaurants).toHaveTextContent('Cafe Max, Bistro');
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(api.createRoom).toHaveBeenCalledWith({
         hospitalId: 'h-ppg',
         isActive: true,
-        restaurantId: 'rest-1',
+        restaurantIds: ['rest-1', 'rest-2'],
         roomName: 'Window 2',
       }),
     );
@@ -508,7 +513,48 @@ describe('Rooms & tables: dine-in tables', () => {
     await user.click(await screen.findByRole('button', { name: /New table/ }));
     const dialog = screen.getByRole('dialog', { name: 'New table' });
     await waitFor(() =>
-      expect(within(dialog).getByRole('combobox', { name: /Restaurant/ })).toHaveValue('rest-1'),
+      expect(within(dialog).getByRole('button', { name: /Restaurants/ })).toHaveTextContent(
+        'Cafe Max',
+      ),
+    );
+  });
+
+  it('lists a table with all its restaurants, and changes them in its edit panel', async () => {
+    const bistro = {
+      atTableDining: true,
+      id: 'rest-2',
+      restaurantCode: 'BIS',
+      restaurantName: 'Bistro',
+    };
+    at('/masters/rooms', 'kind=tables');
+    // Cafe Max is switched off since: no longer offered to other tables, but still this one's.
+    api.listRestaurants.mockImplementation(() =>
+      page([
+        { id: 'rest-2', restaurantName: 'Bistro' },
+        { id: 'rest-3', restaurantName: 'Juice Bar' },
+      ] as never[]),
+    );
+    listOf([table({ moreRestaurants: [bistro] })]);
+    api.updateRoom.mockResolvedValue({ data: table(), message: '', success: true });
+    const { user } = renderScreen(<RoomsPageClient />);
+
+    const row = (await screen.findByText('T5')).closest('tr')!;
+    expect(row).toHaveTextContent('Cafe Max, Bistro');
+    await user.click(screen.getByRole('button', { name: 'Edit T5' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit table' });
+    const restaurants = within(dialog).getByRole('button', { name: /Restaurants/ });
+    await waitFor(() => expect(restaurants).toHaveTextContent('Cafe Max, Bistro'));
+    await user.click(restaurants);
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Juice Bar' }));
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Bistro' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(api.updateRoom).toHaveBeenCalledWith('t1', {
+        isActive: true,
+        restaurantIds: ['rest-1', 'rest-3'],
+        roomName: 'T5',
+      }),
     );
   });
 
@@ -525,7 +571,9 @@ describe('Rooms & tables: dine-in tables', () => {
     await user.click(await screen.findByRole('button', { name: /Add tables/ }));
     const dialog = screen.getByRole('dialog', { name: 'Add tables' });
     // The restaurant filtered on, changeable here.
-    expect(within(dialog).getByRole('combobox', { name: /Restaurant/ })).toHaveValue('rest-1');
+    expect(within(dialog).getByRole('button', { name: /Restaurants/ })).toHaveTextContent(
+      'Cafe Max',
+    );
     expect(within(dialog).getByLabelText('Name before the number')).toHaveValue('T');
     const to = within(dialog).getByLabelText('To number');
     await user.clear(to);
@@ -537,7 +585,7 @@ describe('Rooms & tables: dine-in tables', () => {
       ['T1', 'T2', 'T3'].map((roomName) => ({
         hospitalId: 'h-ppg',
         isActive: true,
-        restaurantId: 'rest-1',
+        restaurantIds: ['rest-1'],
         roomName,
       })),
     );
@@ -560,6 +608,28 @@ describe('Rooms & tables: dine-in tables', () => {
     );
     expect(within(dialog).getByRole('status')).toHaveTextContent(
       'At Table Dining is off for Cafe Max, so this QR shows a message instead of the menu. Switch it on in Restaurants.',
+    );
+  });
+
+  it("names a shared table's restaurants on its QR, and which one is left out", async () => {
+    at('/masters/rooms', 'kind=tables');
+    const more = (id: string, restaurantName: string, atTableDining: boolean) => ({
+      atTableDining,
+      id,
+      restaurantCode: id,
+      restaurantName,
+    });
+    listOf([
+      table({ moreRestaurants: [more('b', 'Bistro', true), more('j', 'Juice Bar', false)] }),
+    ]);
+    const { user } = renderScreen(<RoomsPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'QR code for T5' }));
+    const dialog = screen.getByRole('dialog', { name: 'T5 · T-000001' });
+
+    expect(within(dialog).getByText(/it offers Cafe Max and Bistro with this table/)).toBeVisible();
+    expect(within(dialog).getByRole('status')).toHaveTextContent(
+      'At Table Dining is off for Juice Bar, so this QR leaves it out. Switch it on in Restaurants.',
     );
   });
 });

@@ -10,6 +10,7 @@ import {
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Banknote,
   BedDouble,
   Bell,
   BellOff,
@@ -22,6 +23,7 @@ import {
   Undo2,
   UtensilsCrossed,
   Volume2,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -38,6 +40,7 @@ import { useAuth } from '@/components/auth-provider';
 import { EmptyState } from '@/components/design-system';
 import { LoadError } from '@/components/location-empty-states';
 import { useToast } from '@/components/toast-provider';
+import { ManualPayment, type ManualMode } from '@/components/point-of-sale/shared';
 import { Input, Skeleton } from '@/components/ui';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { formatTime } from '@/lib/order-board/format';
@@ -56,6 +59,14 @@ const ACTIVE: OrderStatus[] = ['PLACED', 'PREPARING', 'READY'];
 
 /** Still theirs to take: not delivered, cancelled or given back. */
 const isActive = (order: Delivery) => !order.undeliveredReason && ACTIVE.includes(order.status);
+
+/** The ways to pay at the bed: the till's own, in its order. */
+const collectModes = [
+  { icon: Banknote, label: 'Cash', mode: 'CASH' },
+  { icon: QrCode, label: 'UPI', mode: 'UPI' },
+  { icon: CreditCard, label: 'Card', mode: 'CARD' },
+  { icon: Wallet, label: 'Other', mode: 'OTHER' },
+] as const;
 
 /** How often a payment waiting on the steward's machine is asked about. */
 const PAYMENT_CHECK_MS = 3_000;
@@ -349,11 +360,12 @@ function CodeDelivery({
 }
 
 /**
- * A Pay later bill, taken at the bed on the steward's Pine Labs machine before Delivered: its
- * total goes to the machine (a card, or the machine's UPI QR), checked every few seconds until
- * the guest pays; paid, it is on the bill and the order comes back with nothing to collect.
+ * A Pay later bill, taken at the bed before Delivered, in the till's ways (the user, 2026-12-29).
+ * UPI and Card go to the steward's Pine Labs machine, checked every few seconds until the guest
+ * pays; Cash is what they were handed; Other is UPI or card paid elsewhere, with its transaction
+ * ID. Paid, it is on the bill and the order comes back with nothing to collect.
  */
-function MachineCollect({
+function CollectPayment({
   collect,
   onCollected,
   orderId,
@@ -380,9 +392,21 @@ function MachineCollect({
     mutationFn: async () => (await organizationApi.cancelMachinePayment(orderId)).data,
     onSuccess: saved,
   });
+  const take = useMutation({
+    mutationFn: async (body: Parameters<typeof organizationApi.collectDeliveryPayment>[1]) =>
+      (await organizationApi.collectDeliveryPayment(orderId, body)).data,
+    // Refused, it may be collected already (at the till, on the machine): look again.
+    onError: onCollected,
+    onSuccess: saved,
+  });
+  const [byHand, setByHand] = useState<'CASH' | 'OTHER' | null>(null);
+  const [via, setVia] = useState<ManualMode | null>(null);
+  const [reference, setReference] = useState('');
+  const amount = rupees.format(collect.amount);
+  const busy = start.isPending || take.isPending || state.isLoading;
   const collected = state.data?.collected ?? false;
   const status = state.data?.payment?.status;
-  const error = start.error ?? cancel.error;
+  const error = start.error ?? cancel.error ?? take.error;
 
   // Paid: the order comes back with nothing to collect, and Delivered takes its place.
   useEffect(() => {
@@ -404,11 +428,9 @@ function MachineCollect({
         <>
           <p className="flex items-center gap-2 text-[15px] font-semibold" role="status">
             <CreditCard aria-hidden="true" className="h-5 w-5 shrink-0 text-ds-link" />
-            {`Waiting for the guest to pay on ${collect.machineName}`}
+            {`Waiting for the guest to pay on ${collect.machineName ?? 'the machine'}`}
           </p>
-          <p className="text-[13px] text-ds-muted">
-            {`${rupees.format(collect.amount)} is on the machine.`}
-          </p>
+          <p className="text-[13px] text-ds-muted">{`${amount} is on the machine.`}</p>
           <Button
             className="h-11 w-full"
             disabled={cancel.isPending}
@@ -421,35 +443,71 @@ function MachineCollect({
         </>
       ) : (
         <>
-          <p className="text-[15px] font-bold">
-            {`Collect ${rupees.format(collect.amount)} on ${collect.machineName}`}
-          </p>
+          <p className="text-[15px] font-bold">{`Collect ${amount}`}</p>
           {status === 'CANCELLED' || status === 'EXPIRED' ? (
             <p className="text-[13px] text-ds-muted">
-              Not paid on the machine. Try again, or the guest pays at the till.
+              Not paid on the machine. Try again, or take it another way.
             </p>
           ) : null}
-          <div className="flex gap-2">
-            <Button
-              className="h-14 flex-1 text-[17px]"
-              disabled={start.isPending || state.isLoading}
-              onClick={() => start.mutate('CARD')}
-              type="button"
-            >
-              <CreditCard aria-hidden="true" className="h-5 w-5" />
-              Card
-            </Button>
-            <Button
-              className="h-14 flex-1 text-[17px]"
-              disabled={start.isPending || state.isLoading}
-              onClick={() => start.mutate('UPI')}
-              type="button"
-              variant="outline"
-            >
-              <QrCode aria-hidden="true" className="h-5 w-5" />
-              UPI QR
-            </Button>
+          <div aria-label="Payment mode" className="grid grid-cols-2 gap-2" role="group">
+            {collectModes.map(({ icon: Icon, label, mode }) => {
+              const onMachine = mode === 'UPI' || mode === 'CARD';
+
+              return (
+                <Button
+                  aria-pressed={onMachine ? undefined : byHand === mode}
+                  className="h-14 text-[17px]"
+                  disabled={busy || (onMachine && !collect.machineName)}
+                  key={mode}
+                  onClick={() => {
+                    take.reset();
+                    setByHand(onMachine ? null : mode);
+                    if (onMachine) start.mutate(mode);
+                  }}
+                  type="button"
+                  variant={byHand === mode ? 'default' : 'outline'}
+                >
+                  <Icon aria-hidden="true" className="h-5 w-5" />
+                  {label}
+                </Button>
+              );
+            })}
           </div>
+          {collect.machineName ? null : (
+            <p className="text-[13px] text-ds-muted">
+              No Pine Labs machine with this order: take UPI or card under Other.
+            </p>
+          )}
+          {byHand === 'CASH' ? (
+            <Button
+              className="h-14 w-full text-[17px]"
+              disabled={busy}
+              onClick={() => take.mutate({ paymentMode: 'CASH' })}
+              type="button"
+            >
+              <Check aria-hidden="true" className="h-5 w-5" strokeWidth={2.4} />
+              {`Received ${amount} in cash`}
+            </Button>
+          ) : byHand === 'OTHER' ? (
+            <>
+              <ManualPayment
+                onReference={setReference}
+                onVia={setVia}
+                reference={reference}
+                via={via}
+              />
+              <Button
+                className="h-14 w-full text-[17px]"
+                disabled={busy || !via || !reference.trim()}
+                onClick={() =>
+                  take.mutate({ paymentMode: via!, paymentReference: reference.trim() })
+                }
+                type="button"
+              >
+                {`Collect ${amount}`}
+              </Button>
+            </>
+          ) : null}
         </>
       )}
       {error ? (
@@ -507,7 +565,7 @@ function ReadyCard({
       </div>
       {order.instructions ? <Instructions text={order.instructions} /> : null}
       {order.collect ? (
-        // Paid at the bed first: the order's own view takes it on the machine.
+        // Paid at the bed first: the order's own view takes it.
         <ViewLink
           className="flex h-12 w-full items-center justify-center gap-2 rounded-[12px] bg-ds-primary text-[16px] font-semibold text-white"
           patch={{ order: order.id }}
@@ -690,7 +748,7 @@ function OrderView({
         ) : (
           <>
             {isReady && order.collect ? (
-              <MachineCollect
+              <CollectPayment
                 collect={order.collect}
                 onCollected={onCollected}
                 orderId={order.id}

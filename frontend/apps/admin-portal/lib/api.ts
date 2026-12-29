@@ -16,6 +16,7 @@ import {
   TILL_KEY_STORAGE_KEY,
 } from './auth-storage';
 import { BASE_PATH } from './base-path';
+import { isTillScreen } from './pos-paths';
 
 // Every deployment serves the APIs from the portal's own origin under the same routing
 // prefix - the ingress sends <prefix>/api/v1/* to the services. So the default is that
@@ -110,7 +111,11 @@ function takeTurns<T>(renew: () => Promise<T>): Promise<T> {
  * till's counters, while the same lists elsewhere (dashboard, search) stay the location's.
  */
 function tillKeyOnPosScreens(): string | null {
-  if (typeof window === 'undefined' || !window.location.pathname.includes('/pos/')) return null;
+  if (
+    typeof window === 'undefined' ||
+    !isTillScreen(window.location.pathname.slice(BASE_PATH.length))
+  )
+    return null;
   try {
     return window.localStorage.getItem(TILL_KEY_STORAGE_KEY);
   } catch {

@@ -119,8 +119,8 @@ const paymentIcons: Record<PaymentMode, LucideIcon> = {
   UPI: QrCode,
 };
 const paymentModes: PaymentMode[] = ['CASH', 'UPI', 'CARD', 'OTHER'];
-// A room order may also be paid later, collected from Bill history (the user, 2026-11-26).
-const roomPaymentModes: PaymentMode[] = [...paymentModes, 'PAY_LATER'];
+// A room order is Pay later only: whoever delivers it takes the payment (the user, 2026-12-29).
+const roomPaymentModes: PaymentMode[] = ['PAY_LATER'];
 const allFoodTypes: FoodType[] = ['VEG', 'NON_VEG', 'EGGETARIAN'];
 const foodTypeLabels: Record<FoodType, string> = {
   EGGETARIAN: 'Egg',
@@ -343,9 +343,7 @@ export function BillingPageClient() {
   } | null>(null);
   const [approverCode, setApproverCode] = useState('');
   const [chosenPaymentMode, setPaymentMode] = useState<PaymentMode>('CASH');
-  // Pay later is a room order's only: back on the counter, cash.
-  const paymentMode =
-    chosenPaymentMode === 'PAY_LATER' && channel !== 'ROOM' ? 'CASH' : chosenPaymentMode;
+  const paymentMode = channel === 'ROOM' ? 'PAY_LATER' : chosenPaymentMode;
   const [paymentReference, setPaymentReference] = useState('');
   // Cash the guest handed over, for the change due; never sent with the bill.
   const [cashReceived, setCashReceived] = useState(0);
@@ -1926,7 +1924,6 @@ export function BillingPageClient() {
                         aria-pressed={paymentMode === mode}
                         className={cn(
                           'flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-control text-[13px] font-semibold transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-primary pointer-coarse:h-11',
-                          // A row of its own under the four ways to pay now.
                           mode === 'PAY_LATER' && 'col-span-4',
                           paymentMode === mode
                             ? 'bg-ds-primary text-white shadow-md shadow-ds-primary/25'
@@ -1934,6 +1931,7 @@ export function BillingPageClient() {
                         )}
                         key={mode}
                         onClick={() => {
+                          if (mode === 'PAY_LATER') return;
                           setPaymentMode(mode);
                           setSendNow(mode === 'CARD' || mode === 'UPI');
                         }}
@@ -2232,7 +2230,7 @@ export function BillingPageClient() {
               {completed.isComplimentary
                 ? 'Complimentary'
                 : completed.paymentMode === 'PAY_LATER'
-                  ? 'Pay later: collect it in Bill history'
+                  ? 'Pay later: paid at delivery'
                   : `Paid by ${completed.paymentMode ? paymentModeLabels[completed.paymentMode] : '—'}`}
               {completed.roomNumber
                 ? completed.bedNumber

@@ -5,7 +5,6 @@ import type {
   MultiQrOrderInput,
   MultiQrOrderView,
   QrGuest,
-  QrMulti,
 } from '@aahar/api-client';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Loader2, MessageSquare, Store, UserRound } from 'lucide-react';
@@ -30,8 +29,6 @@ import {
   rememberOrder,
   returnUrlFor,
   saveGuestSession,
-  saveOrder,
-  savedOrder,
 } from '@/lib/qr-order';
 import { loadRazorpay, openRazorpayCheckout } from '@/lib/razorpay-checkout';
 import { cn } from '@/lib/utils';
@@ -44,225 +41,18 @@ import {
   MenuStep,
   money,
   Notice,
-  QrScreen,
   Row,
   rupeesShort,
   Stepper,
   TopBar,
 } from './qr-order';
 
-// What the cart, checkout and progress need: a multi-restaurant QR's or a bed's restaurants.
-type Restaurant = Pick<QrMulti['restaurants'][number], 'id' | 'restaurantName' | 'token'>;
+// Several restaurants on one bed's or table's QR: dishes from any of them, one UPI payment, an
+// order each.
+
+/** One of the QR's restaurants, as the cart, checkout and progress need it. */
+type Restaurant = { id: string; restaurantName: string; token: string };
 export type Carts = Record<string, KioskCartLine[]>;
-
-const saved = (qrId: string) => ({ restaurantId: `multi:${qrId}` });
-
-/**
- * A multi-restaurant QR on the guest's phone (the user, 2026-12-23): pick dishes from any of its
- * restaurants, pay once by UPI, and pick each restaurant's order up at that restaurant. Each
- * restaurant's order is its own after that (its number, progress, cancel and invoice).
- */
-export function MultiOrder({
-  orderId,
-  orderKey,
-  qrId,
-}: Readonly<{ orderId?: string; orderKey?: string; qrId: string }>) {
-  const [active, setActive] = useState<{ id: string; key: string } | null>(
-    orderId && orderKey ? { id: orderId, key: orderKey } : null,
-  );
-  const [carts, setCarts] = useState<Carts>({});
-  const [browsing, setBrowsing] = useState<string | null>(null);
-  const [checkout, setCheckout] = useState(false);
-  const qrQuery = useQuery({
-    queryFn: async () => (await publicOrganizationApi.getQrMulti(qrId)).data,
-    queryKey: ['qr-multi', qrId],
-    refetchInterval: 60_000,
-  });
-  const qr = qrQuery.data;
-
-  // Back from the payment page, or the QR opened again: the order this phone placed here.
-  useEffect(() => {
-    if (active) saveOrder(saved(qrId), active);
-    else setActive(savedOrder(saved(qrId)));
-  }, []);
-
-  const setCart = (restaurantId: string, update: (cart: KioskCartLine[]) => KioskCartLine[]) =>
-    setCarts((current) => ({ ...current, [restaurantId]: update(current[restaurantId] ?? []) }));
-  const filled = (qr?.restaurants ?? []).filter(
-    (restaurant) => (carts[restaurant.id] ?? []).length > 0,
-  );
-
-  if (active) {
-    return (
-      <QrScreen>
-        <MultiProgress
-          onStartOver={() => {
-            saveOrder(saved(qrId), null);
-            setActive(null);
-            setCarts({});
-            setCheckout(false);
-            window.history.replaceState(null, '', returnUrlFor(window.location.href));
-          }}
-          order={active}
-          restaurants={qr?.restaurants ?? []}
-        />
-      </QrScreen>
-    );
-  }
-  if (qrQuery.isLoading) {
-    return (
-      <QrScreen>
-        <TopBar title="Menu" />
-        <div className="grid flex-1 place-items-center">
-          <Loader2 aria-label="Loading" className="h-8 w-8 animate-spin text-ds-link" />
-        </div>
-      </QrScreen>
-    );
-  }
-  if (!qr) {
-    return (
-      <QrScreen>
-        <TopBar title="Menu" />
-        <Notice tone="bad" title="This QR code is no longer valid">
-          {getApiErrorMessage(qrQuery.error)} Please ask the staff for a new one.
-        </Notice>
-      </QrScreen>
-    );
-  }
-
-  const restaurant = qr.restaurants.find((row) => row.id === browsing);
-
-  return (
-    <QrScreen>
-      {checkout && filled.length > 0 ? (
-        <MultiCheckout
-          carts={carts}
-          onBack={() => setCheckout(false)}
-          onChange={(restaurantId, item, quantity) =>
-            setCart(restaurantId, (cart) => setQuantity(cart, item, quantity))
-          }
-          onPlaced={(order) => {
-            saveOrder(saved(qrId), order);
-            setActive(order);
-          }}
-          place={async (input) =>
-            (await publicOrganizationApi.createMultiQrOrder(qrId, input)).data
-          }
-          restaurants={filled}
-        />
-      ) : restaurant ? (
-        <RestaurantMenu
-          cart={carts[restaurant.id] ?? []}
-          onBack={() => setBrowsing(null)}
-          onCheckout={() => setCheckout(true)}
-          restaurant={restaurant}
-          setCart={(update) => setCart(restaurant.id, update)}
-        />
-      ) : (
-        <RestaurantList
-          carts={carts}
-          onCheckout={() => setCheckout(true)}
-          onPick={setBrowsing}
-          qr={qr}
-        />
-      )}
-    </QrScreen>
-  );
-}
-
-/** The QR's restaurants, each with its cover photo; open ones take orders. */
-function RestaurantList({
-  carts,
-  onCheckout,
-  onPick,
-  qr,
-}: Readonly<{
-  carts: Carts;
-  onCheckout: () => void;
-  onPick: (restaurantId: string) => void;
-  qr: QrMulti;
-}>) {
-  const lines = Object.values(carts).flat();
-  const itemCount = lines.reduce((sum, line) => sum + line.quantity, 0);
-  const total = Object.values(carts).reduce((sum, cart) => sum + cartTotals(cart, 0).grandTotal, 0);
-
-  return (
-    <>
-      <TopBar
-        subtitle={
-          <span className="flex min-w-0 items-center gap-1.5 text-ds-link">
-            <Store aria-hidden="true" className="h-4 w-4 shrink-0" />
-            <span className="truncate">Pick up at each restaurant · {qr.locationName}</span>
-          </span>
-        }
-        title={qr.name}
-      />
-      <main className="grid flex-1 content-start gap-3 p-4 pb-28">
-        <h2 className="text-lg font-extrabold">Choose a restaurant</h2>
-        {qr.restaurants.length === 0 ? (
-          <p className="py-12 text-center text-base text-ds-muted">
-            No restaurant here is taking orders right now.
-          </p>
-        ) : (
-          qr.restaurants.map((restaurant) => {
-            const count = (carts[restaurant.id] ?? []).reduce(
-              (sum, line) => sum + line.quantity,
-              0,
-            );
-            const photo = restaurant.coverImageUrl ?? restaurant.thumbnailUrl;
-
-            return (
-              <button
-                className={cn(
-                  'overflow-hidden rounded-[18px] bg-ds-surface text-left shadow-xs',
-                  focusRing,
-                )}
-                key={restaurant.id}
-                onClick={() => onPick(restaurant.id)}
-                type="button"
-              >
-                {photo ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- an uploaded photo, served as is
-                  <img
-                    alt=""
-                    className="aspect-[2/1] w-full bg-ds-subtle object-cover"
-                    src={withBasePath(photo)}
-                  />
-                ) : null}
-                <span className="flex items-center gap-3 p-4">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-base font-bold">
-                      {restaurant.restaurantName}
-                    </span>
-                    <span
-                      className={cn(
-                        'text-sm font-semibold',
-                        restaurant.open ? 'text-ds-status-ok-fg' : 'text-ds-muted',
-                      )}
-                    >
-                      {restaurant.open
-                        ? 'Taking orders'
-                        : restaurant.opensAt
-                          ? `Closed · opens at ${restaurant.opensAt}`
-                          : 'Closed now'}
-                    </span>
-                  </span>
-                  {count ? (
-                    <span className="rounded-full bg-ds-primary-soft px-2.5 py-1 text-sm font-bold text-ds-link">
-                      {count} in order
-                    </span>
-                  ) : null}
-                  <ChevronRight aria-hidden="true" className="h-5 w-5 text-ds-muted" />
-                </span>
-              </button>
-            );
-          })
-        )}
-      </main>
-      {itemCount ? <OrderBar itemCount={itemCount} onClick={onCheckout} total={total} /> : null}
-    </>
-  );
-}
 
 export function OrderBar({
   itemCount,
@@ -299,9 +89,11 @@ export function RestaurantMenu({
   onOrders,
   restaurant,
   setCart,
+  table,
 }: Readonly<{
-  /** The bed it is delivered to; none: picked up. */
+  /** The bed it is delivered to, or the table it is served at. */
   bed?: string;
+  table?: string;
   cart: KioskCartLine[];
   onBack: () => void;
   onCheckout: () => void;
@@ -369,6 +161,7 @@ export function RestaurantMenu({
       }}
       onCheckout={onCheckout}
       onOrders={onOrders ?? onBack}
+      table={table}
     />
   );
 }
@@ -383,8 +176,11 @@ export function MultiCheckout({
   onPlaced,
   place: createOrder,
   restaurants,
+  table,
 }: Readonly<{
+  /** The bed it goes to, checked once more before paying; or the table it is served at. */
   bed?: string;
+  table?: string;
   carts: Carts;
   /** The bed's location, on its last check. */
   location?: string;
@@ -519,7 +315,7 @@ export function MultiCheckout({
               {part.restaurant.restaurantName}
             </h2>
             <p className="text-sm text-ds-muted">
-              {bed ? `Delivered to ${bed}` : 'Picked up at this restaurant'}
+              {bed ? `Delivered to ${bed}` : `Served at table ${table}`}
             </p>
             <ul>
               {part.cart.map(({ item, quantity }) => (
@@ -644,12 +440,13 @@ function pay(order: MultiQrOrderView, onPaid: () => void) {
 
 /** The one payment, then each restaurant's order: its number, where it is, and its own page. */
 export function MultiProgress({
-  bed,
+  at,
   onStartOver,
   order,
   restaurants,
 }: Readonly<{
-  bed?: string;
+  /** Where each order is brought. */
+  at: 'bed' | 'table';
   onStartOver: () => void;
   order: { id: string; key: string };
   restaurants: Restaurant[];
@@ -746,8 +543,8 @@ export function MultiProgress({
           </Notice>
         ) : (
           <p className="rounded-[18px] bg-ds-status-ok-bg p-4 text-base font-semibold text-ds-status-ok-fg">
-            Paid {rupeesShort.format(data.grandTotal)} · {providerLabels[data.provider]}.{' '}
-            {bed ? 'Each order is brought to your bed.' : 'Pick up each order at its restaurant.'}
+            Paid {rupeesShort.format(data.grandTotal)} · {providerLabels[data.provider]}. Each order
+            is brought to your {at}.
           </p>
         )}
         {data.status === 'AWAITING_PAYMENT' || data.status === 'CLOSED'

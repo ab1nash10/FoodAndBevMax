@@ -1,6 +1,6 @@
 'use client';
 
-import type { Room, SortOrder } from '@aahar/api-client';
+import type { Room, SortOrder, TableRestaurant as RoomRestaurant } from '@aahar/api-client';
 import { Button } from '@aahar/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BedDouble, Copy, Download, ListPlus, Pencil, Plus, Printer, QrCode } from 'lucide-react';
@@ -52,11 +52,11 @@ import {
 import type { ActiveFilter } from '@/components/organization/shared/types';
 import { activeFilterToBoolean } from '@/components/organization/shared/utils';
 import { useToast } from '@/components/toast-provider';
-import { Field, Input, Panel, Select } from '@/components/ui';
-import { FilterSelect, Modal, SavedViewTabs } from '@/components/ui-controls';
+import { Field, Input, Panel } from '@/components/ui';
+import { FilterSelect, Modal, MultiSelectDropdown, SavedViewTabs } from '@/components/ui-controls';
 import { getApiErrorMessage, organizationApi, publicOrganizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
-import { roomLabel } from '@/lib/room-label';
+import { roomLabel, tableRestaurants } from '@/lib/room-label';
 import {
   useOnScopeChange,
   useUrlNumberParam,
@@ -71,10 +71,11 @@ const newRoom: EditMasterValues = { isActive: true, name: '' };
 type Kind = 'rooms' | 'tables';
 
 /** A table's restaurant, as the Tables tab picks it. */
-interface TableRestaurant {
-  id: string;
-  restaurantName: string;
-}
+type TableRestaurant = Pick<RoomRestaurant, 'id' | 'restaurantName'>;
+
+const listed = (names: string[]) => new Intl.ListFormat('en-GB').format(names);
+const namesOf = (restaurants: TableRestaurant[]) =>
+  restaurants.map((restaurant) => restaurant.restaurantName);
 
 /**
  * Rooms and beds at a location, and the restaurants' dine-in tables (the Tables tab). Each has a
@@ -110,8 +111,8 @@ export function RoomsPageClient() {
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [qrRoom, setQrRoom] = useState<Room | null>(null);
   const [addingTables, setAddingTables] = useState(false);
-  // A new table's restaurant, as picked in its form; blank keeps the default below.
-  const [pickedRestaurantId, setPickedRestaurantId] = useState('');
+  // A table's restaurants, as picked in its form; null keeps its own (a new one: the default below).
+  const [pickedRestaurantIds, setPickedRestaurantIds] = useState<string[] | null>(null);
   const [restaurantMissing, setRestaurantMissing] = useState(false);
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
 
@@ -120,27 +121,35 @@ export function RoomsPageClient() {
     setRestaurantId('');
   });
 
-  // The location's restaurants, for the Tables tab only.
+  // The location's restaurants, for the Tables tab only: the header's, or the edited table's.
+  const pickerHospitalId = editing && editing !== 'new' ? editing.hospitalId : scopedHospitalId;
   const restaurantsQuery = useQuery({
     enabled: tables,
     queryFn: async () =>
       (
         await organizationApi.listRestaurants({
-          hospitalId: scopedHospitalId,
+          hospitalId: pickerHospitalId,
           isActive: true,
           limit: 100,
           sortBy: 'restaurantName',
           sortOrder: 'asc',
         })
       ).data.items as TableRestaurant[],
-    queryKey: queryKeys.restaurants('table-picker', scopedHospitalId ?? 'all'),
+    queryKey: queryKeys.restaurants('table-picker', pickerHospitalId ?? 'all'),
   });
   const restaurants = restaurantsQuery.data ?? [];
   const restaurant = restaurants.find((option) => option.id === restaurantId);
   // Where a new table goes unless another is picked: the restaurant filtered on, or the only one.
   const defaultRestaurantId =
     restaurant?.id ?? (restaurants.length === 1 ? restaurants[0]!.id : '');
-  const newTableRestaurantId = pickedRestaurantId || defaultRestaurantId;
+  const ownRestaurants = editing && editing !== 'new' ? tableRestaurants(editing) : [];
+  const chosenRestaurantIds =
+    pickedRestaurantIds ??
+    (editing === 'new'
+      ? defaultRestaurantId
+        ? [defaultRestaurantId]
+        : []
+      : ownRestaurants.map(({ id }) => id));
 
   const listQuery = {
     hospitalId: scopedHospitalId,
@@ -186,12 +195,12 @@ export function RoomsPageClient() {
         ? organizationApi.createRoom({
             hospitalId: scopedHospitalId ?? '',
             isActive,
-            ...(tables ? { restaurantId: newTableRestaurantId } : { bedId: bedValue }),
+            ...(tables ? { restaurantIds: chosenRestaurantIds } : { bedId: bedValue }),
             roomName: name,
           })
         : organizationApi.updateRoom((editing as Room).id, {
             isActive,
-            ...(tables ? {} : { bedId: bedValue }),
+            ...(tables ? { restaurantIds: chosenRestaurantIds } : { bedId: bedValue }),
             roomName: name,
           }),
     onError(error) {
@@ -220,7 +229,7 @@ export function RoomsPageClient() {
   function closeEditor() {
     setEditing(null);
     setBedDraft(null);
-    setPickedRestaurantId('');
+    setPickedRestaurantIds(null);
     setRestaurantMissing(false);
   }
 
@@ -286,7 +295,7 @@ export function RoomsPageClient() {
     const orderUrl = tables ? tableOrderUrl : roomOrderUrl;
 
     return rooms.map((room) => ({
-      subtitle: room.restaurant?.restaurantName ?? getLocationDisplayName(room.hospital),
+      subtitle: namesOf(tableRestaurants(room)).join(', ') || getLocationDisplayName(room.hospital),
       title: roomLabel(room),
       url: orderUrl(origin, room.id),
     }));
@@ -475,7 +484,9 @@ export function RoomsPageClient() {
               cell: (room) =>
                 room.restaurant ? (
                   <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate">{room.restaurant.restaurantName}</span>
+                    <span className="truncate" title={namesOf(tableRestaurants(room)).join(', ')}>
+                      {namesOf(tableRestaurants(room)).join(', ')}
+                    </span>
                     <span className="truncate text-xs text-ds-muted">
                       {getLocationDisplayName(room.hospital)}
                     </span>
@@ -485,7 +496,7 @@ export function RoomsPageClient() {
                 ),
               cellClassName: 'text-ds-text-2',
               className: 'w-[26%]',
-              header: tables ? 'Restaurant' : 'Location',
+              header: tables ? 'Restaurants' : 'Location',
               key: 'place',
             },
             {
@@ -578,18 +589,12 @@ export function RoomsPageClient() {
         asTyped
         isPending={saveMutation.isPending}
         location={
-          editing === 'new'
-            ? locationName
-            : editing
-              ? [editing.restaurant?.restaurantName, getLocationDisplayName(editing.hospital)]
-                  .filter(Boolean)
-                  .join(' · ')
-              : ''
+          editing === 'new' ? locationName : editing ? getLocationDisplayName(editing.hospital) : ''
         }
         nameLabel={tables ? 'Table' : 'Room no.'}
         onClose={closeEditor}
         onSave={(values) => {
-          if (editing === 'new' && tables && !newTableRestaurantId) {
+          if (tables && !chosenRestaurantIds.length) {
             setRestaurantMissing(true);
             return;
           }
@@ -598,19 +603,22 @@ export function RoomsPageClient() {
         record={editingRecord}
         title={editing === 'new' ? `New ${noun}` : `Edit ${noun}`}
       >
-        {editing === 'new' && tables ? (
-          <RestaurantField
+        {tables ? (
+          <RestaurantsField
             error={
-              restaurantMissing && !newTableRestaurantId
-                ? 'Choose the table’s restaurant.'
+              restaurantMissing && !chosenRestaurantIds.length
+                ? 'Choose at least one restaurant.'
                 : undefined
             }
-            onChange={setPickedRestaurantId}
-            restaurants={restaurants}
-            value={newTableRestaurantId}
+            onChange={setPickedRestaurantIds}
+            // One of its own switched off since is still its own.
+            restaurants={[
+              ...ownRestaurants.filter((own) => !restaurants.some(({ id }) => id === own.id)),
+              ...restaurants,
+            ]}
+            value={chosenRestaurantIds}
           />
-        ) : null}
-        {tables ? null : (
+        ) : (
           <Field label="Bed ID" name="room-bed-id">
             <Input
               id="room-bed-id"
@@ -637,39 +645,38 @@ export function RoomsPageClient() {
   );
 }
 
-/** A table's restaurant, picked from the location's active ones. */
-function RestaurantField({
+/** The restaurants a table's one QR orders from, picked from the location's active ones. */
+function RestaurantsField({
   error,
   onChange,
   restaurants,
   value,
 }: Readonly<{
   error?: string;
-  onChange: (restaurantId: string) => void;
+  onChange: (restaurantIds: string[]) => void;
   restaurants: TableRestaurant[];
-  value: string;
+  value: string[];
 }>) {
   const id = useId();
 
   return (
-    <Field error={error} label="Restaurant" name={id} required>
-      <Select id={id} onChange={(event) => onChange(event.target.value)} value={value}>
-        <option value="">
-          {restaurants.length ? 'Choose a restaurant' : 'No active restaurant at this location'}
-        </option>
-        {restaurants.map((option) => (
-          <option key={option.id} value={option.id}>
-            {option.restaurantName}
-          </option>
-        ))}
-      </Select>
+    <Field error={error} label="Restaurants" name={id} required>
+      <MultiSelectDropdown
+        emptyText="No active restaurant at this location"
+        id={id}
+        onChange={onChange}
+        options={restaurants.map((option) => ({ label: option.restaurantName, value: option.id }))}
+        placeholder="Choose restaurants"
+        value={value}
+      />
     </Field>
   );
 }
 
 /**
- * Adds a run of tables to a restaurant at once: T1 to T20, say. One at a time, so their codes
- * follow their numbers; a name the restaurant already has is skipped and named in the result.
+ * Adds a run of tables at once: T1 to T20, say, each for the restaurants picked. One at a time, so
+ * their codes follow their numbers; a name one of them already has is skipped and named in the
+ * result.
  */
 function AddTablesDialog({
   hospitalId,
@@ -688,8 +695,8 @@ function AddTablesDialog({
   restaurants: TableRestaurant[];
 }>) {
   const { showToast } = useToast();
-  const [picked, setPicked] = useState('');
-  const restaurantId = picked || initialRestaurantId;
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const restaurantIds = picked ?? (initialRestaurantId ? [initialRestaurantId] : []);
   const [prefix, setPrefix] = useState('T');
   const [from, setFrom] = useState('1');
   const [to, setTo] = useState('10');
@@ -697,8 +704,8 @@ function AddTablesDialog({
   const first = Number(from);
   const last = Number(to);
   const count = last - first + 1;
-  const problem = !restaurantId
-    ? 'Choose the restaurant the tables are in.'
+  const problem = !restaurantIds.length
+    ? 'Choose the tables’ restaurants.'
     : !Number.isInteger(first) || !Number.isInteger(last) || first < 0
       ? 'Give whole numbers, from 0 up.'
       : count < 1
@@ -718,7 +725,7 @@ function AddTablesDialog({
         await organizationApi.createRoom({
           hospitalId,
           isActive: true,
-          restaurantId,
+          restaurantIds,
           roomName: name(number),
         });
         added += 1;
@@ -738,13 +745,13 @@ function AddTablesDialog({
   }
 
   function close() {
-    setPicked('');
+    setPicked(null);
     onClose();
   }
 
   return (
     <Modal
-      description="Each gets its own code and QR. Names the restaurant already has are skipped."
+      description="Each gets its own code and QR. Names a restaurant already has are skipped."
       footer={
         <Button disabled={Boolean(problem) || busy} onClick={() => void add()} type="button">
           {problem ? 'Add tables' : `Add ${name(first)} to ${name(last)}`}
@@ -755,7 +762,7 @@ function AddTablesDialog({
       title="Add tables"
     >
       <div className="mb-4">
-        <RestaurantField onChange={setPicked} restaurants={restaurants} value={restaurantId} />
+        <RestaurantsField onChange={setPicked} restaurants={restaurants} value={restaurantIds} />
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="Name before the number" name="tables-prefix">
@@ -800,7 +807,11 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
     // Asked each time: in development it is this PC's network address, which changes with Wi-Fi.
     staleTime: 0,
   });
-  const table = room?.restaurant ?? null;
+  const table = Boolean(room?.restaurant);
+  // A table's QR offers its restaurants with At Table Dining on; while none is, it names them all.
+  const mapped = room ? tableRestaurants(room) : [];
+  const notServing = mapped.filter((restaurant) => !restaurant.atTableDining);
+  const serving = mapped.filter((restaurant) => restaurant.atTableDining);
   // A bed's QR offers the restaurants at its location with In-room dining on, as the guest sees them.
   const bedRestaurantsQuery = useQuery({
     enabled: room !== null && !table,
@@ -810,8 +821,9 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
     retry: false,
     select: (qrRoom) => qrRoom.restaurants.map((restaurant) => restaurant.restaurantName),
   });
-  const restaurantNames = table ? [table.restaurantName] : (bedRestaurantsQuery.data ?? []);
-  const restaurantList = new Intl.ListFormat('en-GB').format(restaurantNames);
+  const restaurantList = listed(
+    table ? namesOf(serving.length ? serving : mapped) : (bedRestaurantsQuery.data ?? []),
+  );
   const url =
     room && originQuery.data
       ? (table ? tableOrderUrl : roomOrderUrl)(originQuery.data, room.id)
@@ -872,7 +884,9 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
     <Modal
       description={
         table
-          ? `Scanned on a phone, it opens ${table.restaurantName}'s menu with this table filled in; the guest pays by UPI.`
+          ? serving.length > 1
+            ? `Scanned on a phone, it offers ${restaurantList} with this table filled in; the guest pays once by UPI.`
+            : `Scanned on a phone, it opens ${restaurantList}'s menu with this table filled in; the guest pays by UPI.`
           : restaurantList
             ? `Scanned on a phone, it offers In-room dining from ${restaurantList} with this room filled in; the guest pays by UPI.`
             : 'Scanned on a phone, it opens the menu with this room filled in; the guest pays by UPI.'
@@ -883,13 +897,16 @@ function RoomQrDialog({ onClose, room }: Readonly<{ onClose: () => void; room: R
       title={room ? `${roomLabel(room)} · ${room.roomCode}` : 'Room QR'}
     >
       <div className="grid gap-4 text-sm">
-        {table && !table.atTableDining ? (
+        {notServing.length ? (
           <p
             className="rounded-xl bg-ds-status-pending-bg px-3 py-2.5 text-ds-status-pending-fg"
             role="status"
           >
-            At Table Dining is off for {table.restaurantName}, so this QR shows a message instead of
-            the menu. Switch it on in Restaurants.
+            At Table Dining is off for {listed(namesOf(notServing))}, so this QR{' '}
+            {serving.length
+              ? `leaves ${notServing.length > 1 ? 'them' : 'it'} out`
+              : 'shows a message instead of the menu'}
+            . Switch it on in Restaurants.
           </p>
         ) : null}
         {bedRestaurantsQuery.data?.length === 0 ? (

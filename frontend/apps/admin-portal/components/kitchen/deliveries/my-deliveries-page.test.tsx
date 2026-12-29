@@ -13,6 +13,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   organizationApi: {
     cancelMachinePayment: vi.fn(),
+    collectDeliveryPayment: vi.fn(),
     getMachinePayment: vi.fn(),
     listMyDeliveries: vi.fn(),
     markOrderDelivered: vi.fn(),
@@ -257,7 +258,7 @@ describe('when to ring', () => {
   });
 });
 
-describe('a Pay later bill collected at the bed on the steward’s Pine Labs machine', () => {
+describe('a Pay later bill collected at the bed by the steward', () => {
   const owing = order({ collect: { amount: 150, machineName: 'Ward EDC 1' } });
   const payment = (status: 'CANCELLED' | 'PAID' | 'PENDING') => ({
     amount: 150,
@@ -285,7 +286,7 @@ describe('a Pay later bill collected at the bed on the steward’s Pine Labs mac
     expect(readyList.queryByRole('button', { name: 'Delivered' })).toBeNull();
     await user.click(await readyList.findByRole('link', { name: 'Collect ₹150.00' }));
 
-    expect(await screen.findByText('Collect ₹150.00 on Ward EDC 1')).toBeInTheDocument();
+    expect(await screen.findByText('Collect ₹150.00')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delivered' })).toBeNull();
   });
 
@@ -317,15 +318,71 @@ describe('a Pay later bill collected at the bed on the steward’s Pine Labs mac
     );
     const { user } = renderScreen(<MyDeliveriesPageClient />);
 
-    await user.click(await screen.findByRole('button', { name: 'UPI QR' }));
+    await user.click(await screen.findByRole('button', { name: 'UPI' }));
     expect(api.startMachinePayment).toHaveBeenCalledWith('o-1', 'UPI');
     await user.click(await screen.findByRole('button', { name: 'Cancel payment' }));
 
     expect(api.cancelMachinePayment).toHaveBeenCalledWith('o-1');
     expect(
-      await screen.findByText('Not paid on the machine. Try again, or the guest pays at the till.'),
+      await screen.findByText('Not paid on the machine. Try again, or take it another way.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Card' })).toBeEnabled();
+  });
+
+  // The user, 2026-12-29: the till's ways to pay are the delivery person's now.
+  it('takes cash, once they say they have it, and opens Delivered', async () => {
+    at('/deliveries?order=o-1');
+    api.collectDeliveryPayment.mockReturnValue(reply({ collected: true, payment: null }));
+    const { user } = renderScreen(<MyDeliveriesPageClient />);
+
+    const modes = within(await screen.findByRole('group', { name: 'Payment mode' }));
+    expect(modes.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Cash',
+      'UPI',
+      'Card',
+      'Other',
+    ]);
+    await user.click(modes.getByRole('button', { name: 'Cash' }));
+    expect(api.collectDeliveryPayment).not.toHaveBeenCalled();
+    api.listMyDeliveries.mockReturnValue(reply([{ ...owing, collect: null }]));
+    await user.click(screen.getByRole('button', { name: 'Received ₹150.00 in cash' }));
+
+    expect(api.collectDeliveryPayment).toHaveBeenCalledWith('o-1', { paymentMode: 'CASH' });
+    expect(await screen.findByRole('button', { name: 'Delivered' })).toBeInTheDocument();
+  });
+
+  it('takes a payment made elsewhere under Other, only with its transaction ID', async () => {
+    at('/deliveries?order=o-1');
+    api.collectDeliveryPayment.mockReturnValue(reply({ collected: true, payment: null }));
+    const { user } = renderScreen(<MyDeliveriesPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'Other' }));
+    const paidBy = within(screen.getByRole('group', { name: 'Paid by' }));
+    await user.click(paidBy.getByRole('button', { name: 'UPI' }));
+    const collect = screen.getByRole('button', { name: 'Collect ₹150.00' });
+    expect(collect).toBeDisabled();
+    await user.type(screen.getByLabelText('Transaction ID'), ' TXN-9 ');
+    await user.click(collect);
+
+    expect(api.collectDeliveryPayment).toHaveBeenCalledWith('o-1', {
+      paymentMode: 'UPI',
+      paymentReference: 'TXN-9',
+    });
+  });
+
+  it('with no Pine Labs machine: UPI and Card point to Other', async () => {
+    api.listMyDeliveries.mockReturnValue(
+      reply([order({ collect: { amount: 150, machineName: null } })]),
+    );
+    at('/deliveries?order=o-1');
+    renderScreen(<MyDeliveriesPageClient />);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cash' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Card' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'UPI' })).toBeDisabled();
+    expect(
+      screen.getByText('No Pine Labs machine with this order: take UPI or card under Other.'),
+    ).toBeInTheDocument();
   });
 
   it('says why it could not be sent, such as no shift open at the till', async () => {

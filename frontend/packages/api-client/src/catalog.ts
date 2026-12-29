@@ -33,7 +33,7 @@ export interface Item {
   isActive: boolean;
   itemCode: string;
   itemName: string;
-  /** MRP once mapped to a store, READYMADE once mapped to a kitchen; null until then. */
+  /** What it was first mapped as, offered first on a new menu entry; each entry has its own. */
   itemType: ItemType | null;
   preparationTimeMinutes: number | null;
   type: FoodType;
@@ -204,7 +204,7 @@ export interface KitchenItemInput {
   categoryId: string;
   isActive?: boolean;
   itemId: string;
-  /** Readymade (made ahead) or Live (made to order); applies to the item in every kitchen. */
+  /** Readymade (made ahead) or Live (made to order); each menu entry keeps its own. */
   itemType?: KitchenItemType;
   kitchenId: string;
 }
@@ -216,6 +216,8 @@ export interface KitchenItemListQuery extends ListQuery {
   itemId?: string;
   itemType?: KitchenItemType | '';
   kitchenId?: string;
+  /** Only items on the menu of a restaurant there. */
+  onMenu?: boolean;
 }
 
 export type RestaurantMenuDayOfWeek =
@@ -251,6 +253,8 @@ export interface RestaurantMenu {
   isGstInclusive: boolean;
   item: ItemSummary;
   itemId: string;
+  /** This entry's own type, never shared with the item's other menus. */
+  itemType: ItemType;
   kitchen: Pick<Kitchen, 'id' | 'isActive' | 'kitchenCode' | 'kitchenName'> | null;
   kitchenId: string | null;
   preparationTimeMinutes: number | null;

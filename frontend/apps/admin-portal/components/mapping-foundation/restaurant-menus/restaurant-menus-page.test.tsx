@@ -114,6 +114,7 @@ const dosaMenu: RestaurantMenu = {
   isGstInclusive: false,
   item: dosa,
   itemId: dosa.id,
+  itemType: 'READYMADE',
   kitchen: mainKitchen,
   kitchenId: mainKitchen.id,
   menuItemCode: 'RMI0001',

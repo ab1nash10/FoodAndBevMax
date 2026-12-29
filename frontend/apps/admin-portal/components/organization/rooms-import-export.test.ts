@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import {
   startRoomImport,
   startTableImport,
+  tableColumns,
   type RoomImportApi,
   type TableImportApi,
 } from './rooms-import-export';
@@ -161,8 +162,8 @@ describe('tables import', () => {
     ).toBe('updated');
     expect(await importRow(row({ Restaurant: 'rst-0001', 'Table name': 't5' }))).toBe('updated');
     expect(calls).toEqual([
-      ['update', { id: 't1', isActive: false, roomName: 'T5A' }],
-      ['update', { id: 't1', isActive: true, roomName: 't5' }],
+      ['update', { id: 't1', isActive: false, restaurantIds: [cafe.id], roomName: 'T5A' }],
+      ['update', { id: 't1', isActive: true, restaurantIds: [cafe.id], roomName: 't5' }],
     ]);
   });
 
@@ -182,12 +183,40 @@ describe('tables import', () => {
     ).toBe('created');
     expect(calls[0]).toEqual([
       'create',
-      { hospitalId: ppg.id, isActive: true, restaurantId: cafe.id, roomName: 'Window 2' },
+      { hospitalId: ppg.id, isActive: true, restaurantIds: [cafe.id], roomName: 'Window 2' },
     ]);
     expect(calls[1]?.[0]).toBe('update');
     expect(calls[2]).toEqual([
       'create',
-      { hospitalId: saket.id, isActive: true, restaurantId: bistro.id, roomName: 'T1' },
+      { hospitalId: saket.id, isActive: true, restaurantIds: [bistro.id], roomName: 'T1' },
+    ]);
+  });
+
+  test('several restaurants in one cell share the table; only its code takes one off', async () => {
+    const { api, calls } = tablesApi();
+    const juice = {
+      ...cafe,
+      id: 'rest-3',
+      restaurantCode: 'RST-0003',
+      restaurantName: 'Juice Bar',
+    };
+    const shared = { ...t5, moreRestaurants: [{ ...juice, atTableDining: true }] } as Room;
+    api.listRestaurants = () => Promise.resolve(page([cafe, juice, bistro] as Restaurant[]));
+    api.listRooms = () => Promise.resolve(page([shared]));
+    const importRow = await startTableImport(api, ppg.id);
+
+    // As exported, so it imports back as it is.
+    const cell = tableColumns.find((column) => column.header === 'Restaurant')!.value(shared);
+    expect(cell).toBe('Cafe Max; Juice Bar');
+    await importRow(row({ Restaurant: cell as string, 'Table name': 'T6' }));
+    // By name at any of its restaurants: the others stay.
+    await importRow(row({ Restaurant: 'Juice Bar', 'Table name': 'T5' }));
+    // By code: the row's restaurants are the table's.
+    await importRow(row({ Restaurant: 'Juice Bar', 'Table code': 'T-000001', 'Table name': 'T5' }));
+    expect(calls.map(([call, body]) => [call, (body as RoomInput).restaurantIds])).toEqual([
+      ['create', ['rest-1', 'rest-3']],
+      ['update', ['rest-1', 'rest-3']],
+      ['update', ['rest-3']],
     ]);
   });
 
@@ -207,6 +236,6 @@ describe('tables import', () => {
     ).rejects.toThrow(/No table has code T-9/);
     await expect(
       unscoped(row({ Restaurant: 'RST-0002', 'Table code': 'T-000001', 'Table name': 'T5' })),
-    ).rejects.toThrow(/stays at its restaurant/);
+    ).rejects.toThrow(/stays at its location/);
   });
 });

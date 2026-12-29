@@ -1253,12 +1253,10 @@ describe('what the till offers by the cashier’s rights', () => {
     expect(api.createPosBill).toHaveBeenCalledWith(
       expect.objectContaining({ channel: 'ROOM', roomNumber: 'SMT-ICU-1-6' }),
     );
-    expect(await screen.findByRole('dialog', { name: 'Bill completed' })).toHaveTextContent(
-      'Paid by Cash · Bed SMT-ICU-1-6',
-    );
   });
 
-  it('bills a room order Pay later: nothing taken now, collected later from Bill history', async () => {
+  // The user, 2026-12-29: the delivery person takes a room order's payment, never the till.
+  it('bills a room order Pay later only: nothing to take at the till', async () => {
     signedIn([...tillAccess, 'POS_ROOM_ORDER']);
     api.listPosBeds.mockImplementation(() => reply([{ id: 'b3', roomName: '1635-D' }]));
     api.createPosBill.mockImplementation(() =>
@@ -1268,22 +1266,33 @@ describe('what the till offers by the cashier’s rights', () => {
     await screen.findByRole('list', { name: 'Categories' });
     const modes = () => within(screen.getByRole('group', { name: 'Payment mode' }));
 
+    const offered = () =>
+      modes()
+        .getAllByRole('button')
+        .map((button) => button.textContent);
     // Counter orders are paid there and then: no Pay later.
-    expect(modes().queryByRole('button', { name: /Pay later/ })).not.toBeInTheDocument();
+    expect(offered()).toEqual(['Cash', 'UPI', 'Card', 'Other']);
     await user.click(screen.getByRole('button', { name: 'Room' }));
-    await user.click(modes().getByRole('button', { name: /Pay later/ }));
+    expect(offered()).toEqual(['Pay later']);
+    expect(modes().getByRole('button', { name: 'Pay later' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await user.type(screen.getByRole('combobox', { name: 'Bed number' }), '1635-d{Enter}');
     await addTwoSandwiches(user);
     // Nothing to tender.
-    expect(screen.queryByText('RECEIVED')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Cash received' })).not.toBeInTheDocument();
     await complete(user);
 
     expect(api.createPosBill).toHaveBeenCalledWith(
       expect.objectContaining({ channel: 'ROOM', paymentMode: 'PAY_LATER', roomNumber: '1635-D' }),
     );
     expect(await screen.findByRole('dialog', { name: 'Bill completed' })).toHaveTextContent(
-      'Pay later: collect it in Bill history · Bed 1635-D',
+      'Pay later: paid at delivery · Bed 1635-D',
     );
+    await user.click(screen.getByRole('button', { name: /New bill|New order/ }));
+    await user.click(screen.getByRole('button', { name: 'Counter' }));
+    expect(offered()).toEqual(['Cash', 'UPI', 'Card', 'Other']);
   });
 
   it('takes a typed bed only when it is on the list: Enter picks the first match', async () => {
@@ -1314,11 +1323,6 @@ describe('what the till offers by the cashier’s rights', () => {
     const { user } = renderScreen(<BillingPageClient />);
     await screen.findByRole('list', { name: 'Categories' });
     await user.click(screen.getByRole('button', { name: 'Room' }));
-    await user.click(
-      within(screen.getByRole('group', { name: 'Payment mode' })).getByRole('button', {
-        name: /Pay later/,
-      }),
-    );
     const bed = screen.getByRole('combobox', { name: 'Bed number' });
     await user.type(bed, '701{Enter}');
     expect(bed).toHaveValue('701 · Bed A');

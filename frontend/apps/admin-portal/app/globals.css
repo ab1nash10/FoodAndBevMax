@@ -1033,13 +1033,15 @@
 }
 
 /* A save confirmed in place (lib/flash-record.ts): the record's row glows green, a green bar runs
-   down its left edge and a "Saved" tag shows at the end of its first cell, then all of it fades.
+   down its left edge and a "Saved" tag shows at the end of the cell that names it (the second one
+   where the first holds only a tick box), then all of it fades.
    Anything else with data-record-id (a card) glows the same way through a ring. */
 tr[data-flash] {
   animation: record-flash 1.8s ease-out;
 }
 
-tr[data-flash] > td:first-child {
+tr[data-flash] > td:first-child,
+tr[data-flash] > td:first-child:has(input[type='checkbox']) + td {
   position: relative;
 }
 
@@ -1053,7 +1055,8 @@ tr[data-flash] > td:first-child::before {
   animation: record-flash-fade 1.8s ease-out both;
 }
 
-tr[data-flash] > td:first-child::after {
+tr[data-flash] > td:first-child:not(:has(input[type='checkbox']))::after,
+tr[data-flash] > td:first-child:has(input[type='checkbox']) + td::after {
   content: '✓ Saved';
   position: absolute;
   top: 50%;
@@ -1113,7 +1116,7 @@ tr[data-flash] > td:first-child::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  tr[data-flash] > td:first-child::after {
+  tr[data-flash] > td::after {
     animation-timing-function: linear;
   }
 }

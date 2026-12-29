@@ -105,6 +105,8 @@ describe('current stock (Kitchen)', () => {
     await screen.findByText('Samosa');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Restaurant' }), 'Tea Stall');
     expect(await screen.findByText(/No current stock/)).toBeInTheDocument();
+    // Why an item of its menu may be missing (the user, 2026-12-29).
+    expect(screen.getByText(/Live items are made to order/)).toBeInTheDocument();
     unmount();
 
     at('/inventory/current-stock');

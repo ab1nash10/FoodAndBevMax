@@ -92,8 +92,8 @@ export interface RoomDeliveries {
 
 /** One of a steward's room orders today: to take, delivered, or given back. */
 export type Delivery = RestaurantOrder & {
-  /** A Pay later bill to take on their Pine Labs machine at the bed before Delivered. */
-  collect: { amount: number; machineName: string } | null;
+  /** A Pay later bill to take at the bed before Delivered; no machine: cash, or paid elsewhere. */
+  collect: { amount: number; machineName: string | null } | null;
   deliveredAt: string | null;
   /** Placed on the guest's phone: Delivered needs their code (scanned from their QR, or typed). */
   needsCode: boolean;

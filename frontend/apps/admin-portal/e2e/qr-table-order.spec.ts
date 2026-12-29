@@ -21,8 +21,19 @@ test('a table QR opens the menu with the table fixed, and the order is served th
 
   await page.route('**/qr/tables/table-1', (route) =>
     json(route, {
+      locationName: 'Saket',
       restaurantId: 'restaurant-1',
       restaurantName: 'Cafe Max',
+      restaurants: [
+        {
+          id: 'restaurant-1',
+          open: true,
+          opensAt: null,
+          readyMinutes: null,
+          restaurantName: 'Cafe Max',
+          token: 't',
+        },
+      ],
       tableName: 'Window 2',
       token: 't',
     }),

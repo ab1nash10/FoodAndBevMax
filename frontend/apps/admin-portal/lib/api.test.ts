@@ -60,3 +60,26 @@ test('two tabs renewing at once: the server is asked once, and both carry on sig
   assert.deepEqual(tokens, ['a2', 'a2']);
   assert.equal(refresh.mock.calls.length, 1);
 });
+
+test('every POS screen sends the till key, the tiles’ own address included; no other screen does', async () => {
+  const { TILL_KEY_STORAGE_KEY } = await import('./auth-storage');
+  window.localStorage.setItem(TILL_KEY_STORAGE_KEY, 'till_k');
+  let sent: string | null = null;
+  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+    sent = new Headers(init.headers).get('X-Till-Key');
+    return Promise.resolve(new Response('{"data":null}', { status: 200 }));
+  });
+  // The API client takes fetch as it is made, so the stub comes first.
+  const { organizationApi } = await openTab();
+  const sentFrom = async (pathname: string) => {
+    window.location.pathname = pathname;
+    await organizationApi.getPosBill('bill-1');
+    return sent;
+  };
+
+  assert.equal(await sentFrom('/fandb/pos/history'), 'till_k');
+  // Bill history was open at this address, and its Print was refused (2026-12-29).
+  assert.equal(await sentFrom('/fandb/pos'), 'till_k');
+  assert.equal(await sentFrom('/fandb/masters/pos'), null);
+  assert.equal(await sentFrom('/fandb/dashboard'), null);
+});

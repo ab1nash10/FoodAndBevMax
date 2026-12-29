@@ -164,7 +164,7 @@ export function CurrentStockPageClient() {
             <QueryState
               colSpan={colSpan}
               error={query.error}
-              hint="Items show here once they are on a restaurant's menu, or nothing matches the filters."
+              hint="Readymade items on a restaurant's menu show here. Live items are made to order, so they hold no stock."
               isError={query.isError}
               isLoading={query.isLoading}
               label="current stock"

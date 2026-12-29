@@ -1,10 +1,17 @@
 'use client';
 
 import type { KioskCartLine } from '@/lib/kiosk';
-import type { QrRoom } from '@aahar/api-client';
+import type { MultiQrOrderInput, MultiQrOrderView, QrRoom } from '@aahar/api-client';
 import { roomLabel } from '@/lib/room-label';
 import { useQuery } from '@tanstack/react-query';
-import { BedDouble, ChevronRight, ConciergeBell, Loader2, ReceiptText } from 'lucide-react';
+import {
+  BedDouble,
+  ChevronRight,
+  ConciergeBell,
+  Loader2,
+  ReceiptText,
+  UtensilsCrossed,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { MaxHealthcareMark } from '@/components/design-system';
 import { getApiErrorMessage, publicOrganizationApi } from '@/lib/api';
@@ -28,17 +35,89 @@ type Restaurant = QrRoom['restaurants'][number];
 
 const card = 'flex items-center gap-3.5 rounded-[18px] p-4';
 
-/**
- * A bed's QR: where the food goes, this phone's order in progress, and the restaurants that
- * deliver to rooms there (In Room Dining), open or not. Dishes from any of the open ones go in
- * one order, paid once and delivered to the bed (the user, 2026-12-23).
- */
+/** What the shared screens call the place its food goes to. */
+const words = {
+  bed: {
+    going: 'Delivering to your bed',
+    help: 'Please ask the ward staff for help.',
+    icon: BedDouble,
+    none: 'No restaurant here delivers to rooms right now. Please ask the ward staff.',
+    restaurants: 'Restaurants that deliver to your bed',
+    tile: 'bg-orange-700',
+    title: 'text-orange-800',
+  },
+  table: {
+    going: 'Served at your table',
+    help: 'Please ask the staff for help.',
+    icon: UtensilsCrossed,
+    none: 'No restaurant here takes orders at the table right now. Please ask the staff.',
+    restaurants: 'Restaurants that serve your table',
+    tile: 'bg-teal-700',
+    title: 'text-teal-800',
+  },
+};
+
+/** A bed's QR: its room and the restaurants that deliver to rooms there (In Room Dining). */
 export function RoomQr({
+  roomId,
+  ...order
+}: Readonly<{ orderId?: string; orderKey?: string; roomId: string }>) {
+  const roomQuery = useQuery({
+    queryFn: async () => (await publicOrganizationApi.getQrRoom(roomId)).data,
+    queryKey: ['qr-room', roomId],
+    retry: false,
+  });
+  const room = roomQuery.data;
+
+  return (
+    <SharedQr
+      {...order}
+      at="bed"
+      error={roomQuery.error}
+      id={`room:${roomId}`}
+      loading={roomQuery.isLoading}
+      place={
+        room && {
+          address: room.locationAddress ?? room.locationName,
+          location: room.locationName,
+          name: roomLabel(room),
+          restaurants: room.restaurants,
+        }
+      }
+      placeOrder={async (input) =>
+        (await publicOrganizationApi.createRoomQrOrder(roomId, input)).data
+      }
+    />
+  );
+}
+
+/**
+ * One QR for several restaurants, a bed's or a table's: where the food goes, this phone's order
+ * in progress, and the restaurants, open or not. Dishes from any of the open ones go in one
+ * order, paid once and brought there (the user, 2026-12-23; tables 2026-12-29).
+ */
+export function SharedQr({
+  at,
+  error,
+  id,
+  loading,
   orderId,
   orderKey,
-  roomId,
-}: Readonly<{ orderId?: string; orderKey?: string; roomId: string }>) {
-  const scanned = { restaurantId: `multi:room:${roomId}` };
+  place,
+  placeOrder,
+}: Readonly<{
+  at: 'bed' | 'table';
+  error: unknown;
+  /** The QR's own id: this phone's order is kept under it. */
+  id: string;
+  loading: boolean;
+  orderId?: string;
+  orderKey?: string;
+  place?: { address: string; location: string; name: string; restaurants: Restaurant[] };
+  placeOrder: (input: MultiQrOrderInput) => Promise<MultiQrOrderView>;
+}>) {
+  const scanned = { restaurantId: `multi:${id}` };
+  const text = words[at];
   const [active, setActive] = useState<{ id: string; key: string } | null>(
     orderId && orderKey ? { id: orderId, key: orderKey } : null,
   );
@@ -47,11 +126,6 @@ export function RoomQr({
   const [checkout, setCheckout] = useState(false);
   const [orders, setOrders] = useState<null | 'all' | { id: string; key: string }>(null);
   const [latest, setLatest] = useState<{ id: string; key: string } | null>(null);
-  const roomQuery = useQuery({
-    queryFn: async () => (await publicOrganizationApi.getQrRoom(roomId)).data,
-    queryKey: ['qr-room', roomId],
-    retry: false,
-  });
   // This phone's newest order, read after the page is up (the server has no phone storage).
   useEffect(() => setLatest(myOrders()[0] ?? null), []);
   const latestQuery = useQuery({
@@ -61,20 +135,20 @@ export function RoomQr({
     refetchInterval: 15_000,
     retry: false,
   });
-  // Back from the payment page, or the bed's QR opened again: the order this phone placed here.
+  // Back from the payment page, or the QR opened again: the order this phone placed here.
   useEffect(() => {
     if (active) saveOrder(scanned, active);
     else setActive(savedOrder(scanned));
   }, []);
   const setCart = (restaurantId: string, update: (cart: KioskCartLine[]) => KioskCartLine[]) =>
     setCarts((current) => ({ ...current, [restaurantId]: update(current[restaurantId] ?? []) }));
-  const room = roomQuery.data;
-  const filled = (room?.restaurants ?? []).filter(({ id }) => (carts[id] ?? []).length > 0);
+  const destination = place && (at === 'bed' ? { bed: place.name } : { table: place.name });
+  const filled = (place?.restaurants ?? []).filter(({ id }) => (carts[id] ?? []).length > 0);
   const itemCount = filled
     .flatMap(({ id }) => carts[id]!)
     .reduce((sum, line) => sum + line.quantity, 0);
   const total = filled.reduce((sum, { id }) => sum + cartTotals(carts[id]!, 0).grandTotal, 0);
-  const restaurant = room?.restaurants.find(({ id }) => id === browsing);
+  const restaurant = place?.restaurants.find(({ id }) => id === browsing);
   const going = latestQuery.data && !latestQuery.data.settled ? latestQuery.data : null;
 
   if (orders) {
@@ -89,7 +163,7 @@ export function RoomQr({
     return (
       <QrScreen>
         <MultiProgress
-          bed={room ? roomLabel(room) : 'your bed'}
+          at={at}
           onStartOver={() => {
             saveOrder(scanned, null);
             setActive(null);
@@ -99,18 +173,18 @@ export function RoomQr({
             window.history.replaceState(null, '', returnUrlFor(window.location.href));
           }}
           order={active}
-          restaurants={room?.restaurants ?? []}
+          restaurants={place?.restaurants ?? []}
         />
       </QrScreen>
     );
   }
-  if (room && checkout && filled.length > 0) {
+  if (place && checkout && filled.length > 0) {
     return (
       <QrScreen>
         <MultiCheckout
-          bed={roomLabel(room)}
+          {...destination}
           carts={carts}
-          location={room.locationName}
+          location={place.location}
           onBack={() => setCheckout(false)}
           onChange={(restaurantId, item, quantity) =>
             setCart(restaurantId, (cart) => setQuantity(cart, item, quantity))
@@ -119,19 +193,17 @@ export function RoomQr({
             saveOrder(scanned, order);
             setActive(order);
           }}
-          place={async (input) =>
-            (await publicOrganizationApi.createRoomQrOrder(roomId, input)).data
-          }
+          place={placeOrder}
           restaurants={filled}
         />
       </QrScreen>
     );
   }
-  if (room && restaurant) {
+  if (place && restaurant) {
     return (
       <QrScreen>
         <RestaurantMenu
-          bed={roomLabel(room)}
+          {...destination}
           cart={carts[restaurant.id] ?? []}
           onBack={() => setBrowsing(null)}
           onCheckout={() => setCheckout(true)}
@@ -161,14 +233,14 @@ export function RoomQr({
         </h1>
       </header>
       <div className="-mt-[52px] flex flex-1 flex-col gap-3 px-4 pb-8">
-        {roomQuery.isLoading ? (
+        {loading ? (
           <div className={cn(card, 'justify-center bg-ds-surface py-10')}>
             <Loader2 aria-label="Loading" className="h-8 w-8 animate-spin text-ds-link" />
           </div>
-        ) : !room ? (
+        ) : !place ? (
           <div className="-mx-4">
             <Notice tone="bad" title="This QR code is not working">
-              {getApiErrorMessage(roomQuery.error)} Please ask the ward staff for help.
+              {getApiErrorMessage(error)} {text.help}
             </Notice>
           </div>
         ) : (
@@ -177,13 +249,18 @@ export function RoomQr({
               aria-label="Where your food goes"
               className={cn(card, 'bg-ds-surface shadow-[0_8px_24px_-12px_rgba(12,46,84,.35)]')}
             >
-              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-[14px] bg-orange-700 text-white">
-                <BedDouble aria-hidden="true" className="h-6 w-6" />
+              <span
+                className={cn(
+                  'grid h-12 w-12 shrink-0 place-items-center rounded-[14px] text-white',
+                  text.tile,
+                )}
+              >
+                <text.icon aria-hidden="true" className="h-6 w-6" />
               </span>
               <div className="min-w-0">
-                <p className="text-[13px] font-semibold text-orange-800">Delivering to your bed</p>
-                <p className="text-[19px] font-extrabold leading-tight">{roomLabel(room)}</p>
-                <p className="text-sm text-ds-muted">{room.locationAddress ?? room.locationName}</p>
+                <p className={cn('text-[13px] font-semibold', text.title)}>{text.going}</p>
+                <p className="text-[19px] font-extrabold leading-tight">{place.name}</p>
+                <p className="text-sm text-ds-muted">{place.address}</p>
               </div>
             </section>
 
@@ -217,19 +294,17 @@ export function RoomQr({
               </button>
             ) : null}
 
-            <h2 className="mx-1 mt-3 text-[15px] font-bold text-ds-text-2">
-              Restaurants that deliver to your bed
-            </h2>
-            {room.restaurants.length === 0 ? (
+            <h2 className="mx-1 mt-3 text-[15px] font-bold text-ds-text-2">{text.restaurants}</h2>
+            {place.restaurants.length === 0 ? (
               <p
                 className="rounded-[18px] bg-ds-status-pending-bg p-4 text-base text-ds-status-pending-fg"
                 role="status"
               >
-                No restaurant here delivers to rooms right now. Please ask the ward staff.
+                {text.none}
               </p>
             ) : (
               <ul aria-label="Restaurants" className="grid gap-3">
-                {room.restaurants.map((restaurant) => (
+                {place.restaurants.map((restaurant) => (
                   <li key={restaurant.id}>
                     <RestaurantCard
                       count={(carts[restaurant.id] ?? []).reduce(

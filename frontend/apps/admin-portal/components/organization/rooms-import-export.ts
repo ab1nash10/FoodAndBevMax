@@ -17,6 +17,7 @@ import {
   getLocationDisplayName,
 } from '@/components/organization/shared/locations';
 import { withBasePath } from '@/lib/base-path';
+import { tableRestaurants } from '@/lib/room-label';
 
 /** A room as exported: with the link its QR holds. */
 export type RoomRow = Room & { qrLink?: string };
@@ -25,14 +26,14 @@ export type RoomRow = Room & { qrLink?: string };
 export const roomOrderUrl = (origin: string, roomId: string) =>
   `${origin}${withBasePath(`/order/room/${roomId}`)}`;
 
-/** The address a dine-in table's QR opens: its restaurant's menu, with the table filled in. */
+/** The address a dine-in table's QR opens: its restaurants' menus, with the table filled in. */
 export const tableOrderUrl = (origin: string, tableId: string) =>
   `${origin}${withBasePath(`/order/table/${tableId}`)}`;
 
 const updatedAt = (room: RoomRow) =>
   new Date(room.updatedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 
-/** The Tables tab's import and export: each table with its restaurant (and QR link, exported). */
+/** The Tables tab's import and export: each table with its restaurants (and QR link, exported). */
 export const tableColumns: Array<CsvColumn<RoomRow>> = [
   {
     header: 'Table code',
@@ -50,9 +51,12 @@ export const tableColumns: Array<CsvColumn<RoomRow>> = [
   {
     example: 'Cafe Max',
     header: 'Restaurant',
-    hint: 'The restaurant’s name or code, at the row’s location.',
+    hint: 'The restaurant’s name or code, at the row’s location. Several share the table with ; between them. A row with a Table code sets exactly these; without one, they are added to the table’s own.',
     required: true,
-    value: (room) => room.restaurant?.restaurantName,
+    value: (room) =>
+      tableRestaurants(room)
+        .map((restaurant) => restaurant.restaurantName)
+        .join('; '),
   },
   {
     example: 'PPG',
@@ -138,7 +142,12 @@ export interface RoomImportApi {
   }): Promise<ApiResponse<ApiList<Room>>>;
   updateRoom(
     id: string,
-    body: { bedId?: string | null; isActive?: boolean; roomName?: string },
+    body: {
+      bedId?: string | null;
+      isActive?: boolean;
+      restaurantIds?: string[];
+      roomName?: string;
+    },
   ): Promise<unknown>;
 }
 
@@ -221,8 +230,8 @@ export interface TableImportApi extends RoomImportApi {
 }
 
 /**
- * Reads one row of tables: its restaurant by code or name (at the row's location), then the table
- * by code, else by name at that restaurant; adds it when new.
+ * Reads one row of tables: its restaurants by code or name (at the row's location), then the table
+ * by code, else by name at any of them; adds it when new.
  */
 export async function startTableImport(
   api: TableImportApi,
@@ -236,7 +245,12 @@ export async function startTableImport(
   ]);
   const byCode = new Map(tables.map((table) => [table.roomCode.toUpperCase(), table]));
   const byName = new Map(
-    tables.map((table) => [`${table.restaurantId}:${table.roomName.toLowerCase()}`, table]),
+    tables.flatMap((table) =>
+      tableRestaurants(table).map((restaurant) => [
+        `${restaurant.id}:${table.roomName.toLowerCase()}`,
+        table,
+      ]),
+    ),
   );
   const locationByCode = new Map(
     locations.map((location) => [getLocationCode(location).toUpperCase(), location]),
@@ -254,51 +268,75 @@ export async function startTableImport(
     if (locationCode && !location) throw new Error(`No location has code ${locationCode}.`);
 
     const hospitalId = location?.id ?? scopedHospitalId;
-    const found = restaurants.filter(
-      (restaurant) =>
-        (!hospitalId || restaurant.hospitalId === hospitalId) &&
-        (restaurant.restaurantCode.toUpperCase() === named.toUpperCase() ||
-          restaurant.restaurantName.toLowerCase() === named.toLowerCase()),
-    );
-    const restaurant = found[0];
-
-    if (!restaurant) {
-      throw new Error(
-        `No restaurant ${named}${locationCode ? ` at ${locationCode}` : hospitalId ? ' at this location' : ''}.`,
+    const restaurantNamed = (part: string) => {
+      const found = restaurants.filter(
+        (restaurant) =>
+          (!hospitalId || restaurant.hospitalId === hospitalId) &&
+          (restaurant.restaurantCode.toUpperCase() === part.toUpperCase() ||
+            restaurant.restaurantName.toLowerCase() === part.toLowerCase()),
       );
-    }
-    if (found.length > 1) {
-      throw new Error(
-        `More than one restaurant is named ${named}. Give its code, or a Location code.`,
-      );
-    }
 
-    const match = code ? byCode.get(code) : byName.get(`${restaurant.id}:${name.toLowerCase()}`);
+      if (!found[0]) {
+        throw new Error(
+          `No restaurant ${part}${locationCode ? ` at ${locationCode}` : hospitalId ? ' at this location' : ''}.`,
+        );
+      }
+      if (found.length > 1) {
+        throw new Error(
+          `More than one restaurant is named ${part}. Give its code, or a Location code.`,
+        );
+      }
+
+      return found[0];
+    };
+    const picked = named
+      .split(';')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map(restaurantNamed);
+    const [restaurant] = picked;
+
+    if (!restaurant) throw new Error('Restaurant is required.');
+
+    const nameKey = (restaurantId: string) => `${restaurantId}:${name.toLowerCase()}`;
+    const match = code
+      ? byCode.get(code)
+      : picked.map(({ id }) => byName.get(nameKey(id))).find(Boolean);
 
     if (code && !match)
       throw new Error(`No table has code ${code}. Leave Table code blank to add a table.`);
-    if (match && match.restaurantId !== restaurant.id) {
+    if (match && picked.some(({ hospitalId: at }) => at !== match.hospitalId)) {
       throw new Error(
-        `A table stays at its restaurant; ${match.roomCode} can't move to ${restaurant.restaurantName}.`,
+        `A table stays at its location; ${match.roomCode} can't move to ${restaurant.restaurantName}.`,
       );
     }
+
+    // Found by name only, the table keeps its others too: a row for one of them takes none off.
+    const restaurantIds = [
+      ...new Set([
+        ...(match && !code ? tableRestaurants(match) : []).map(({ id }) => id),
+        ...picked.map(({ id }) => id),
+      ]),
+    ];
 
     const isActive = activeStatus(cells('Table status'), match?.isActive ?? true);
 
     if (match) {
-      await api.updateRoom(match.id, { isActive, roomName: name });
+      await api.updateRoom(match.id, { isActive, restaurantIds, roomName: name });
       return 'updated';
     }
 
     const created = (await api.createRoom({
       hospitalId: restaurant.hospitalId,
       isActive,
-      restaurantId: restaurant.id,
+      restaurantIds,
       roomName: name,
     })) as { data?: Room };
 
     // A later row naming the same table updates it instead of adding it twice.
-    if (created.data) byName.set(`${restaurant.id}:${name.toLowerCase()}`, created.data);
+    if (created.data) {
+      for (const id of restaurantIds) byName.set(nameKey(id), created.data);
+    }
 
     return 'created';
   };

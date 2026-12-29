@@ -140,9 +140,6 @@ import type {
   HospitalListQuery,
   Kitchen,
   QrRoom,
-  QrMulti,
-  MultiRestaurantQr,
-  MultiRestaurantQrInput,
   QrTable,
   Room,
   RoomInput,
@@ -468,11 +465,6 @@ export function createOrganizationApi(options: ApiClientOptions) {
         query: { key },
       });
     },
-    /** Public: a multi-restaurant QR: its restaurants, each with its ordering secret. */
-    getQrMulti(id: string) {
-      return client.request<ApiResponse<QrMulti>>(`/qr/multi/${id}`);
-    },
-    /** Public: dishes from several restaurants, paid once; an order per restaurant. */
     /** Public: one order from a bed's QR across restaurants, paid once, delivered to the bed. */
     createRoomQrOrder(roomId: string, body: MultiQrOrderInput) {
       return client.request<ApiResponse<MultiQrOrderView>>(`/qr/rooms/${roomId}/orders`, {
@@ -480,8 +472,9 @@ export function createOrganizationApi(options: ApiClientOptions) {
         method: 'POST',
       });
     },
-    createMultiQrOrder(id: string, body: MultiQrOrderInput) {
-      return client.request<ApiResponse<MultiQrOrderView>>(`/qr/multi/${id}/orders`, {
+    /** Public: one order from a table's QR across its restaurants, paid once, served there. */
+    createTableQrOrder(tableId: string, body: MultiQrOrderInput) {
+      return client.request<ApiResponse<MultiQrOrderView>>(`/qr/tables/${tableId}/orders`, {
         body,
         method: 'POST',
       });
@@ -1005,6 +998,16 @@ export function createOrganizationApi(options: ApiClientOptions) {
         { method: 'POST' },
       );
     },
+    /** Taken by the steward: cash, or UPI or card paid elsewhere with its transaction ID. */
+    collectDeliveryPayment(
+      id: string,
+      body: { paymentMode: 'CARD' | 'CASH' | 'UPI'; paymentReference?: string },
+    ) {
+      return client.request<ApiResponse<MachinePaymentState>>(`/restaurant-orders/${id}/collect`, {
+        body,
+        method: 'POST',
+      });
+    },
     /** A steward's own room orders today: to take, coming, delivered and given back. */
     listMyDeliveries() {
       return client.request<ApiResponse<Delivery[]>>('/restaurant-orders/deliveries');
@@ -1177,28 +1180,11 @@ export function createOrganizationApi(options: ApiClientOptions) {
     updateRoom(id: string, body: Partial<Omit<RoomInput, 'hospitalId'>>) {
       return client.request<ApiResponse<Room>>(`/rooms/${id}`, { body, method: 'PUT' });
     },
-    listMultiRestaurantQrs(query?: ListQuery & { hospitalId?: string }) {
-      return client.request<ApiResponse<ApiList<MultiRestaurantQr>>>('/multi-restaurant-qrs', {
-        query,
-      });
-    },
-    createMultiRestaurantQr(body: MultiRestaurantQrInput) {
-      return client.request<ApiResponse<MultiRestaurantQr>>('/multi-restaurant-qrs', {
-        body,
-        method: 'POST',
-      });
-    },
-    updateMultiRestaurantQr(id: string, body: Partial<Omit<MultiRestaurantQrInput, 'hospitalId'>>) {
-      return client.request<ApiResponse<MultiRestaurantQr>>(`/multi-restaurant-qrs/${id}`, {
-        body,
-        method: 'PUT',
-      });
-    },
     /** Public: a room's QR, the room and the restaurants that deliver to it. */
     getQrRoom(roomId: string) {
       return client.request<ApiResponse<QrRoom>>(`/qr/rooms/${roomId}`);
     },
-    /** Public: a table's QR, its restaurant's ordering link and the table. */
+    /** Public: a table's QR, the table and its restaurants' ordering links. */
     getQrTable(tableId: string) {
       return client.request<ApiResponse<QrTable>>(`/qr/tables/${tableId}`);
     },
