@@ -6,8 +6,8 @@ export type OrderStatus = 'CANCELLED' | 'COLLECTED' | 'PLACED' | 'PREPARING' | '
 
 export interface Delivery {
   bedNumber: string | null;
-  /** A Pay later bill to take on their Pine Labs machine at the bed before Delivered. */
-  collect: { amount: number; machineName: string } | null;
+  /** A Pay later bill to take at the bed before Delivered; no machine: cash, or paid elsewhere. */
+  collect: { amount: number; machineName: string | null } | null;
   deliveredAt: string | null;
   id: string;
   instructions: string | null;
@@ -35,6 +35,12 @@ export interface MachinePaymentState {
     paymentMode: 'CARD' | 'UPI';
     status: 'CANCELLED' | 'EXPIRED' | 'PAID' | 'PENDING';
   } | null;
+}
+
+/** Taken by hand: cash, or UPI or card paid away from the machine, with its transaction ID. */
+export interface TakenPayment {
+  paymentMode: 'CARD' | 'CASH' | 'UPI';
+  paymentReference?: string;
 }
 
 /** Why a steward could not hand a room order over; the server accepts only these. */

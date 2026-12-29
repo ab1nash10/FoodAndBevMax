@@ -56,10 +56,10 @@ function ReadyCard({ now, order }: { now: number; order: Delivery }) {
       <Items order={order} />
       {order.instructions ? <Instructions text={order.instructions} /> : null}
       {/* A phone order is handed over with the guest's QR; one from the till with a tap. */}
-      {/* A Pay later bill is taken on their Pine Labs machine first, on the order's screen. */}
+      {/* A Pay later bill is paid first, on the order's screen. */}
       {order.collect ? (
         <Button
-          icon="card-outline"
+          icon="wallet-outline"
           label={`Collect ${rupees(order.collect.amount)}`}
           onPress={() => router.push({ params: { id: order.id }, pathname: '/order/[id]' })}
         />

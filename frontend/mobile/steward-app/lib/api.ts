@@ -6,7 +6,13 @@ import { sendHeld } from './held-delivery';
 import { timedFetch } from './timed-fetch';
 import { serviceUrls } from './server';
 import { refreshEndsSession, userOf } from './token';
-import type { Delivery, MachinePaymentState, Tokens, UndeliveredReason } from './types';
+import type {
+  Delivery,
+  MachinePaymentState,
+  TakenPayment,
+  Tokens,
+  UndeliveredReason,
+} from './types';
 
 const urls = serviceUrls(
   process.env.EXPO_PUBLIC_FANDB_URL,
@@ -173,6 +179,12 @@ export const deliveriesApi = {
   notDelivered: (id: string, reason: UndeliveredReason) =>
     authed(`${ORGANIZATION_URL}/restaurant-orders/${id}/not-delivered`, {
       body: JSON.stringify({ reason }),
+      method: 'POST',
+    }),
+  /** Taken in cash, or paid elsewhere: collected onto the bill at once. */
+  collect: (id: string, taken: TakenPayment) =>
+    authed<MachinePaymentState>(`${ORGANIZATION_URL}/restaurant-orders/${id}/collect`, {
+      body: JSON.stringify(taken),
       method: 'POST',
     }),
   /** A Pay later bill's payment on the steward's Pine Labs machine; paid, it is collected. */
