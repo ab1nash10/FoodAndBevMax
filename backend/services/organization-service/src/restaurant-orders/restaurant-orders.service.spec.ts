@@ -646,6 +646,15 @@ test('a bill due on the steward’s machine is delivered only once its payment i
   );
   assert.equal(due.updates.length, 0);
 
+  // With no machine the steward still takes it first (cash, say); the board may let it go unpaid.
+  const cashOnly = setUp({ ...owing, stewardMachineId: null });
+  await assert.rejects(
+    cashOnly.service.markDelivered('order-1', undefined, steward),
+    (error) => error instanceof ConflictException && /Collect ₹150/.test(error.message),
+  );
+  await cashOnly.service.setStatus('order-1', 'COLLECTED', admin);
+  assert.equal(cashOnly.updates[0]?.status, 'COLLECTED');
+
   const collected = setUp({ ...owing, collectedAt: new Date() });
   await collected.service.markDelivered('order-1', undefined, steward);
   assert.equal(collected.updates[0]?.status, 'COLLECTED');
@@ -658,8 +667,8 @@ test('the steward’s list says what to collect on which machine, until it is co
     { ...room, id: 'due', paymentMode: 'PAY_LATER', stewardMachineId: 'machine-1' },
     { ...room, collectedAt: new Date(), id: 'collected', paymentMode: 'PAY_LATER' },
     { ...room, id: 'paid', paymentMode: 'CASH' },
-    // Pay later where no machine is set up: collected at the till, as before.
-    { ...room, id: 'till', paymentMode: 'PAY_LATER', stewardMachineId: null },
+    // Pay later where no machine is set up: taken in cash, or with a transaction ID.
+    { ...room, id: 'cash', paymentMode: 'PAY_LATER', stewardMachineId: null },
   );
 
   const orders = await service.myDeliveries('steward-1');
@@ -670,7 +679,7 @@ test('the steward’s list says what to collect on which machine, until it is co
       ['due', { amount: 150, machineName: 'Ward EDC 1' }],
       ['collected', null],
       ['paid', null],
-      ['till', null],
+      ['cash', { amount: 150, machineName: null }],
     ],
   );
   assert.equal(JSON.stringify(orders).includes('machine-1'), false);

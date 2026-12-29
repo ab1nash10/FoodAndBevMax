@@ -63,7 +63,7 @@ export class KioskService {
       await this.prisma.restaurantMenu.findMany({
         include: {
           category: { select: { categoryName: true, id: true, sortOrder: true } },
-          item: { select: { itemName: true, itemType: true, type: true } },
+          item: { select: { itemName: true, type: true } },
         },
         orderBy: menuOrderBy,
         where: {

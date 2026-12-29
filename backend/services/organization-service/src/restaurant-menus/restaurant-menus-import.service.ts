@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { MenuServeAt, Prisma, type RestaurantMenu } from '@prisma/client';
+import { ItemType, MenuServeAt, Prisma, type RestaurantMenu } from '@prisma/client';
 import {
   cellReader,
   cellText,
@@ -60,6 +60,7 @@ type MenuFields = Pick<
   | 'isFeatured'
   | 'isGstInclusive'
   | 'itemId'
+  | 'itemType'
   | 'kitchenId'
   | 'price'
   | 'restaurantId'
@@ -76,7 +77,13 @@ export interface MenuImportLookups {
     isActive: boolean;
     normalizedName: string;
   }>;
-  items: Array<{ id: string; isActive: boolean; itemCode: string; itemName: string }>;
+  items: Array<{
+    id: string;
+    isActive: boolean;
+    itemCode: string;
+    itemName: string;
+    itemType?: ItemType | null;
+  }>;
   kitchens: Array<{ hospitalId: string; id: string; kitchenCode: string }>;
   /** Live menu entries for the rows' restaurants and items. */
   menus: RestaurantMenu[];
@@ -307,6 +314,14 @@ export async function planMenuImport(
       isFeatured: dto.isFeatured,
       isGstInclusive: dto.isGstInclusive,
       itemId: source.itemId,
+      // Its own type is kept; a new entry, or one now sold from elsewhere, takes the item's usual.
+      itemType: source.storeId
+        ? ItemType.MRP
+        : match?.kitchenId
+          ? undefined
+          : item?.itemType === ItemType.LIVE
+            ? ItemType.LIVE
+            : ItemType.READYMADE,
       kitchenId: source.kitchenId,
       price,
       restaurantId: restaurant?.id ?? '',
@@ -406,7 +421,7 @@ export class RestaurantMenusImportService {
         },
       }),
       client.item.findMany({
-        select: { id: true, isActive: true, itemCode: true, itemName: true },
+        select: { id: true, isActive: true, itemCode: true, itemName: true, itemType: true },
         where: { deletedAt: null, itemCode: { in: cells('itemCode') } },
       }),
       client.itemCategory.findMany({

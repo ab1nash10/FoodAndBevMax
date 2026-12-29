@@ -25,6 +25,7 @@ import {
   SetQrCounterDto,
   SetStewardDto,
   StartMachinePaymentDto,
+  TakePaymentDto,
   UpdateOrderStatusDto,
   DelayOrderDto,
 } from './dto/order-requests.dto';
@@ -247,6 +248,30 @@ export class RestaurantOrdersController {
   ) {
     return {
       data: await this.stewardPayments.start(id, body.paymentMode, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  @Post('restaurant-orders/:id/collect')
+  @ApiBearerAuth('access-token')
+  @Permissions('ORDER_DELIVER')
+  @ApiOperation({
+    summary:
+      'The steward takes a Pay later bill in cash, or as a UPI or card payment made elsewhere',
+  })
+  @ApiOkResponse({ description: 'Payment collected.' })
+  async takePayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: TakePaymentDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.stewardPayments.take(id, body, {
         actorId: getActorId(user),
         ipAddress: getIpAddress(request),
       }),

@@ -5,7 +5,8 @@ import { ItemType, type Prisma } from '@prisma/client';
  * An item's type comes from where it is mapped: to a store it becomes MRP, to a kitchen
  * READYMADE (made ahead) or LIVE (made to order), as its kitchen mapping says; until its first
  * mapping it has none. Since 2026-12-23 an item may be both (a store's MRP and a kitchen's
- * Readymade): it then keeps its kitchen type, and each restaurant menu entry has its own type. Categories are not the item's: each store
+ * Readymade): it then keeps its kitchen type. What it sells as is each restaurant menu entry's own
+ * type (menuItemType); the item's is only the one offered first. Categories are not the item's: each store
  * mapping, kitchen mapping and restaurant menu item has its own (assertUsableCategory).
  */
 
@@ -134,13 +135,10 @@ export async function releaseItemTypeIfUnused(
 }
 
 /**
- * A restaurant menu entry's type (the user, 2026-12-23: one item may be MRP at one restaurant
- * and Readymade at another): from a store it is MRP; from a kitchen, the item's kitchen type.
+ * A restaurant menu entry's type, its own (the user, 2026-12-29: Live at one restaurant must not
+ * make it Live at the others): from a store it is MRP; from a kitchen, Readymade or Live.
  */
-export function menuItemType(menu: {
-  item: { itemType: ItemType | null };
-  storeId: string | null;
-}): ItemType {
+export function menuItemType(menu: { itemType: ItemType; storeId: string | null }): ItemType {
   if (menu.storeId) return ItemType.MRP;
-  return menu.item.itemType === ItemType.LIVE ? ItemType.LIVE : ItemType.READYMADE;
+  return menu.itemType === ItemType.LIVE ? ItemType.LIVE : ItemType.READYMADE;
 }

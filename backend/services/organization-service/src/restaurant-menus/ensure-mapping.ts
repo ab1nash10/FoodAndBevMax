@@ -42,7 +42,10 @@ export async function ensureMapping(
     if (!kitchen) {
       throw new BadRequestException('Pick a kitchen at this restaurant’s location.');
     }
-    const type = await kitchenItemType(tx, itemId, asked);
+    // The type asked for is this menu entry's; it only names an item no kitchen has typed yet.
+    const item = await tx.item.findFirst({ select: { itemType: true }, where: { id: itemId } });
+    const typed = item?.itemType === ItemType.LIVE || item?.itemType === ItemType.READYMADE;
+    const type = await kitchenItemType(tx, itemId, typed ? undefined : asked);
     await classifyItem(tx, itemId, type, actorId);
   } else {
     const store = await tx.store.findFirst({

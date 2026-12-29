@@ -52,7 +52,31 @@ export class KitchenItemsService {
       ...(query.hospitalId ? { kitchen: { hospitalId: query.hospitalId } } : {}),
       ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
       ...(query.itemId ? { itemId: query.itemId } : {}),
-      ...(query.itemType ? { item: { itemType: query.itemType } } : {}),
+      ...(query.itemType || query.onMenu
+        ? {
+            item: {
+              ...(query.itemType && !query.onMenu ? { itemType: query.itemType } : {}),
+              ...(query.onMenu
+                ? {
+                    restaurantMenus: {
+                      some: {
+                        deletedAt: null,
+                        isActive: true,
+                        // Each menu has its own type: Readymade on one of them is enough.
+                        ...(query.itemType ? { itemType: query.itemType } : {}),
+                        kitchenId: { not: null },
+                        restaurant: {
+                          deletedAt: null,
+                          isActive: true,
+                          ...(query.hospitalId ? { hospitalId: query.hospitalId } : {}),
+                        },
+                      },
+                    },
+                  }
+                : {}),
+            },
+          }
+        : {}),
       ...(query.kitchenId ? { kitchenId: query.kitchenId } : {}),
       ...(query.search
         ? {

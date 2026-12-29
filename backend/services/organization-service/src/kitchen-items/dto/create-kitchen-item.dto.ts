@@ -20,7 +20,7 @@ export class CreateKitchenItemDto {
 
   @ApiPropertyOptional({
     description:
-      'READYMADE: made ahead in batches. LIVE: made to order. Applies to the item in every kitchen; left out, the item keeps its kitchen type (READYMADE for a new one).',
+      'READYMADE: made ahead in batches. LIVE: made to order. What the item is offered as first; each restaurant menu entry has its own type. Left out, the item keeps its kitchen type (READYMADE for a new one).',
     enum: [ItemType.READYMADE, ItemType.LIVE],
   })
   @IsIn([ItemType.READYMADE, ItemType.LIVE], { message: 'A kitchen item is Readymade or Live.' })

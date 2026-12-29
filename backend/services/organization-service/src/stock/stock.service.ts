@@ -121,6 +121,7 @@ export class StockService {
                 some: {
                   deletedAt: null,
                   isActive: true,
+                  itemType: ItemType.READYMADE,
                   kitchenId: { not: null },
                   restaurantId: query.menuRestaurantId,
                 },

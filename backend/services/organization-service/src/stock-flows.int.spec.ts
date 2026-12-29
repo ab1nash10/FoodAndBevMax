@@ -1140,7 +1140,19 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
         )) as { items: Body[] }
       ).items.map((row) => row.itemId);
 
+    // Add stock asks for the location's items on a menu: one no till can sell is not among them.
+    const toAdd = async () =>
+      (
+        (await ok(
+          'GET',
+          `/kitchen-items?hospitalId=${fx.hospitalId}&itemId=${itemId}&onMenu=true`,
+        )) as {
+          items: Body[];
+        }
+      ).items.map((row) => row.itemId);
+
     expect(await onMenu()).toEqual([]);
+    expect(await toAdd()).toEqual([]);
     const menu = await ok('POST', '/restaurant-menus', {
       categoryId: fx.categoryId,
       gstPercent: 5,
@@ -1151,6 +1163,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
       roomPrice: 12,
     });
     expect(await onMenu()).toEqual([itemId]);
+    expect(await toAdd()).toEqual([itemId]);
 
     // Kitchen → Current stock: the restaurant's items from its menu at 0, then what its counters
     // hold, days added up.

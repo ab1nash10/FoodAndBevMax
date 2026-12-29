@@ -66,20 +66,20 @@ function setUp(bill: Partial<typeof owing> = {}, { openShift = true, matches = 1
   return { cancelled, collected, saved, service, started, state };
 }
 
-test('only the steward given the bill collects it, and only one given a machine', async () => {
+test('only the steward given the bill collects it, on a machine only if given one', async () => {
   await assert.rejects(
     setUp().service.start('order-1', 'CARD', { actorId: 'steward-2' }),
     NotFoundException,
   );
   await assert.rejects(setUp().service.check('order-1', {}), NotFoundException);
-  // Paid when billed, or given where no machine is set up (the till collects it).
+  // Paid when billed.
   await assert.rejects(
     setUp({ paymentMode: 'CASH' }).service.start('order-1', 'CARD', steward),
     (error) => error instanceof ConflictException && /nothing to collect/.test(error.message),
   );
   await assert.rejects(
     setUp({ stewardMachineId: null as never }).service.start('order-1', 'CARD', steward),
-    (error) => error instanceof ConflictException && /nothing to collect/.test(error.message),
+    (error) => error instanceof ConflictException && /No Pine Labs machine/.test(error.message),
   );
 });
 
@@ -101,6 +101,56 @@ test('the bill’s total goes to the steward’s machine, booked at the till tha
     data: { machinePaymentId: 'pay-2' },
     where: { id: 'order-1', machinePaymentId: null },
   });
+});
+
+// The user, 2026-12-29: the till no longer takes a room order's payment, so the delivery person does.
+test('cash, or a payment made elsewhere with its transaction ID, is collected with or without a machine', async () => {
+  const cash = setUp({ stewardMachineId: null as never });
+  assert.deepEqual(await cash.service.take('order-1', { paymentMode: 'CASH' }, steward), {
+    collected: true,
+    payment: null,
+  });
+  assert.deepEqual(cash.collected[0], [
+    'order-1',
+    { counterId: 'counter-1', paymentMode: 'CASH' },
+    steward,
+  ]);
+
+  const other = setUp();
+  await other.service.take('order-1', { paymentMode: 'UPI', paymentReference: 'TXN-9' }, steward);
+  assert.deepEqual(other.collected[0], [
+    'order-1',
+    { counterId: 'counter-1', paymentMode: 'UPI', paymentReference: 'TXN-9' },
+    steward,
+  ]);
+
+  // Someone else's order, or no shift to count it in: nothing taken.
+  await assert.rejects(
+    setUp().service.take('order-1', { paymentMode: 'CASH' }, { actorId: 'steward-2' }),
+    NotFoundException,
+  );
+  const shut = setUp({}, { openShift: false });
+  await assert.rejects(
+    shut.service.take('order-1', { paymentMode: 'CASH' }, steward),
+    (error) => error instanceof ConflictException && /No shift is open/.test(error.message),
+  );
+  assert.equal(shut.collected.length, 0);
+});
+
+test('cash taken while the machine waits: it leaves the machine first; paid there, that one counts', async () => {
+  const waiting = setUp({ machinePaymentId: 'pay-1' });
+  await waiting.service.take('order-1', { paymentMode: 'CASH' }, steward);
+  assert.deepEqual(waiting.cancelled, ['pay-1']);
+  assert.deepEqual(waiting.collected[0]?.[1], { counterId: 'counter-1', paymentMode: 'CASH' });
+
+  // Paid on the machine a moment ago: collected as that, and the cash is refused.
+  const paid = setUp({ machinePaymentId: 'pay-1' });
+  paid.state.status = 'PAID';
+  await assert.rejects(
+    paid.service.take('order-1', { paymentMode: 'CASH' }, steward),
+    (error) => error instanceof ConflictException && /already paid on the/.test(error.message),
+  );
+  assert.deepEqual(paid.collected[0]?.[1], { counterId: 'counter-1', onlinePaymentId: 'pay-1' });
 });
 
 test('no shift open at the bill’s till: nothing is sent, and the steward is told who opens one', async () => {

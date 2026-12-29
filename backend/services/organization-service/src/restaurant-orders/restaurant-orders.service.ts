@@ -353,7 +353,7 @@ export class RestaurantOrdersService {
           select: {
             restaurantMenu: {
               select: {
-                item: { select: { itemType: true } },
+                itemType: true,
                 preparationTimeMinutes: true,
                 storeId: true,
               },
@@ -514,7 +514,7 @@ export class RestaurantOrdersService {
   /**
    * Gives an order to a steward (or, with null, takes it off them) until it is handed over. A
    * Pay later bill still due goes with the Pine Labs machine they collect it on at the bed, where
-   * the location has one set up; where it has none, the till collects it as before.
+   * the location has one set up; where it has none, they take cash or a transaction ID.
    */
   async setSteward(
     id: string,
@@ -723,16 +723,17 @@ export class RestaurantOrdersService {
         ...order
       }) => ({
         ...order,
-        // A Pay later bill to take on their Pine Labs machine at the bed before Delivered.
-        collect:
-          stewardMachineId && isDue({ collectedAt, paymentMode })
-            ? {
-                amount: toNumber(grandTotal ?? 0),
-                machineName:
-                  machines.find((machine) => machine.id === stewardMachineId)?.name ??
-                  'Pine Labs machine',
-              }
-            : null,
+        // A Pay later bill to take at the bed before Delivered: on their Pine Labs machine (null
+        // where they were given none), in cash, or paid elsewhere.
+        collect: isDue({ collectedAt, paymentMode })
+          ? {
+              amount: toNumber(grandTotal ?? 0),
+              machineName: stewardMachineId
+                ? (machines.find((machine) => machine.id === stewardMachineId)?.name ??
+                  'Pine Labs machine')
+                : null,
+            }
+          : null,
         // Whether the guest's code is needed, never the code: it is theirs to show at the bed.
         needsCode: Boolean(deliveryCode),
         restaurantName: restaurant.restaurantName,
@@ -974,10 +975,15 @@ export class RestaurantOrdersService {
       throw new ConflictException('Give this room order to a steward before marking it delivered.');
     }
 
-    // Given with a Pine Labs machine, a Pay later bill is paid before it is handed over.
-    if (status === OrderStatus.COLLECTED && order.stewardMachineId && isDue(order)) {
+    // A Pay later bill is paid before its steward hands it over. The order board may close one
+    // unpaid only where no Pine Labs machine went with it: the till collects it later.
+    if (
+      status === OrderStatus.COLLECTED &&
+      (steward !== undefined || order.stewardMachineId) &&
+      isDue(order)
+    ) {
       throw new ConflictException(
-        `Collect ₹${toNumber(order.grandTotal ?? 0).toFixed(2)} before marking it delivered: the steward takes it on their Pine Labs machine at the bed (Collect, in their app), or the till collects it.`,
+        `Collect ₹${toNumber(order.grandTotal ?? 0).toFixed(2)} before marking it delivered: the steward takes it at the bed (Collect, in their app), or the till collects it.`,
       );
     }
 

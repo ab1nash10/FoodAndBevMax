@@ -1990,8 +1990,83 @@ describe.skipIf(!databaseUrl)(
         });
       } finally {
         await h.ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, { countedCash: 0, handover: false });
-        // Its location's later Pay later room bills go back to being collected at the till.
+        // Its location's later Pay later room bills go back to needing no machine.
         await h.api('DELETE', `/payment-machines/${machineId}`);
+      }
+    });
+
+    // The user, 2026-12-29: cash, UPI, card and other on the delivery person's app.
+    it('Pay later at the bed: the steward takes cash, or a payment made elsewhere, with no machine', async () => {
+      const shift = await h.ok('POST', '/pos/shifts', { counterId: fx.counterId, openingCash: 0 });
+      const stewardToken = await userWith('Delivery Operator', fx.hospitalId, 'DC');
+      const [steward] = await h.rawQuery<{ id: string }>(
+        'SELECT id FROM users WHERE employee_code = $1',
+        `RODC${run}`.toUpperCase(),
+      );
+      const asSteward = (method: string, path: string, body?: Body) =>
+        h.api(method, path, body, stewardToken);
+      const roomBill = async (name: string) => {
+        const bill = await h.ok('POST', '/pos/orders', {
+          bedNumber: 'B',
+          channel: 'ROOM',
+          clientOrderId: `${name}-${run}`,
+          counterId: fx.counterId,
+          lines: [{ ...shelf, menuId: fx.menuId, quantity: 1 }],
+          paymentMode: 'PAY_LATER',
+          roomNumber: '211',
+        });
+        await h.ok('PATCH', `/restaurant-orders/${idOf(bill)}/steward`, { stewardId: steward!.id });
+        await h.ok('PATCH', `/restaurant-orders/${idOf(bill)}/status`, { status: 'READY' });
+        return bill;
+      };
+      let cashTaken = 0;
+
+      try {
+        const cash = await roomBill('bed-cash');
+        const path = `/restaurant-orders/${idOf(cash)}`;
+        const mine = (await asSteward('GET', '/restaurant-orders/deliveries'))
+          .data as unknown as Body[];
+        expect(mine.find((order) => order.id === idOf(cash))?.collect).toEqual({
+          amount: cash.grandTotal,
+          machineName: null,
+        });
+        expect((await asSteward('POST', `${path}/delivered`)).status).toBe(409);
+        const taken = await asSteward('POST', `${path}/collect`, { paymentMode: 'CASH' });
+        expect([taken.status, taken.data]).toEqual([201, { collected: true, payment: null }]);
+        cashTaken = cash.grandTotal as number;
+        expect((await asSteward('POST', `${path}/collect`, { paymentMode: 'CASH' })).status).toBe(
+          409,
+        );
+        expect((await asSteward('POST', `${path}/delivered`)).status).toBe(201);
+
+        const other = await roomBill('bed-other');
+        const collect = (body: Body) =>
+          asSteward('POST', `/restaurant-orders/${idOf(other)}/collect`, body);
+        const noId = await collect({ paymentMode: 'UPI' });
+        expect([noId.status, noId.body.message]).toEqual([400, 'Enter the transaction ID.']);
+        expect((await collect({ paymentMode: 'PAY_LATER' })).status).toBe(400);
+        expect((await collect({ paymentMode: 'UPI', paymentReference: 'TXN-77' })).status).toBe(
+          201,
+        );
+
+        // Both count in the open shift of the till that billed them, by who took them.
+        const stored = await h.rawQuery<Body>(
+          `SELECT collected_mode::text AS mode, collected_reference AS reference,
+                  collected_shift_id::text AS "shiftId", collected_by::text AS "collectedBy"
+             FROM restaurant_orders WHERE id = ANY($1::uuid[]) ORDER BY placed_at`,
+          [idOf(cash), idOf(other)],
+        );
+        const byThem = { collectedBy: steward!.id, shiftId: idOf(shift) };
+        expect(stored).toEqual([
+          { ...byThem, mode: 'CASH', reference: null },
+          { ...byThem, mode: 'UPI', reference: 'TXN-77' },
+        ]);
+      } finally {
+        const ended = await h.ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, {
+          countedCash: cashTaken,
+          handover: false,
+        });
+        expect(ended.expectedCash).toBe(cashTaken);
       }
     });
   },

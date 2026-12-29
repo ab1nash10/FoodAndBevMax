@@ -181,7 +181,20 @@ export class KitchenProductionsRepository {
         item: {
           deletedAt: null,
           isActive: true,
-          itemType: ItemType.READYMADE,
+          // Readymade by itself, or on the menu of a restaurant there (each menu has its own type).
+          OR: [
+            { itemType: ItemType.READYMADE },
+            {
+              restaurantMenus: {
+                some: {
+                  deletedAt: null,
+                  itemType: ItemType.READYMADE,
+                  kitchenId: { not: null },
+                  restaurant: { hospital: { kitchens: { some: { id: kitchenId } } } },
+                },
+              },
+            },
+          ],
         },
         kitchenId,
       },

@@ -1,6 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { OrderStatus } from '@prisma/client';
-import { IsBoolean, IsEnum, IsIn, IsOptional, IsUUID, Matches, ValidateIf } from 'class-validator';
+import {
+  IsBoolean,
+  IsEnum,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 
 export class ListRestaurantOrdersQueryDto {
   @ApiProperty()
@@ -80,6 +90,21 @@ export class SetStewardDto {
   @IsOptional()
   @IsUUID()
   paymentMachineId?: string | null;
+}
+
+export class TakePaymentDto {
+  @ApiProperty({
+    description: 'Cash, or UPI or card paid away from the machine.',
+    enum: ['CASH', 'CARD', 'UPI'],
+  })
+  @IsIn(['CASH', 'CARD', 'UPI'])
+  paymentMode!: 'CASH' | 'CARD' | 'UPI';
+
+  @ApiPropertyOptional({ description: 'The transaction ID: required for UPI and card.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  paymentReference?: string;
 }
 
 export class StartMachinePaymentDto {

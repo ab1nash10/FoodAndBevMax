@@ -290,9 +290,14 @@ describe.skipIf(!databaseUrl)('reports and dashboard (integration)', { timeout: 
     await bill('room', [B(1)], {
       bedNumber: 'B2',
       channel: 'ROOM',
-      paymentMode: 'CASH',
+      paymentMode: 'PAY_LATER',
       roomNumber: '101',
     }); // 30
+    // Paid in cash when it was billed, as tills did for rooms until 2026-12-29.
+    await h.rawQuery(
+      `UPDATE restaurant_orders SET payment_mode = 'CASH' WHERE id = $1::uuid`,
+      idOf(bills.room!),
+    );
     await bill('void', [B(1)], { paymentMode: 'CASH' }); // 20, then cancelled
     await ok('PATCH', `/pos/orders/${idOf(bills.void!)}/cancel`, { reason: 'Wrong item' });
     await ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, { countedCash: 335, handover: false });

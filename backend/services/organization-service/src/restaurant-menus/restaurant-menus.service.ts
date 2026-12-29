@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { ItemType, MenuServeAt, Prisma } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
-import { assertUsableCategory, menuItemType } from '../common/item-classification';
+import { assertUsableCategory, kitchenItemType, menuItemType } from '../common/item-classification';
 import { formatMasterCode, getNextSequenceNumber } from '../common/master-code-generator';
 import { getOrderBy, getPageMeta, getPagination } from '../common/pagination';
 import { handlePrismaError } from '../common/prisma-errors';
@@ -124,7 +124,7 @@ export class RestaurantMenusService {
       ...(query.itemType === ItemType.MRP
         ? { storeId: { not: null } }
         : query.itemType
-          ? { item: { itemType: query.itemType }, kitchenId: { not: null } }
+          ? { itemType: query.itemType, kitchenId: { not: null } }
           : {}),
       ...(query.restaurantId ? { restaurantId: query.restaurantId } : {}),
       ...(query.search
@@ -222,6 +222,9 @@ export class RestaurantMenusService {
             isActive: dto.isActive ?? true,
             isAvailable: dto.isAvailable ?? true,
             itemId: dto.itemId,
+            itemType: dto.storeId
+              ? ItemType.MRP
+              : await kitchenItemType(tx, dto.itemId, dto.itemType),
             kitchenId: dto.kitchenId ?? null,
             restaurantId: dto.restaurantId,
             storeId: dto.storeId ?? null,
@@ -292,8 +295,7 @@ export class RestaurantMenusService {
           nextKitchenId !== existing.kitchenId ||
           nextStoreId !== existing.storeId ||
           nextCategoryId !== existing.categoryId ||
-          nextRestaurantId !== existing.restaurantId ||
-          dto.itemType !== undefined
+          nextRestaurantId !== existing.restaurantId
         ) {
           await this.assertFromMapping(
             {
@@ -311,6 +313,16 @@ export class RestaurantMenusService {
             tx,
           );
         }
+
+        // This entry's type alone: the item's other menus keep theirs (the user, 2026-12-29).
+        const nextType = nextStoreId
+          ? ItemType.MRP
+          : (dto.itemType ??
+            (existing.kitchenId && nextItemId === existing.itemId
+              ? existing.itemType
+              : await kitchenItemType(tx, nextItemId, undefined)));
+
+        if (nextType !== existing.itemType) data.itemType = nextType;
 
         if (dto.kitchenId !== undefined) {
           data.kitchen = dto.kitchenId ? { connect: { id: dto.kitchenId } } : { disconnect: true };
@@ -491,7 +503,7 @@ export class RestaurantMenusService {
       );
     }
 
-    if (itemType === undefined && (await this.restaurantMenus.matchesMapping(menu, client))) {
+    if (await this.restaurantMenus.matchesMapping(menu, client)) {
       return;
     }
 
@@ -633,7 +645,7 @@ export class RestaurantMenusService {
       category: mapping.category,
       categoryId: mapping.categoryId,
       menuItemCode: mapping.menuItemCode,
-      // This entry's type, not the item's alone (2026-12-23): MRP here, Readymade elsewhere.
+      // This entry's type, not the item's: MRP here, Readymade or Live elsewhere.
       item: { ...mapping.item, itemType: menuItemType(mapping) },
       itemType: menuItemType(mapping),
       itemId: mapping.itemId,

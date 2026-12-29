@@ -54,7 +54,7 @@ export class RoomsController {
 
   @Put(':id')
   @Permissions('ROOM_UPDATE')
-  @ApiOperation({ summary: 'Rename a room or table, or change its status' })
+  @ApiOperation({ summary: "Rename a room or table, change its status, or a table's restaurants" })
   @ApiOkResponse({ description: 'Room updated.' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,

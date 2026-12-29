@@ -1200,6 +1200,65 @@ describe.skipIf(!databaseUrl)('catalogue (integration)', { timeout: 30_000 }, ()
       await h.ok('POST', '/restaurant-menus', menuBody(idOf(it)));
     });
 
+    // The user, 2026-12-29: saving Dosa as Live at one restaurant made it Live at every other.
+    it("keeps each restaurant's own type for an item: Live at one never changes another", async () => {
+      const it = idOf(await item('Dosa'));
+      const other = idOf(
+        await h.ok('POST', '/restaurants', {
+          hospitalId: fx.hospitalId,
+          restaurantName: name('Other types'),
+        }),
+      );
+      const live = idOf(
+        await h.ok(
+          'POST',
+          '/restaurant-menus',
+          menuBody(it, { itemType: 'LIVE', restaurantId: other }),
+        ),
+      );
+      const ready = idOf(
+        await h.ok('POST', '/restaurant-menus', menuBody(it, { itemType: 'READYMADE' })),
+      );
+      const types = async () => [
+        (await h.ok('GET', `/restaurant-menus/${live}`)).itemType,
+        (await h.ok('GET', `/restaurant-menus/${ready}`)).itemType,
+      ];
+      const entries = async (type: string) =>
+        (await listed(`/restaurant-menus?itemId=${it}&itemType=${type}`)).map(idOf);
+      const stockedAt = async () =>
+        (await listed(`/kitchen-stock/restaurants?hospitalId=${fx.hospitalId}`))
+          .filter((row) => row.itemId === it)
+          .map((row) => row.restaurantId);
+
+      expect(await types()).toEqual(['LIVE', 'READYMADE']);
+      expect([await entries('LIVE'), await entries('READYMADE')]).toEqual([[live], [ready]]);
+      // Stock is kept of it only where it is Readymade: Current stock, Add stock and Items agree.
+      expect(await stockedAt()).toEqual([fx.restaurantId]);
+      const adds = `/kitchen-items?hospitalId=${fx.hospitalId}&itemId=${it}&onMenu=true&itemType=READYMADE`;
+      expect(await listed(adds)).toHaveLength(1);
+      for (const type of ['LIVE', 'READYMADE']) {
+        const found = await listed(
+          `/items?itemType=${type}&search=${encodeURIComponent('Dosa')}&limit=100`,
+        );
+        expect(found.map(idOf)).toContain(it);
+      }
+      await h.ok('POST', '/kitchen-productions', {
+        businessDate: day(0),
+        hospitalId: fx.hospitalId,
+        items: [{ itemId: it, producedQty: 1, wastageQty: 0 }],
+        kitchenId: fx.kitchenId,
+        productionDate: new Date().toISOString(),
+      });
+
+      // An edit that says nothing of the type keeps it; one that does changes that entry alone.
+      await h.ok('PUT', `/restaurant-menus/${live}`, { price: 95 });
+      expect(await types()).toEqual(['LIVE', 'READYMADE']);
+      await h.ok('PUT', `/restaurant-menus/${ready}`, { itemType: 'LIVE' });
+      await h.ok('PUT', `/restaurant-menus/${live}`, { itemType: 'READYMADE' });
+      expect(await types()).toEqual(['READYMADE', 'LIVE']);
+      expect(await stockedAt()).toEqual([other]);
+    });
+
     it('sells from a kitchen or a store, mapping the item there as it is saved', async () => {
       const cooked = await item('Biryani');
       await kitchenMap(idOf(cooked));

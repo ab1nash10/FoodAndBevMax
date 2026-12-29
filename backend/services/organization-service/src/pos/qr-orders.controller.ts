@@ -52,30 +52,22 @@ export class QrOrdersController {
   @Get('tables/:tableId')
   @Public()
   @Throttle(sharedAddressLimit)
-  @ApiOperation({ summary: "A table's QR: its restaurant's ordering link, with the table" })
+  @ApiOperation({ summary: "A table's QR: its restaurants' ordering links, with the table" })
   @ApiOkResponse({ description: 'Table returned.' })
   async table(@Param('tableId', ParseUUIDPipe) tableId: string) {
     return ok(await this.qr.table(tableId));
   }
 
-  @Get('multi/:id')
+  @Post('tables/:tableId/orders')
   @Public()
   @Throttle(sharedAddressLimit)
-  @ApiOperation({
-    summary: 'A multi-restaurant QR: its restaurants, each with its ordering secret',
-  })
-  @ApiOkResponse({ description: 'Returned.' })
-  async multi(@Param('id', ParseUUIDPipe) id: string) {
-    return ok(await this.qr.multi(id));
-  }
-
-  @Post('multi/:id/orders')
-  @Public()
-  @Throttle(sharedAddressLimit)
-  @ApiOperation({ summary: 'Order from several restaurants, paid once; picked up at each' })
+  @ApiOperation({ summary: "Order from a table's restaurants, paid once; served at the table" })
   @ApiOkResponse({ description: 'Orders placed, awaiting payment.' })
-  async createMulti(@Param('id', ParseUUIDPipe) id: string, @Body() body: CreateMultiQrOrderDto) {
-    return ok(await this.qr.createMultiOrder(id, body));
+  async createTableOrder(
+    @Param('tableId', ParseUUIDPipe) tableId: string,
+    @Body() body: CreateMultiQrOrderDto,
+  ) {
+    return ok(await this.qr.createTableOrder(tableId, body));
   }
 
   @Get('multi-orders/:groupId')

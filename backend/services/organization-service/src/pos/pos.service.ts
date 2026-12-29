@@ -147,8 +147,9 @@ function stockTakes(
   priced: ReadonlyArray<{
     line: Pick<PosOrderLineDto, 'batchNumber' | 'expiryDate'>;
     menu: {
-      item: { itemName: string; itemType: ItemType | null };
+      item: { itemName: string };
       itemId: string;
+      itemType: ItemType;
       storeId: string | null;
     };
     quantity: number;
@@ -158,7 +159,7 @@ function stockTakes(
   const toTake = new Map<string, StockTake>();
 
   for (const { line, menu, quantity } of priced) {
-    // The menu entry's own type: one item may be MRP here and Readymade elsewhere (2026-12-23).
+    // The menu entry's own type: one item may be MRP here and Readymade elsewhere.
     const type = menuItemType(menu);
     const isMrp = type === ItemType.MRP;
     const batchNumber = isMrp ? (optionalText(line.batchNumber) ?? null) : null;
@@ -929,7 +930,6 @@ export class PosService {
               isActive: true,
               itemCode: true,
               itemName: true,
-              itemType: true,
               type: true,
             },
           },
@@ -1187,6 +1187,16 @@ export class PosService {
       (dto.channel !== OrderChannel.ROOM || dto.onlinePaymentId)
     ) {
       throw new BadRequestException('Pay later is for room orders only.');
+    }
+    // And a till's room order is nothing else (the user, 2026-12-29): whoever delivers it takes
+    // the payment. A guest's own phone order (no one signed in) is already paid online.
+    if (
+      context.actorId &&
+      dto.channel === OrderChannel.ROOM &&
+      !dto.isComplimentary &&
+      dto.paymentMode !== PaymentMode.PAY_LATER
+    ) {
+      throw new BadRequestException('Room orders are Pay later: the payment is taken at delivery.');
     }
 
     if (
@@ -1532,7 +1542,7 @@ export class PosService {
     const menus = await client.restaurantMenu.findMany({
       include: {
         category: { select: { categoryName: true } },
-        item: { select: { hsnCode: true, itemName: true, itemType: true } },
+        item: { select: { hsnCode: true, itemName: true } },
       },
       where: {
         deletedAt: null,
@@ -3071,7 +3081,7 @@ export class PosService {
             itemName: true,
             quantity: true,
             restaurantMenu: {
-              select: { item: { select: { itemType: true } }, storeId: true },
+              select: { itemType: true, storeId: true },
             },
           },
         },

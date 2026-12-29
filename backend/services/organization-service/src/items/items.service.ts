@@ -49,10 +49,19 @@ export class ItemsService {
         query.itemType && query.includeUnmapped
           ? { OR: [{ itemType: query.itemType }, { itemType: null }] }
           : {},
+        // What it sells as on some menu (each has its own type), else what it was mapped as.
+        query.itemType && !query.includeUnmapped
+          ? {
+              OR: [
+                { restaurantMenus: { some: { deletedAt: null, itemType: query.itemType } } },
+                { itemType: query.itemType, restaurantMenus: { none: { deletedAt: null } } },
+              ],
+            }
+          : {},
       ],
       deletedAt: null,
       ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
-      ...(query.itemType && !query.includeUnmapped ? { itemType: query.itemType } : {}),
+
       ...(query.type ? { type: query.type } : {}),
       ...(query.search
         ? {

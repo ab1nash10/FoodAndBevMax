@@ -406,8 +406,10 @@ describe.skipIf(!databaseUrl)('rooms and tables (integration)', { timeout: 30_00
     expect([opened.status, opened.data]).toEqual([
       200,
       {
+        locationName: `Int Rooms Tables ${run}`,
         restaurantId: restaurant.id,
         restaurantName: restaurant.restaurantName,
+        restaurants: [expect.objectContaining({ id: restaurant.id, open: false }) as unknown],
         tableName: 'T5',
         token: expect.any(String) as unknown,
       },
@@ -417,5 +419,68 @@ describe.skipIf(!databaseUrl)('rooms and tables (integration)', { timeout: 30_00
     expect((await h.api('GET', `/qr/rooms/${t5.id as string}`, undefined, '')).status).toBe(404);
     await h.ok('PUT', `/rooms/${t5.id as string}`, { isActive: false });
     expect((await qr(t5.id as string)).status).toBe(404);
+  });
+
+  it('tables: one QR for several restaurants, changed later, each name once per restaurant', async () => {
+    const hospitalId = await location('Shared');
+    const make = async (name: string, at = hospitalId) =>
+      (
+        await h.ok('POST', '/restaurants', {
+          hospitalId: at,
+          restaurantName: `${name} ${run}`,
+        })
+      ).id as string;
+    const cafe = await make('Int Share A');
+    const juice = await make('Int Share B');
+    const pizza = await make('Int Share C');
+    const away = await make('Int Share Away', fx.otherHospitalId);
+    const save = (body: Body) => h.api('POST', '/rooms', { hospitalId, ...body });
+    const ids = (room: Body) => [
+      room.restaurantId,
+      ...(room.moreRestaurants as Body[]).map((row) => row.id),
+    ];
+
+    const saved = await save({ restaurantIds: [cafe, juice], roomName: 'T5' });
+    expect(saved.status).toBe(201);
+    const id = saved.data.id as string;
+    expect(ids(saved.data)).toEqual([cafe, juice]);
+    // Its name is taken at both.
+    expect((await save({ restaurantIds: [juice], roomName: 't5' })).status).toBe(409);
+    expect((await save({ restaurantIds: [pizza], roomName: 'T5' })).status).toBe(201);
+    // All at the table's location; a room or bed has none.
+    expect((await save({ restaurantIds: [cafe, away], roomName: 'T6' })).status).toBe(400);
+    expect((await save({ restaurantIds: [], roomName: 'T6' })).status).toBe(400);
+    const bed = await h.ok('POST', '/rooms', { hospitalId, roomName: 'Bed 1' });
+    expect(
+      (await h.api('PUT', `/rooms/${bed.id as string}`, { restaurantIds: [cafe] })).status,
+    ).toBe(400);
+
+    // Listed under each of its restaurants.
+    const under = async (restaurantId: string) =>
+      items(
+        await h.ok('GET', `/rooms?limit=100&hospitalId=${hospitalId}&restaurantId=${restaurantId}`),
+      ).map((row) => row.id);
+    expect(await under(cafe)).toEqual([id]);
+    expect(await under(juice)).toEqual([id]);
+
+    // Its QR offers those with At Table Dining on.
+    const qr = () => h.api('GET', `/qr/tables/${id}`, undefined, '');
+    expect((await qr()).body.message).toBe(
+      'The restaurants here do not take orders at the table. Please order at the counter.',
+    );
+    await h.rawQuery(`UPDATE restaurants SET at_table_dining = true WHERE id = $1::uuid`, juice);
+    expect((await qr()).data).toMatchObject({ restaurantId: juice, restaurants: [{ id: juice }] });
+    await h.rawQuery(`UPDATE restaurants SET at_table_dining = true WHERE id = $1::uuid`, cafe);
+    expect(((await qr()).data.restaurants as Body[]).map((row) => row.id)).toEqual([cafe, juice]);
+
+    // Changed later: onto one that has a T5 already is refused; the first may be taken off.
+    const change = (body: Body) => h.api('PUT', `/rooms/${id}`, body);
+    expect((await change({ restaurantIds: [cafe, pizza] })).status).toBe(409);
+    expect((await change({ restaurantIds: [cafe, away] })).status).toBe(400);
+    expect(ids((await change({ restaurantIds: [juice] })).data)).toEqual([juice]);
+    expect(await under(cafe)).toEqual([]);
+    // A rename alone keeps them.
+    await change({ restaurantIds: [juice, cafe] });
+    expect(ids((await change({ roomName: 'T7' })).data)).toEqual([juice, cafe]);
   });
 });

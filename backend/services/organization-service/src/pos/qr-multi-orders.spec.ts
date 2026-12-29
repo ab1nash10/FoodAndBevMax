@@ -18,9 +18,10 @@ const restaurants: Record<string, { name: string; open: boolean }> = {
   cafe: { name: 'Cafe', open: true },
   juice: { name: 'Juice Bar', open: true },
   pizza: { name: 'Pizza Place', open: false },
+  bakery: { name: 'Bakery', open: true },
 };
 
-/** A multi-restaurant QR over Cafe, Juice Bar and Pizza Place (closed) at one location. */
+/** A bed at a location with Cafe, Juice Bar, Pizza Place (closed) and Bakery (no room dining). */
 function setUp() {
   const created: Array<Record<string, unknown>> = [];
   const groups: unknown[][] = [];
@@ -33,23 +34,19 @@ function setUp() {
         ),
     },
     employee: { findFirst: () => Promise.resolve(null) },
-    multiRestaurantQr: {
-      findFirst: ({ where }: { where: { id: string } }) =>
-        Promise.resolve(
-          where.id === 'qr-1'
-            ? {
-                hospital: { hospitalName: 'Saket' },
-                hospitalId: 'hospital-1',
-                name: 'Food court',
-                restaurantIds: ['juice', 'cafe', 'pizza'],
-              }
-            : null,
-        ),
-    },
     room: {
       findFirst: ({ where }: { where: { id: string } }) =>
         Promise.resolve(
-          where.id === 'bed-1' ? { bedId: 'B2', hospitalId: 'hospital-1', roomName: '204' } : null,
+          where.id === 'bed-1'
+            ? { bedId: 'B2', hospitalId: 'hospital-1', roomName: '204' }
+            : where.id === 'table-1'
+              ? {
+                  hospitalId: 'hospital-1',
+                  moreRestaurants: [{ id: 'juice' }, { id: 'bakery' }],
+                  restaurantId: 'cafe',
+                  roomName: 'T5',
+                }
+              : null,
         ),
     },
     qrOrder: {
@@ -95,12 +92,18 @@ function setUp() {
           location: null,
           restaurantName: restaurants[where.id]!.name,
         }),
-      // Juice Bar has no In Room Dining.
-      findMany: ({ where }: { where: { id: { in: string[] }; inRoomDiningEnabled?: boolean } }) =>
+      // Bakery has neither In Room Dining nor At Table Dining.
+      findMany: ({
+        where,
+      }: {
+        where: { atTableDining?: boolean; id: { in: string[] }; inRoomDiningEnabled?: boolean };
+      }) =>
         Promise.resolve(
           Object.keys(restaurants)
             .filter(
-              (id) => where.id.in.includes(id) && (!where.inRoomDiningEnabled || id !== 'juice'),
+              (id) =>
+                where.id.in.includes(id) &&
+                (!(where.inRoomDiningEnabled || where.atTableDining) || id !== 'bakery'),
             )
             .map((id) => ({ boardToken: `t-${id}`, id })),
         ),
@@ -145,7 +148,7 @@ const line = [{ menuId: 'menu-1', quantity: 1 }];
 test('dishes from two restaurants: one payment for the total, an order per restaurant', async () => {
   const { created, groups, service } = setUp();
 
-  const placed = await service.createMultiOrder('qr-1', {
+  const placed = await service.createRoomOrder('bed-1', {
     clientOrderId: 'phone-1',
     guestToken,
     parts: [
@@ -159,7 +162,7 @@ test('dishes from two restaurants: one payment for the total, an order per resta
     groups[0]!.map((part) => (part as { counterId: string }).counterId),
     ['till-cafe', 'till-juice'],
   );
-  // Each restaurant's order: pickup, its own part of the payment, all in one group.
+  // Each restaurant's order: to the bed, its own part of the payment, all in one group.
   assert.deepEqual(
     created.map((order) => [
       order.restaurantId,
@@ -168,8 +171,8 @@ test('dishes from two restaurants: one payment for the total, an order per resta
       order.grandTotal,
     ]),
     [
-      ['cafe', 'COUNTER', 'payment-0', 120],
-      ['juice', 'COUNTER', 'payment-1', 80],
+      ['cafe', 'ROOM', 'payment-0', 120],
+      ['juice', 'ROOM', 'payment-1', 80],
     ],
   );
   assert.equal(new Set(created.map((order) => order.groupId)).size, 1);
@@ -189,16 +192,15 @@ test('dishes from two restaurants: one payment for the total, an order per resta
   );
 });
 
-test('only the restaurants on the QR, each once, and only those taking orders', async () => {
+test('each restaurant once, and only those taking orders', async () => {
   const { service } = setUp();
   const order = (restaurantIds: string[]) =>
-    service.createMultiOrder('qr-1', {
+    service.createRoomOrder('bed-1', {
       clientOrderId: 'phone-2',
       guestToken,
       parts: restaurantIds.map((restaurantId) => ({ lines: line, restaurantId })),
     });
 
-  await assert.rejects(order(['cafe', 'elsewhere']), BadRequestException);
   await assert.rejects(order(['cafe', 'cafe']), BadRequestException);
   await assert.rejects(
     order(['cafe', 'pizza']),
@@ -207,7 +209,6 @@ test('only the restaurants on the QR, each once, and only those taking orders', 
       error.message ===
         'Pizza Place is not taking orders right now. Remove its dishes to order the rest.',
   );
-  await assert.rejects(service.multi('no-such-qr'), NotFoundException);
 });
 
 test('from a bed: one payment, each restaurant’s order delivered to that bed', async () => {
@@ -235,6 +236,59 @@ test('from a bed: only restaurants with In Room Dining, and only a bed that exis
       parts: [{ lines: line, restaurantId }],
     });
 
-  await assert.rejects(order('bed-1', 'juice'), BadRequestException);
+  await assert.rejects(order('bed-1', 'bakery'), BadRequestException);
   await assert.rejects(order('no-such-bed', 'cafe'), NotFoundException);
+});
+
+test('from a table: one payment, each of its restaurants’ orders served at that table', async () => {
+  const { created, groups, service } = setUp();
+
+  const placed = await service.createTableOrder('table-1', {
+    clientOrderId: 'phone-5',
+    guestToken,
+    parts: [
+      { lines: line, restaurantId: 'cafe' },
+      { lines: line, restaurantId: 'juice' },
+    ],
+  });
+
+  assert.deepEqual(
+    created.map((order) => [order.channel, order.tableName, order.roomNumber, order.bedNumber]),
+    [
+      ['TABLE', 'T5', null, null],
+      ['TABLE', 'T5', null, null],
+    ],
+  );
+  // Priced as a table order too.
+  assert.deepEqual(
+    groups[0]!.map((part) => (part as { channel: string }).channel),
+    ['TABLE', 'TABLE'],
+  );
+  assert.equal(placed.grandTotal, 200);
+});
+
+test('from a table: only its own restaurants, only with At Table Dining, only a table that exists', async () => {
+  const { created, service } = setUp();
+  const refusal = (tableId: string, restaurantId: string) =>
+    service
+      .createTableOrder(tableId, {
+        clientOrderId: 'phone-6',
+        guestToken,
+        parts: [{ lines: line, restaurantId }],
+      })
+      .then(
+        () => 'placed',
+        (error: unknown) => (error as Error).message,
+      );
+
+  assert.equal(
+    await refusal('table-1', 'pizza'),
+    'This table does not order from that restaurant.',
+  );
+  assert.equal(
+    await refusal('table-1', 'bakery'),
+    'One of these restaurants does not take orders at the table.',
+  );
+  assert.equal(await refusal('no-such-table', 'cafe'), 'This QR code is no longer valid.');
+  assert.equal(created.length, 0);
 });

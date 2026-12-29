@@ -284,8 +284,11 @@ function payuInvoices(settings: {
           send_email_now: '0',
           send_sms: '0',
           // A guest paying on their own phone is posted back to their order page, paid or not
-          // (it asks the server). Otherwise PayU leaves them on its own page (2026-12-09).
-          ...(returnUrl ? { furl: returnUrl, surl: returnUrl } : {}),
+          // (it asks the server). Otherwise PayU leaves them on its own page (2026-12-09). Not a raw
+          // AWS address: PayU's firewall refuses the whole request over one (403, 2026-12-29).
+          ...(returnUrl && !new URL(returnUrl).hostname.endsWith('.amazonaws.com')
+            ? { furl: returnUrl, surl: returnUrl }
+            : {}),
           txnid,
           validation_period: 1,
         }),

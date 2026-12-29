@@ -201,6 +201,15 @@ test('a PayU link paid on the guest’s own phone sends them back to their order
   // A till's link (no page to go back to) sends none.
   await payu.create({ amount: 10, description: 'Cafe', reference: 'ref-2' });
   assert.ok(!('surl' in sent(1)) && !('furl' in sent(1)));
+
+  // PayU's firewall answers 403 to a request naming a raw AWS address (2026-12-29): left out.
+  await payu.create({
+    amount: 10,
+    description: 'Cafe',
+    reference: 'ref-3',
+    returnUrl: 'https://k8s-x-1.ap-south-1.elb.amazonaws.com/fandb/order/r-1?token=t',
+  });
+  assert.ok(!('surl' in sent(2)) && !('furl' in sent(2)));
 });
 
 test("PayU's reason for refusing a link reaches the cashier", async () => {

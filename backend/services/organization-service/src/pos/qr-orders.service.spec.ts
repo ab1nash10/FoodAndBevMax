@@ -78,18 +78,29 @@ function setUp(
       findFirst: ({
         where,
       }: {
-        where: { hospitalId?: string; id: string; restaurantId?: unknown };
+        where: {
+          hospitalId?: string;
+          id: string;
+          OR?: [{ restaurantId: string }, unknown];
+          restaurantId?: unknown;
+        };
       }) =>
         where.id === 'table-1'
           ? Promise.resolve(
               where.restaurantId === null ||
-                (typeof where.restaurantId === 'string' && where.restaurantId !== 'restaurant-1')
+                (where.OR && where.OR[0].restaurantId !== 'restaurant-1')
                 ? null
                 : {
+                    hospital: { hospitalName: 'Patparganj' },
+                    moreRestaurants: [],
                     restaurant: {
                       atTableDining: restaurant.atTableDining ?? true,
                       boardToken: 't-1',
+                      counters: [{ id: 'counter-1', shifts: [{ id: 'shift-1' }] }],
+                      deletedAt: null,
                       id: 'restaurant-1',
+                      isActive: true,
+                      openingTime: '08:00',
                       restaurantName: 'Cafe',
                     },
                     roomName: 'T5',
@@ -98,6 +109,7 @@ function setUp(
           : Promise.resolve(
               where.id !== 'room-1' ||
                 // A bed has no restaurant: asked for as a table, it is not one.
+                where.OR ||
                 (where.restaurantId !== undefined && where.restaurantId !== null) ||
                 (where.hospitalId && where.hospitalId !== 'hospital-1')
                 ? null
@@ -347,12 +359,18 @@ test('a restaurant without At Table Dining takes no table orders', async () => {
 });
 
 test("a table's QR opens its restaurant's ordering; a bed's QR never opens a table", async () => {
-  assert.deepEqual(await setUp().service.table('table-1'), {
+  const { restaurants, ...table } = await setUp().service.table('table-1');
+  assert.deepEqual(table, {
+    locationName: 'Patparganj',
     restaurantId: 'restaurant-1',
     restaurantName: 'Cafe',
     tableName: 'T5',
     token: 't-1',
   });
+  assert.deepEqual(
+    restaurants.map(({ id, open, opensAt, token }) => [id, open, opensAt, token]),
+    [['restaurant-1', true, '08:00', 't-1']],
+  );
   await assert.rejects(
     setUp({ atTableDining: false }).service.table('table-1'),
     (error) =>

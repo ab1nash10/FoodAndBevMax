@@ -603,8 +603,10 @@ model Room {
   updatedBy    String?   @map("updated_by") @db.Uuid
   deletedAt    DateTime? @map("deleted_at")
 
-  hospital   Hospital    @relation(fields: [hospitalId], references: [id])
-  restaurant Restaurant? @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  hospital        Hospital     @relation(fields: [hospitalId], references: [id])
+  restaurant      Restaurant?  @relation("TableRestaurant", fields: [restaurantId], references: [id], onDelete: Restrict)
+  /// The table's other restaurants: its one QR orders from any of them (the user, 2026-12-29).
+  moreRestaurants Restaurant[] @relation("TableMoreRestaurants")
 
   @@index([hospitalId])
   @@index([restaurantId])
@@ -691,7 +693,8 @@ model Restaurant {
   orders             RestaurantOrder[]
   kioskOrders        KioskOrder[]
   qrOrders           QrOrder[]
-  tables             Room[]
+  tables             Room[]                    @relation("TableRestaurant")
+  sharedTables       Room[]                    @relation("TableMoreRestaurants")
   staffDiscounts     RestaurantStaffDiscount[]
   employeeDiscounts  EmployeeDiscount[]
   categoryOrders     RestaurantCategoryOrder[]
@@ -1479,7 +1482,8 @@ model Item {
   /// data is dropped; nothing reads or writes it.
   categoryId             String?   @map("category_id") @db.Uuid
   type                   FoodType
-  /// Set by where the item is mapped: a store makes it MRP, a kitchen READYMADE. Empty until then.
+  /// What the item was first mapped as (a store: MRP, a kitchen: READYMADE or LIVE), offered when it
+  /// is added to a menu. What it sells as is each menu entry's own itemType. Empty until mapped.
   itemType               ItemType? @map("item_type")
   preparationTimeMinutes Int?      @map("preparation_time_minutes")
   hsnCode                String?   @map("hsn_code")
@@ -1640,6 +1644,9 @@ model RestaurantMenu {
   /// that makes it (prepared) or the store that stocks it (packaged). At most one is set.
   kitchenId              String?     @map("kitchen_id") @db.Uuid
   storeId                String?     @map("store_id") @db.Uuid
+  /// This entry's own type, never shared with the item's other menus (2026-12-29): MRP from a
+  /// store, READYMADE (made ahead) or LIVE (made to order) from a kitchen.
+  itemType               ItemType    @default(READYMADE) @map("item_type")
   /// When it is on sale each day: windows as "HH:mm-HH:mm", earliest first; none means all day.
   /// A window that ends before it starts runs past midnight.
   availableTimes         String[]    @default([]) @map("available_times")

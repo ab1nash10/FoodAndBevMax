@@ -29,8 +29,9 @@ interface Menu {
   isDiscountable: boolean;
   isFeatured: boolean;
   isGstInclusive: boolean;
-  item: { itemName: string; itemType: string | null; type: string };
+  item: { itemName: string; type: string };
   itemId: string;
+  itemType: string;
   preparationTimeMinutes: number | null;
   price: Prisma.Decimal | null;
   restaurantId: string;
@@ -48,8 +49,9 @@ const menu = (id: string, itemName: string, overrides: Partial<Menu> = {}): Menu
   isDiscountable: true,
   isFeatured: false,
   isGstInclusive: true,
-  item: { itemName, itemType: null, type: 'VEG' },
+  item: { itemName, type: 'VEG' },
   itemId: `item-${id}`,
+  itemType: 'READYMADE',
   preparationTimeMinutes: 5,
   price: decimal(60),
   restaurantId: 'restaurant-1',

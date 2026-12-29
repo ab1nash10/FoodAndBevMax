@@ -722,6 +722,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       bedNumber: 'B',
       channel: 'ROOM',
       lines: [{ ...soupBatch, menuId: soup.menuId, quantity: 1 }],
+      paymentMode: 'PAY_LATER',
       roomNumber: `R${run}`,
     });
     expect(room.data).toMatchObject({
@@ -741,7 +742,18 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
 
   it('billing: refuses what the counter does not sell and a bill that does not validate', async () => {
     const refusals: Array<[string, Body, number, unknown]> = [
-      ['room-tea', { channel: 'ROOM', roomNumber: '1' }, 400, `${tea.name} is not sold for rooms.`],
+      [
+        'room-tea',
+        { channel: 'ROOM', paymentMode: 'PAY_LATER', roomNumber: '1' },
+        400,
+        `${tea.name} is not sold for rooms.`,
+      ],
+      [
+        'room-cash',
+        { channel: 'ROOM', roomNumber: '1' },
+        400,
+        'Room orders are Pay later: the payment is taken at delivery.',
+      ],
       [
         'counter-soup',
         { lines: [{ ...soupBatch, menuId: soup.menuId, quantity: 1 }] },
@@ -1406,6 +1418,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       cancelled: await count('status=CANCELLED'),
       card: await count('paymentMode=CARD'),
       cash: await count('paymentMode=CASH'),
+      payLater: await count('paymentMode=PAY_LATER'),
       comp: await count('isComplimentary=true'),
       dayAfter: await count(`from=${day(2)}`),
       notComp: await count('isComplimentary=false'),
@@ -1417,7 +1430,8 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     }).toEqual({
       cancelled: 3,
       card: 2,
-      cash: 5,
+      cash: 4,
+      payLater: 1,
       comp: 1,
       dayAfter: 0,
       notComp: 10,
@@ -1461,7 +1475,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
 
   it("the day's takings, the shift's cash count, and closing the day", async () => {
     // Takings: cancelled and complimentary bills kept apart from sales.
-    // CASH: tea 25, mixed 130, room 189, staff 120 = 464 (4); UPI 75; OTHER 100; CARD (outsourced) 25.
+    // CASH: tea 25, mixed 130, staff 120 = 275 (3); PAY_LATER: room 189; UPI 75; OTHER 100; CARD (outsourced) 25.
     // Cancelled: card 50, after-refusals 25, sandwich-4 420. Complimentary: 25.
     const summary = await h.api('GET', `/pos/summary?counterId=${fx.counterId}`);
     expect(summary.status).toBe(200);
@@ -1471,8 +1485,9 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
       bills: 7,
       byPaymentMode: [
         { amount: 25, count: 1, mode: 'CARD' },
-        { amount: 464, count: 4, mode: 'CASH' },
+        { amount: 275, count: 3, mode: 'CASH' },
         { amount: 100, count: 1, mode: 'OTHER' },
+        { amount: 189, count: 1, mode: 'PAY_LATER' },
         { amount: 75, count: 1, mode: 'UPI' },
       ],
       cancelled: { amount: 495, count: 3 },
@@ -1647,14 +1662,14 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect([unknown.status, unknown.body.message]).toEqual([404, 'Shift not found.']);
 
     const ended = await h.api('PATCH', `/pos/shifts/${shiftId}/end`, {
-      countedCash: 1451,
+      countedCash: 1262,
       handover: false,
       note: ' Short by 13.50 ',
     });
     expect(ended.status).toBe(200);
     expect(ended.data).toMatchObject({
-      countedCash: 1451,
-      expectedCash: 1464.5,
+      countedCash: 1262,
+      expectedCash: 1275.5,
       handoverStock: null,
       note: 'Short by 13.50',
       openingCash: 1000.5,
@@ -1881,6 +1896,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
         channel: 'ROOM',
         counterId: fx.counter2Id,
         lines: [{ ...soupBatch, menuId: soup.menuId, quantity: 1 }],
+        paymentMode: 'PAY_LATER',
         roomNumber: '310',
       },
       users.cashier,
@@ -1913,7 +1929,8 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
     expect(ended.status).toBe(200);
     expect(ended.data).toMatchObject({
       countedCash: 225,
-      expectedCash: 414,
+      // The room bill is Pay later: its money is not in this drawer.
+      expectedCash: 225,
       handoverStock: [
         { itemId: soup.itemId, itemName: soup.name, quantity: 9998 },
         { itemId: tea.itemId, itemName: tea.name, quantity: 9998 },

@@ -362,7 +362,8 @@ export class StockRepository {
           where: {
             deletedAt: null,
             isActive: true,
-            item: { deletedAt: null, isActive: true, itemType: ItemType.READYMADE },
+            item: { deletedAt: null, isActive: true },
+            itemType: ItemType.READYMADE,
             kitchenId: { not: null },
           },
         },

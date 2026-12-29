@@ -109,8 +109,8 @@ test('removing the last mapping of an unused item clears its type, but not once 
 });
 
 test("a menu entry's type: a store's is MRP, a kitchen's the item's kitchen type", () => {
-  const entry = (storeId: string | null, itemType: ItemType | null) => ({
-    item: { itemType },
+  const entry = (storeId: string | null, itemType: ItemType) => ({
+    itemType,
     storeId,
   });
 

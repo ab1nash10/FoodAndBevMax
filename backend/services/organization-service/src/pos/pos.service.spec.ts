@@ -61,9 +61,9 @@ const menu = (id: string, overrides: Record<string, unknown> = {}) => ({
   item: {
     hsnCode: null as string | null,
     itemName: id[0]!.toUpperCase() + id.slice(1),
-    itemType: 'LIVE' as string,
   },
   itemId: `item-${id}`,
+  itemType: 'LIVE' as string,
   menuItemCode: id.toUpperCase(),
   price: decimal(60) as Prisma.Decimal | null,
   roomPrice: null as Prisma.Decimal | null,
@@ -75,12 +75,12 @@ const menus = [
   menu('samosa'),
   menu('chai', {
     isDiscountable: false,
-    item: { hsnCode: ' 0902 ', itemName: 'Chai', itemType: 'LIVE' },
+    item: { hsnCode: ' 0902 ', itemName: 'Chai' },
     price: decimal(20),
     serveAt: 'COUNTER',
   }),
   menu('soup', { price: decimal(100), roomPrice: decimal(150), serveAt: 'ROOM' }),
-  menu('roll', { item: { hsnCode: null, itemName: 'Roll', itemType: 'READYMADE' } }),
+  menu('roll', { itemType: 'READYMADE' }),
 ];
 
 interface Balance {
@@ -537,6 +537,7 @@ test('a room order is billed at the room price, and counter-only items are refus
         { menuId: 'soup', quantity: 1 },
         { menuId: 'samosa', quantity: 1 },
       ],
+      paymentMode: 'PAY_LATER',
     }),
     roomCashier,
   );
@@ -548,7 +549,12 @@ test('a room order is billed at the room price, and counter-only items are refus
 
   await assert.rejects(
     service.createOrder(
-      bill({ channel: 'ROOM', clientOrderId: 'till-2', lines: [{ menuId: 'chai', quantity: 1 }] }),
+      bill({
+        channel: 'ROOM',
+        clientOrderId: 'till-2',
+        lines: [{ menuId: 'chai', quantity: 1 }],
+        paymentMode: 'PAY_LATER',
+      }),
       roomCashier,
     ),
     (error: unknown) =>
@@ -574,7 +580,11 @@ test('a room order is billed at the room price, and counter-only items are refus
 test('a restaurant without In-room dining takes no room order: not billed, not sent for payment', async () => {
   const { orders, service } = serviceWith({ roomDiningOff: true });
   const roomCashier = { ...cashier, permissions: ['POS_ROOM_ORDER'] };
-  const roomBill = bill({ channel: 'ROOM', lines: [{ menuId: 'soup', quantity: 1 }] });
+  const roomBill = bill({
+    channel: 'ROOM',
+    lines: [{ menuId: 'soup', quantity: 1 }],
+    paymentMode: 'PAY_LATER',
+  });
   const refused = (error: unknown) =>
     error instanceof BadRequestException &&
     error.message === 'Cafe does not take room orders: turn on In-room dining for it first.';
@@ -1842,6 +1852,31 @@ test('Pay later is for room orders only: billed with nothing paid yet', async ()
       error instanceof BadRequestException &&
       error.message === 'Pay later is for room orders only.',
   );
+});
+
+// The user, 2026-12-29: the delivery person takes a room order's payment, never the till.
+test('a till room order is Pay later only: cash, UPI and card are refused', async () => {
+  const { orders, service } = serviceWith();
+
+  for (const paymentMode of ['CASH', 'UPI', 'CARD'] as const) {
+    await assert.rejects(
+      service.createOrder(
+        { ...payLater(`till-${paymentMode}`), paymentMode, paymentReference: 'TXN-1' },
+        roomCashier,
+      ),
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        error.message === 'Room orders are Pay later: the payment is taken at delivery.',
+    );
+  }
+  assert.equal(orders.length, 0);
+
+  // A guest's own order from the bed's QR, paid on their phone, is billed as they paid it.
+  await service.createOrder(
+    { ...payLater('qr-1'), paymentMode: 'UPI', paymentReference: 'TXN-1' },
+    { ...roomCashier, actorId: undefined },
+  );
+  assert.equal(orders[0]!.paymentMode, 'UPI');
 });
 
 test('a Pay later bill is collected once, at a till of its location, into that till’s shift', async () => {
