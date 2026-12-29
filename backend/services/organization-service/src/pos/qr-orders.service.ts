@@ -121,6 +121,23 @@ function returnAddress(base: string | undefined, id: string, key: string): strin
  * reads its order with a key the server derives from the order id, so nothing secret is stored
  * and a lost reply can be asked for again.
  */
+/** A restaurant's active counters, oldest first, each with whether a shift is open there. */
+const qrCounters = {
+  orderBy: { createdAt: 'asc' },
+  select: {
+    id: true,
+    shifts: { select: { id: true }, take: 1, where: { status: CounterShiftStatus.OPEN } },
+  },
+  where: { deletedAt: null, isActive: true },
+} satisfies Prisma.Restaurant$countersArgs;
+
+/**
+ * The counter QR orders are billed at: the first with a shift open (the user, 2026-12-29: one
+ * till's shift ending must not stop them while another is open), else the first of all.
+ */
+const qrCounterOf = (counters: Array<{ id: string; shifts: unknown[] }>) =>
+  counters.find((counter) => counter.shifts.length > 0) ?? counters[0];
+
 @Injectable()
 export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly secret: string;
@@ -164,13 +181,8 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     const restaurant = token
       ? await this.prisma.restaurant.findFirst({
           select: {
-            // QR orders are billed at the restaurant's first counter: nothing to set up.
-            counters: {
-              orderBy: { createdAt: 'asc' },
-              select: { id: true },
-              take: 1,
-              where: { deletedAt: null, isActive: true },
-            },
+            // QR orders are billed at one of these: nothing to set up.
+            counters: qrCounters,
             address: true,
             atTableDining: true,
             coverImageUrl: true,
@@ -196,7 +208,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
 
     const { counters, ...rest } = restaurant;
 
-    return { ...rest, qrCounterId: counters[0]?.id ?? null };
+    return { ...rest, qrCounterId: qrCounterOf(counters)?.id ?? null };
   }
 
   /** The QR (or kiosk) counter, when it is active and has a shift open now; null: no orders. */
@@ -244,15 +256,8 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       orderBy: { restaurantName: 'asc' },
       select: {
         boardToken: true,
-        // Its QR counter (the first active one) takes orders while a shift is open there.
-        counters: {
-          orderBy: { createdAt: 'asc' },
-          select: {
-            shifts: { select: { id: true }, take: 1, where: { status: CounterShiftStatus.OPEN } },
-          },
-          take: 1,
-          where: { deletedAt: null, isActive: true },
-        },
+        // It takes orders while a shift is open at any of its counters.
+        counters: qrCounters,
         id: true,
         openingTime: true,
         restaurantName: true,
@@ -289,8 +294,8 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
 
           return {
             id: restaurant.id,
-            /** Taking orders now: its QR counter has a shift open. */
-            open: Boolean(restaurant.counters[0]?.shifts.length),
+            /** Taking orders now: a counter of it has a shift open. */
+            open: Boolean(qrCounterOf(restaurant.counters)?.shifts.length),
             /** "HH:mm", as set on the restaurant; null when not set. */
             opensAt: restaurant.openingTime,
             readyMinutes:
@@ -388,7 +393,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
       /** Shown as a banner over the guest's menu. */
       coverImageUrl: restaurant.coverImageUrl,
       locationName: restaurant.location?.locationName ?? restaurant.hospital.hospitalName,
-      /** False while the QR counter has no shift open: the page then takes no orders. */
+      /** False while no counter has a shift open: the page then takes no orders. */
       open: counter !== null,
       /** Where pickup orders are collected: the QR counter. */
       pickupCounter: counter?.counterName ?? null,
@@ -694,14 +699,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
     const restaurants = await this.prisma.restaurant.findMany({
       select: {
         boardToken: true,
-        counters: {
-          orderBy: { createdAt: 'asc' },
-          select: {
-            shifts: { select: { id: true }, take: 1, where: { status: CounterShiftStatus.OPEN } },
-          },
-          take: 1,
-          where: { deletedAt: null, isActive: true },
-        },
+        counters: qrCounters,
         coverImageUrl: true,
         id: true,
         openingTime: true,
@@ -727,7 +725,7 @@ export class QrOrdersService implements OnApplicationBootstrap, OnApplicationShu
         picked.map(async (restaurant) => ({
           coverImageUrl: restaurant.coverImageUrl,
           id: restaurant.id,
-          open: Boolean(restaurant.counters[0]?.shifts.length),
+          open: Boolean(qrCounterOf(restaurant.counters)?.shifts.length),
           opensAt: restaurant.openingTime,
           restaurantName: restaurant.restaurantName,
           thumbnailUrl: restaurant.thumbnailUrl,

@@ -163,6 +163,7 @@ function serviceWith(grandTotal = 105, settings = config, machines: Machine[] = 
     quoteBill: (at: { id: string }) =>
       Promise.resolve({
         held: [],
+        prices: { channel: 'COUNTER', lines: [{ menuId: at.id, unitPrice: 50 }] },
         totals: { grandTotal: at.id === 'counter-1' ? grandTotal : 50 },
       }),
   };
@@ -260,6 +261,11 @@ test('a payment asks the provider for the bill’s server-priced total', async (
   assert.equal(payments[0]!.providerRef, 'plink_1');
   assert.equal(payments[0]!.createdBy, 'cashier-1');
   assert.equal(payments[0]!.counterId, 'counter-1');
+  // What it was priced at is kept for its bill, whatever the menu says by then.
+  assert.deepEqual(payments[0]!.quotedPrices, {
+    channel: 'COUNTER',
+    lines: [{ menuId: 'counter-1', unitPrice: 50 }],
+  });
 });
 
 test('a bill that comes to nothing is not sent for payment', async () => {

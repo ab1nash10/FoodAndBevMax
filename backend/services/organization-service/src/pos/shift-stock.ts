@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import {
   InventoryLocationType,
+  ItemType,
   OrderSource,
   StockReferenceType,
   StockTransactionType as T,
@@ -8,6 +9,7 @@ import {
 } from '@prisma/client';
 import { siteInstant } from '../restaurant-orders/board-schedule';
 import { toNumber } from '../common/values';
+import { siteBusinessDate } from './pos-pricing';
 import { userNames } from './shifts';
 
 export interface ShiftStockMove {
@@ -23,9 +25,12 @@ export interface ShiftStockRow {
   closing: number;
   itemId: string;
   itemName: string;
+  /** Still on the shelf: what the next shift takes on, or the review sends back to the kitchen. */
+  left: number;
   onlineSale: number;
   posSale: number;
   received: number;
+  /** The sheet's last column (Transfer or Return): the closing stock less its wastage. */
   returned: number;
   totalSale: number;
   wastage: number;
@@ -37,12 +42,14 @@ const round = (value: number) => Math.round(value * 1000) / 1000;
  * The shift handover sheet per item at the counter, as the user's old app (2026-12-17): Received
  * (stock carried in from before the shift counts as received), what the till and QR/kiosk sold
  * (cancelled bills taken off), Closing = what the sales left, then where it went: thrown away
- * (Wastage) or sent back to the store (Return). Old sheet: 50 in, 1 sold, 49 closing = 9 + 40.
+ * (Wastage), the rest passed on (Transfer to the next shift, or Return to the kitchen). Old sheet:
+ * 50 in, 1 sold, 49 closing = 9 + 40. `settled` (its review approved): only what really went back.
  */
 export function shiftStock(
   opening: ReadonlyMap<string, number>,
   moves: readonly ShiftStockMove[],
   names: ReadonlyMap<string, string>,
+  settled = false,
 ): ShiftStockRow[] {
   const rows = new Map<string, ShiftStockRow>();
   const row = (itemId: string) => {
@@ -52,6 +59,7 @@ export function shiftStock(
         closing: 0,
         itemId,
         itemName: names.get(itemId) ?? '',
+        left: 0,
         onlineSale: 0,
         posSale: 0,
         received: Math.max(opening.get(itemId) ?? 0, 0),
@@ -74,19 +82,24 @@ export function shiftStock(
       if (move.online) entry.onlineSale += sold;
       else entry.posSale += sold;
     } else if (move.type === T.DISCARD_OUT) entry.wastage += move.qtyOut;
-    else if (move.type === T.RESTAURANT_RETURN_OUT) entry.returned += move.qtyOut;
+    else if (move.type === T.RESTAURANT_RETURN_OUT || move.type === T.KITCHEN_RETURN_OUT) {
+      entry.returned += move.qtyOut;
+    }
   }
 
   return [...rows.values()]
     .map((entry) => {
       const totalSale = entry.posSale + entry.onlineSale;
+      const closing = entry.received - totalSale;
+      const left = settled ? 0 : Math.max(round(closing - entry.wastage - entry.returned), 0);
       return {
         ...entry,
-        closing: round(entry.received - totalSale),
+        closing: round(closing),
+        left,
         onlineSale: round(entry.onlineSale),
         posSale: round(entry.posSale),
         received: round(entry.received),
-        returned: round(entry.returned),
+        returned: round(entry.returned + left),
         totalSale: round(totalSale),
         wastage: round(entry.wastage),
       };
@@ -131,6 +144,36 @@ export function signInSessions(events: readonly SignInEvent[], start: Date, end:
   return sessions;
 }
 
+interface ReviewedShift {
+  closedAt: Date | null;
+  counterId: string;
+  reviewedAt: Date | null;
+}
+
+/**
+ * Whether a shift's sheet can be downloaded (the user, 2026-12-29): only once the shift that
+ * closed its counter for that day is reviewed. `dayEnds` are the shifts closed for the day,
+ * earliest first. A day nobody closed is downloadable from the next day.
+ */
+export function canDownload(
+  shift: { closedAt: Date | null; counterId: string },
+  dayEnds: readonly ReviewedShift[],
+  now: Date,
+): boolean {
+  if (!shift.closedAt) return false;
+  const { closedAt, counterId } = shift;
+  const day = siteBusinessDate(closedAt);
+  const dayEnd = dayEnds.find(
+    (end) =>
+      end.counterId === counterId &&
+      end.closedAt !== null &&
+      end.closedAt >= closedAt &&
+      siteBusinessDate(end.closedAt) === day,
+  );
+
+  return dayEnd ? dayEnd.reviewedAt !== null : day < siteBusinessDate(now);
+}
+
 type Client = Prisma.TransactionClient;
 
 const shiftSelect = {
@@ -141,6 +184,9 @@ const shiftSelect = {
   id: true,
   openedAt: true,
   openedBy: true,
+  reviewNeeded: true,
+  reviewedAt: true,
+  reviewedBy: true,
 } satisfies Prisma.CounterShiftSelect;
 type ShiftHead = Prisma.CounterShiftGetPayload<{ select: typeof shiftSelect }>;
 
@@ -155,12 +201,32 @@ async function sequences(client: Client, ids: string[]) {
   return new Map(rows.map((row) => [row.id, Number(row.seq)]));
 }
 
+/** The shifts that closed these shifts' counters for the day, from the earliest of them on. */
+async function dayEndsOf(client: Client, shifts: ShiftHead[]) {
+  const ended = shifts.flatMap((shift) => (shift.closedAt ? [shift.closedAt.getTime()] : []));
+  if (ended.length === 0) return [];
+  return client.counterShift.findMany({
+    orderBy: { closedAt: 'asc' },
+    select: { closedAt: true, counterId: true, reviewedAt: true },
+    where: {
+      closedAt: {
+        gte: new Date(Math.min(...ended)),
+        lt: new Date(Math.max(...ended) + 86_400_000),
+      },
+      counterId: { in: [...new Set(shifts.map((shift) => shift.counterId))] },
+      reviewNeeded: true,
+    },
+  });
+}
+
 async function heads(client: Client, shifts: ShiftHead[]) {
-  const [names, seqs] = await Promise.all([
+  const now = new Date();
+  const [names, dayEnds, seqs] = await Promise.all([
     userNames(
       client,
-      shifts.flatMap((shift) => [shift.openedBy, shift.closedBy]),
+      shifts.flatMap((shift) => [shift.openedBy, shift.closedBy, shift.reviewedBy]),
     ),
+    dayEndsOf(client, shifts),
     sequences(
       client,
       shifts.map((shift) => shift.id),
@@ -168,6 +234,7 @@ async function heads(client: Client, shifts: ShiftHead[]) {
   ]);
 
   return shifts.map((shift) => ({
+    canDownload: canDownload(shift, dayEnds, now),
     closedAt: shift.closedAt,
     counterId: shift.counterId,
     id: shift.id,
@@ -175,9 +242,20 @@ async function heads(client: Client, shifts: ShiftHead[]) {
     operatorId: shift.openedBy,
     operatorName: names.get(shift.openedBy) ?? null,
     restaurantName: shift.counter.restaurant.restaurantName,
-    // The operator reviews the handover as they end the shift, as in the old app (2026-12-17).
-    reviewedAt: shift.closedAt,
-    reviewedByName: shift.closedAt ? (names.get(shift.closedBy ?? shift.openedBy) ?? null) : null,
+    // Closed for the day: reviewed by a supervisor (2026-12-29). Handed over to the next shift:
+    // by its operator, as they end it.
+    reviewNeeded: shift.reviewNeeded,
+    ...(shift.reviewNeeded
+      ? {
+          reviewedAt: shift.reviewedAt,
+          reviewedByName: shift.reviewedBy ? (names.get(shift.reviewedBy) ?? null) : null,
+        }
+      : {
+          reviewedAt: shift.closedAt,
+          reviewedByName: shift.closedAt
+            ? (names.get(shift.closedBy ?? shift.openedBy) ?? null)
+            : null,
+        }),
     shiftNumber: shiftNumber(shift.openedAt, seqs.get(shift.id) ?? 0),
   }));
 }
@@ -203,7 +281,10 @@ export async function listShifts(
   return heads(client, shifts);
 }
 
-/** One shift's handover sheet and its operator's sign-in sessions. */
+/**
+ * One shift's handover sheet and its operator's sign-in sessions. Ready-made items only, for now
+ * (the user, 2026-12-29): drop `itemType` below to bring MRP items back.
+ */
 export async function shiftHandover(client: Client, id: string) {
   const shift = await client.counterShift.findFirst({ select: shiftSelect, where: { id } });
   if (!shift) throw new NotFoundException('Shift not found');
@@ -211,10 +292,29 @@ export async function shiftHandover(client: Client, id: string) {
   const end = shift.closedAt ?? new Date();
   const where = {
     deletedAt: null,
+    itemType: ItemType.READYMADE,
     locationId: shift.counterId,
     locationType: InventoryLocationType.COUNTER,
   };
-  const [[head], before, during, signIns] = await Promise.all([
+  const moveSelect = {
+    itemId: true,
+    qtyIn: true,
+    qtyOut: true,
+    referenceId: true,
+    referenceType: true,
+    transactionType: true,
+  } satisfies Prisma.StockLedgerSelect;
+  // A review settles its shift's leftovers when it is approved, which may be after the next shift
+  // opened: those moves are the reviewed shift's own, and never in the next one's stock.
+  const reviewedLate = await client.counterShift.findMany({
+    select: { id: true },
+    where: {
+      closedAt: { lte: shift.openedAt },
+      counterId: shift.counterId,
+      reviewedAt: { gte: shift.openedAt },
+    },
+  });
+  const [[head], before, moved, settling, signIns] = await Promise.all([
     heads(client, [shift]),
     client.stockLedger.groupBy({
       _sum: { qtyIn: true, qtyOut: true },
@@ -222,15 +322,17 @@ export async function shiftHandover(client: Client, id: string) {
       where: { ...where, transactionDateTime: { lt: shift.openedAt } },
     }),
     client.stockLedger.findMany({
-      select: {
-        itemId: true,
-        qtyIn: true,
-        qtyOut: true,
-        referenceId: true,
-        referenceType: true,
-        transactionType: true,
-      },
+      select: moveSelect,
       where: { ...where, transactionDateTime: { gte: shift.openedAt, lt: end } },
+    }),
+    client.stockLedger.findMany({
+      select: moveSelect,
+      where: {
+        ...where,
+        referenceId: { in: [shift.id, ...reviewedLate.map((late) => late.id)] },
+        referenceType: StockReferenceType.SHIFT,
+        transactionDateTime: { gte: shift.openedAt },
+      },
     }),
     client.auditLog.findMany({
       select: { action: true, createdAt: true, newValue: true },
@@ -241,13 +343,30 @@ export async function shiftHandover(client: Client, id: string) {
       },
     }),
   ]);
+  const during = [
+    ...moved.filter((move) => move.referenceType !== StockReferenceType.SHIFT),
+    ...settling.filter((move) => move.referenceId === shift.id),
+  ];
+  const opening = new Map(
+    before.map((row) => [
+      row.itemId,
+      toNumber(row._sum.qtyIn ?? 0) - toNumber(row._sum.qtyOut ?? 0),
+    ]),
+  );
+  for (const move of settling) {
+    if (move.referenceId === shift.id) continue;
+    opening.set(
+      move.itemId,
+      (opening.get(move.itemId) ?? 0) + toNumber(move.qtyIn) - toNumber(move.qtyOut),
+    );
+  }
   const orderIds = during
     .filter((move) => move.referenceType === StockReferenceType.ORDER && move.referenceId)
     .map((move) => move.referenceId as string);
   const [orders, items] = await Promise.all([
     orderIds.length
       ? client.restaurantOrder.findMany({
-          select: { id: true, source: true },
+          select: { id: true, qrOrder: { select: { id: true } }, source: true },
           where: { id: { in: [...new Set(orderIds)] } },
         })
       : [],
@@ -258,19 +377,20 @@ export async function shiftHandover(client: Client, id: string) {
   ]);
   const online = new Set(
     orders
-      .filter((order) => order.source === OrderSource.QR || order.source === OrderSource.KIOSK)
+      // A guest's QR or kiosk order is billed as a counter bill that keeps its guest order.
+      .filter(
+        (order) =>
+          order.qrOrder !== null ||
+          order.source === OrderSource.QR ||
+          order.source === OrderSource.KIOSK,
+      )
       .map((order) => order.id),
   );
 
   return {
     ...head!,
     rows: shiftStock(
-      new Map(
-        before.map((row) => [
-          row.itemId,
-          round(toNumber(row._sum.qtyIn ?? 0) - toNumber(row._sum.qtyOut ?? 0)),
-        ]),
-      ),
+      new Map([...opening].map(([itemId, qty]) => [itemId, round(qty)])),
       during.map((move) => ({
         itemId: move.itemId,
         online: Boolean(move.referenceId && online.has(move.referenceId)),
@@ -279,6 +399,7 @@ export async function shiftHandover(client: Client, id: string) {
         type: move.transactionType,
       })),
       new Map(items.map((item) => [item.id, item.itemName])),
+      shift.reviewedAt !== null,
     ),
     sessions: signInSessions(
       signIns

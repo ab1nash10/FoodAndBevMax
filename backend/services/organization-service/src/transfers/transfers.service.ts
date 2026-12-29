@@ -25,6 +25,7 @@ import { batchKey, heldForReturn } from '../erp-grns/held-batches';
 import { siteToday } from '../pos/pos-pricing';
 import { CreateTransferDto, CreateTransferLineDto } from './dto/create-transfer.dto';
 import { ListTransfersQueryDto } from './dto/list-transfers-query.dto';
+import { returnSheet } from './return-sheet';
 import { TransfersRepository, TransferWithRelations } from './transfers.repository';
 import { optionalText, toDate, toDateOnly, toNumber } from '../common/values';
 import {
@@ -118,7 +119,7 @@ export class TransfersService {
               },
               {
                 lines: {
-                  some: { item: { itemName: { contains: query.search, mode: 'insensitive' } } },
+                  some: { itemName: { contains: query.search, mode: 'insensitive' } },
                 },
               },
             ],
@@ -154,7 +155,12 @@ export class TransfersService {
       toTransferResponse(await this.findActiveTransfer(id)),
     ]);
 
-    return { ...transfer!, shift: await this.counterShiftOf(transfer!) };
+    const [shift, sheet] = await Promise.all([
+      this.counterShiftOf(transfer!),
+      returnSheet(this.prisma, transfer!),
+    ]);
+
+    return { ...transfer!, returnSheet: sheet, shift };
   }
 
   /**
@@ -279,6 +285,7 @@ export class TransfersService {
             createdBy: context.actorId,
             expiryDate: line.expiryDate,
             itemId: line.itemId,
+            itemName: line.itemName,
             remarks: line.remarks,
             sentQty: line.sentQty,
             transferId: transfer.id,

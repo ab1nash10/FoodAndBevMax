@@ -856,6 +856,10 @@ export function createOrganizationApi(options: ApiClientOptions) {
     getMyPosShift() {
       return client.request<ApiResponse<PosOwnShift | null>>('/pos/my-shift');
     },
+    /** All of them: one per restaurant of the till they work, at most. */
+    listMyPosShifts() {
+      return client.request<ApiResponse<PosOwnShift[]>>('/pos/my-shifts');
+    },
     /** Opens a shift at a counter with the cash in the till; it takes on a waiting handover. */
     openPosShift(counterId: string, openingCash: number) {
       return client.request<ApiResponse<PosShift>>('/pos/shifts', {
@@ -869,7 +873,7 @@ export function createOrganizationApi(options: ApiClientOptions) {
      */
     endPosShift(
       id: string,
-      body: { countedCash: number; handover: boolean; note?: string },
+      body: { countedCash?: number; handover: boolean; note?: string },
       tillKey?: string | null,
     ) {
       return client.request<ApiResponse<PosShift>>(`/pos/shifts/${id}/end`, {
@@ -1285,6 +1289,13 @@ export function createOrganizationApi(options: ApiClientOptions) {
     /** A shift's handover sheet and its operator's sign-in sessions. */
     getShiftHandover(id: string) {
       return client.request<ApiResponse<ShiftHandover>>(`/pos/shift-stock/${id}`);
+    },
+    /** Approves a day-end handover: writes off the wastage, returns the rest to the kitchen. */
+    approveShiftHandover(id: string, rows: Array<{ itemId: string; wastage: number }>) {
+      return client.request<ApiResponse<ShiftHandover>>(`/pos/shift-stock/${id}/approve`, {
+        body: { rows },
+        method: 'POST',
+      });
     },
     listTransferAcknowledgements(query?: TransferAcknowledgementListQuery) {
       return client.request<ApiResponse<ApiList<TransferAcknowledgement>>>(

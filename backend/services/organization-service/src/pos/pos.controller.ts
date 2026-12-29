@@ -89,8 +89,22 @@ export class PosController {
     };
   }
 
-  // Any signed-in user, from any page: it only tells the caller about their own shift. The portal
-  // asks it on Sign out, to have an open shift ended or handed over first.
+  // Any signed-in user, from any page: these only tell the caller about their own shifts. The portal
+  // asks for them on Log out, to have every open one ended first.
+  @Get('my-shifts')
+  @ApiOperation({ summary: 'The signed-in user’s own open shifts, oldest first' })
+  @ApiOkResponse({ description: 'Shifts returned.' })
+  async myShifts(@CurrentUser() user: JwtRequestUser) {
+    const actorId = getActorId(user);
+
+    return {
+      data: actorId ? await this.pos.openShiftsOf(actorId) : [],
+      message: 'Success',
+      success: true,
+    };
+  }
+
+  // Whether they have one at all: asked while idle, which an open shift keeps signed in.
   @Get('my-shift')
   @ApiOperation({ summary: 'The signed-in user’s own open shift, wherever it is; null if none' })
   @ApiOkResponse({ description: 'Shift returned.' })
@@ -98,7 +112,7 @@ export class PosController {
     const actorId = getActorId(user);
 
     return {
-      data: actorId ? await this.pos.myOpenShift(actorId) : null,
+      data: actorId ? ((await this.pos.openShiftsOf(actorId))[0] ?? null) : null,
       message: 'Success',
       success: true,
     };

@@ -554,6 +554,170 @@ describe.skipIf(!databaseUrl)(
       ]);
     });
 
+    it('the store reviews a till’s return: its sales on the sheet, wastage written off, the rest in', async () => {
+      const counter = {
+        id: idOf(
+          await h.ok('POST', '/counters', {
+            counterCode: `RVC${run}`,
+            counterName: `Review counter ${run}`,
+            hospitalId: fx.hospitalId,
+            restaurantId: fx.restaurantId,
+          }),
+        ),
+        type: 'COUNTER',
+      };
+      const batch = await stockBatch('SH', 12);
+      await acknowledge(
+        await h.ok(
+          'PATCH',
+          `/transfers/${idOf((await transfer(store(), counter, batch, 12)).data)}/dispatch`,
+        ),
+        12,
+        0,
+      );
+      // The till sells 2 and a guest's kiosk order takes 1 more.
+      const kioskOrder = randomUUID();
+      await h.rawQuery(
+        `INSERT INTO restaurant_orders (id, order_number, hospital_id, restaurant_id,
+           source, sender_id, external_order_id, updated_at)
+         VALUES ($1::uuid, $2, $3::uuid, $4::uuid, 'KIOSK', $4::uuid, $2, now())`,
+        kioskOrder,
+        `RVW-${run}`,
+        fx.hospitalId,
+        fx.restaurantId,
+      );
+      for (const [sold, order] of [
+        [2, null],
+        [1, kioskOrder],
+      ] as const) {
+        await h.rawQuery(
+          `WITH sold AS (
+             UPDATE stock_balances SET available_qty = available_qty - $1::numeric
+              WHERE location_id = $2::uuid AND batch_number = $3 RETURNING *)
+           INSERT INTO stock_ledgers (stock_ledger_id, hospital_id, location_type, location_id,
+             item_id, item_type, batch_number, expiry_date, transaction_type, qty_in, qty_out,
+             balance_after, transaction_datetime, business_date, reference_type, reference_id,
+             updated_at)
+           SELECT gen_random_uuid(), hospital_id, location_type, location_id, item_id, item_type,
+                  batch_number, expiry_date, 'SALE_OUT', 0, $1::numeric, available_qty,
+                  now() AT TIME ZONE 'UTC', $4::date, 'ORDER', $5::uuid, now()
+             FROM sold`,
+          sold,
+          counter.id,
+          batch.batchNumber,
+          today,
+          order,
+        );
+      }
+
+      const operator = await withOnly('Till', ['RESTAURANT_TRANSFER_SEND', 'COUNTER_STOCK_VIEW']);
+      const keeper = await withOnly('Reviewer', ['GRN_POST']);
+      const send = async (sentQty: number) => {
+        const draft = await h.api(
+          'POST',
+          '/transfers',
+          {
+            destinationId: fx.storeId,
+            destinationType: 'STORE',
+            hospitalId: fx.hospitalId,
+            items: [{ ...batch, itemId: fx.itemId, sentQty }],
+            sourceId: counter.id,
+            sourceType: 'COUNTER',
+            transferDate: new Date().toISOString(),
+          },
+          operator,
+        );
+        expect(draft.status).toBe(201);
+        // Not sent yet: nothing to review.
+        expect(
+          (await h.api('GET', `/transfers/${idOf(draft.data)}`, undefined, keeper)).data
+            .returnSheet,
+        ).toBeNull();
+        return (
+          await h.api('PATCH', `/transfers/${idOf(draft.data)}/dispatch`, undefined, operator)
+        ).data;
+      };
+      const sheetOf = async (sent: Body) =>
+        (await h.api('GET', `/transfers/${idOf(sent)}`, undefined, keeper)).data;
+
+      const sent = await send(8);
+      expect(await sheetOf(sent)).toMatchObject({
+        lines: [{ sentQty: 8, wastedQty: 0 }],
+        returnSheet: {
+          reviewedByName: null,
+          rows: [{ closing: 9, onlineSale: 1, posSale: 2, received: 12 }],
+        },
+      });
+
+      const review = (wastedQty: number, sentBack: Body = sent, as = keeper) => {
+        const line = firstOf(sentBack.lines as Body[]);
+        return h.api(
+          'POST',
+          '/transfer-acknowledgements',
+          {
+            items: [
+              {
+                acceptedQty: line.sentQty,
+                rejectedQty: 0,
+                transferLineId: idOf(line),
+                wastedQty,
+              },
+            ],
+            transferId: idOf(sentBack),
+          },
+          as,
+        );
+      };
+      const tooMuch = await review(9);
+      expect([tooMuch.status, tooMuch.body.message]).toEqual([
+        400,
+        'Line 1: wastage cannot be more than the quantity received',
+      ]);
+      // The operator who sent it does not review it.
+      expect((await review(3, sent, operator)).status).toBe(403);
+      expect((await review(3)).status).toBe(201);
+      expect([
+        await qtyAt(fx.storeId, batch.batchNumber),
+        await qtyAt(counter.id, batch.batchNumber),
+      ]).toEqual([5, 1]);
+      const moves = await h.rawQuery<{ after: string; qty: string; type: string }>(
+        `SELECT transaction_type::text AS type, (qty_in - qty_out)::text AS qty,
+                balance_after::text AS after
+           FROM stock_ledgers
+          WHERE item_id = $1::uuid AND batch_number = $2 AND location_id = $3::uuid
+            AND transaction_type IN ('STORE_RETURN_IN', 'DISCARD_OUT')
+          ORDER BY qty_in DESC`,
+        fx.itemId,
+        batch.batchNumber,
+        fx.storeId,
+      );
+      expect(moves.map((move) => [move.type, Number(move.qty), Number(move.after)])).toEqual([
+        ['STORE_RETURN_IN', 8, 8],
+        ['DISCARD_OUT', -3, 5],
+      ]);
+      expect(await sheetOf(sent)).toMatchObject({
+        lines: [{ acceptedQty: 8, wastedQty: 3 }],
+        returnSheet: { reviewedByName: `Reviewer ${run}` },
+        status: 'ACKNOWLEDGED',
+      });
+
+      // The next return's sheet starts after this one: the 1 left, nothing sold since.
+      expect(await sheetOf(await send(1))).toMatchObject({
+        returnSheet: { rows: [{ closing: 1, onlineSale: 0, posSale: 0, received: 1 }] },
+      });
+
+      // Wastage is for a return to the store only.
+      const delivery = await h.ok(
+        'PATCH',
+        `/transfers/${idOf((await transfer(store(), counter, batch, 1)).data)}/dispatch`,
+      );
+      const refused = await review(1, delivery, h.token);
+      expect([refused.status, refused.body.message]).toEqual([
+        400,
+        'Line 1: only a return to the store has wastage',
+      ]);
+    });
+
     it('stock reaching the store runs an ERP reverse waiting for that batch', async () => {
       const batch = await stockBatch('WR', 3);
       const out = await h.ok(

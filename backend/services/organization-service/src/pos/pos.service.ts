@@ -22,6 +22,7 @@ import {
   QrOrderStatus,
   StockReferenceType,
   StockTransactionType,
+  GuestOrderSource,
   type ComplimentaryRequest,
   type StockLedger,
 } from '@prisma/client';
@@ -49,6 +50,13 @@ import type {
   PosOrderLineDto,
   PosSummaryQueryDto,
 } from './dto/pos.dto';
+import {
+  billedAsOf,
+  billedHospital,
+  billedRestaurant,
+  type BilledAs,
+  type QuotedPrices,
+} from './billed-as';
 import { heldStock, type StockHold } from './stock-holds';
 import {
   hashOrderKey,
@@ -73,6 +81,7 @@ import {
   countedSelect,
   countersWithTill,
   type CountedBill,
+  isReviewWaiting,
   lockBill,
   recountFrozen,
   shiftStates,
@@ -253,17 +262,7 @@ const counterSelect = {
 const orderDetailInclude = {
   counter: { select: { counterCode: true, counterName: true, id: true } },
   // billPrefix and hospitalCode give the KOT number its location code.
-  hospital: {
-    select: {
-      address: true,
-      billPrefix: true,
-      city: true,
-      hospitalCode: true,
-      hospitalName: true,
-      id: true,
-      state: true,
-    },
-  },
+  hospital: { select: { ...billedHospital, id: true } },
   lines: {
     include: { restaurantMenu: { select: { isDiscountable: true } } },
     orderBy: { itemName: 'asc' },
@@ -271,16 +270,10 @@ const orderDetailInclude = {
   onlinePayment: { select: { provider: true } },
   restaurant: {
     select: {
+      ...billedRestaurant,
       accountNumber: true,
-      address: true,
-      fssaiNumber: true,
-      gstAddress: true,
-      gstNumber: true,
       id: true,
       ifscCode: true,
-      legalEntity: { select: { entityAddress: true, entityName: true, gstNumber: true } },
-      legalName: true,
-      restaurantName: true,
       upiId: true,
     },
   },
@@ -334,6 +327,10 @@ function toOrderResponse(
   order: OrderDetail,
   cashier: { employeeCode: string; name: string } | null,
 ) {
+  // As billed, over today's: only a bill from before this was saved has none.
+  const billedAs = billedAsOf(order);
+  const hospital = { ...order.hospital, ...billedAs?.hospital };
+
   return {
     billNumber: order.billNumber,
     bedNumber: order.bedNumber,
@@ -356,13 +353,13 @@ function toOrderResponse(
     employeeCode: order.employeeCode,
     grandTotal: money(order.grandTotal),
     gstTotal: money(order.gstTotal),
-    hospital: order.hospital,
+    hospital,
     id: order.id,
     instructions: order.instructions,
     isComplimentary: order.isComplimentary,
     // Prints so far: after the first, each is a duplicate (the user, 2026-12-27).
     invoicePrints: order.invoicePrints,
-    kotNumber: kotNumber(order),
+    kotNumber: kotNumber({ ...order, hospital }),
     kotPrints: order.kotPrints,
     lines: order.lines.map((line) => ({
       discountAmount: toNumber(line.discountAmount),
@@ -370,7 +367,7 @@ function toOrderResponse(
       gstPercent: toNumber(line.gstPercent),
       hsnCode: line.hsnCode,
       id: line.id,
-      isDiscountable: line.restaurantMenu.isDiscountable,
+      isDiscountable: line.isDiscountable ?? line.restaurantMenu.isDiscountable,
       isGstInclusive: line.isGstInclusive,
       itemId: line.itemId,
       itemName: line.itemName,
@@ -391,6 +388,7 @@ function toOrderResponse(
     // GST's invoice QR names the payee's account and IFSC too: printed on every tax invoice.
     restaurant: {
       ...order.restaurant,
+      ...billedAs?.restaurant,
       ...invoiceBank(order.restaurant),
       upiId: invoicePayee(order.restaurant),
     },
@@ -432,8 +430,8 @@ export class PosService {
    * each with its shift: the open one, a handover waiting for the next cashier, a closed day.
    * With `tillKey` (the browser's, '' when it has none), only the counters of the till that
    * browser was set up as. The POS module opens nowhere else. Each shift also says where
-   * `actorId`'s own open shift is when it is at none of these counters: it bars them from
-   * opening one here.
+   * `actorId`'s own open shift is when it is at none of these counters (on another till): it bars
+   * them from opening one here.
    */
   async counters(tillKey?: string, actorId?: string) {
     const till = tillKey === undefined ? undefined : await this.tillByKey(tillKey, actorId);
@@ -469,23 +467,22 @@ export class PosService {
     const counterIds = counters.map((counter) => counter.id);
     const [states, elsewhere] = await Promise.all([
       shiftStates(this.prisma, counterIds, toDateOnly(siteBusinessDate(new Date()))),
-      actorId ? this.openShiftElsewhere(actorId, counterIds) : null,
+      actorId ? this.openShiftsOf(actorId, counterIds) : [],
     ]);
 
     return counters.map(({ posDeviceId: _posDeviceId, ...counter }) => ({
       ...counter,
-      shift: { ...states.get(counter.id), elsewhere },
+      shift: { ...states.get(counter.id), elsewhere: elsewhere[0] ?? null },
     }));
   }
 
-  /** The user's open shift, wherever it is (a cashier has one at most); null when none. */
-  myOpenShift(actorId: string) {
-    return this.openShiftElsewhere(actorId, []);
-  }
-
-  /** The user's open shift at a counter not among `counterIds`, and whether a till reaches it. */
-  private async openShiftElsewhere(actorId: string, counterIds: string[]) {
-    const shift = await this.prisma.counterShift.findFirst({
+  /**
+   * The user's open shifts, oldest first, leaving out those at `exceptCounterIds`, each with
+   * whether a till reaches it. More than one only on a till of several restaurants.
+   */
+  async openShiftsOf(actorId: string, exceptCounterIds: string[] = []) {
+    const shifts = await this.prisma.counterShift.findMany({
+      orderBy: { openedAt: 'asc' },
       select: {
         counter: {
           select: {
@@ -500,20 +497,24 @@ export class PosService {
         openedAt: true,
       },
       where: {
-        counterId: { notIn: counterIds },
+        counterId: { notIn: exceptCounterIds },
         openedBy: actorId,
         status: CounterShiftStatus.OPEN,
       },
     });
-    if (!shift) return null;
+    if (shifts.length === 0) return [];
+    const withTill = await countersWithTill(
+      this.prisma,
+      shifts.map((shift) => shift.counter),
+    );
 
-    return {
+    return shifts.map((shift) => ({
       counterName: shift.counter.counterName,
-      hasTill: (await countersWithTill(this.prisma, [shift.counter])).has(shift.counter.id),
+      hasTill: withTill.has(shift.counter.id),
       id: shift.id,
       openedAt: shift.openedAt,
       restaurantName: shift.counter.restaurant.restaurantName,
-    };
+    }));
   }
 
   /**
@@ -954,9 +955,12 @@ export class PosService {
       await heldForReturn(this.prisma, counter.hospitalId, itemIds),
       await heldStock(this.prisma, counter.id, now),
     );
+    const handoverWaiting = await isReviewWaiting(this.prisma, counter.id);
 
     return {
       counter,
+      // The last day-end handover waits for its review: only MRP items sell until it is approved.
+      handoverWaiting,
       items: menus.map((menu) => ({
         // Stock on hold for a return to the vendor: at the counter, not for sale.
         ...(held.get(menu.itemId) ? { held: held.get(menu.itemId) } : {}),
@@ -972,7 +976,10 @@ export class PosService {
         isAvailable: menu.isAvailable,
         isDiscountable: menu.isDiscountable,
         isGstInclusive: menu.isGstInclusive,
-        isOnSale: isActive(menu) && isOnSale(menu, now),
+        isOnSale:
+          isActive(menu) &&
+          isOnSale(menu, now) &&
+          !(handoverWaiting && menuItemType(menu) !== ItemType.MRP),
         itemCode: menu.item.itemCode,
         itemId: menu.itemId,
         itemName: menu.item.itemName,
@@ -987,7 +994,8 @@ export class PosService {
   /**
    * What a counter has left to sell of each item, as the till's menu counts it: 0 for none, null
    * when it keeps no stock of it. The kiosk leaves the 0s off, so no guest pays for what the bill
-   * would refuse, and stops a guest adding more than the rest (the user, 2026-12-09).
+   * would refuse, and stops a guest adding more than the rest (the user, 2026-12-09). Kitchen items
+   * count as 0 while the counter's handover waits for its review.
    */
   async stockLeft(
     counter: { hospitalId: string; id: string },
@@ -1001,8 +1009,16 @@ export class PosService {
       await heldForReturn(this.prisma, counter.hospitalId, itemIds),
       await heldStock(this.prisma, counter.id, new Date()),
     );
+    const handoverWaiting = await isReviewWaiting(this.prisma, counter.id);
 
-    return new Map(items.map((item) => [item.itemId, stockOf(stock, item.itemId, item.itemType)]));
+    return new Map(
+      items.map((item) => [
+        item.itemId,
+        handoverWaiting && item.itemType !== ItemType.MRP
+          ? 0
+          : stockOf(stock, item.itemId, item.itemType),
+      ]),
+    );
   }
 
   /**
@@ -1498,7 +1514,10 @@ export class PosService {
   private async quote(
     client: Client,
     counter: Awaited<ReturnType<PosService['findCounter']>>,
-    dto: Pick<CreatePosOrderDto, 'channel' | 'employeeCode' | 'isComplimentary' | 'lines'>,
+    dto: Pick<
+      CreatePosOrderDto,
+      'channel' | 'employeeCode' | 'isComplimentary' | 'lines' | 'onlinePaymentId'
+    >,
     now: Date,
   ) {
     // Rooms are served only where In-room dining is on (the user, 2026-11-26): checked here, so
@@ -1511,7 +1530,10 @@ export class PosService {
 
     const menuIds = [...new Set(dto.lines.map((line) => line.menuId))];
     const menus = await client.restaurantMenu.findMany({
-      include: { item: { select: { hsnCode: true, itemName: true, itemType: true } } },
+      include: {
+        category: { select: { categoryName: true } },
+        item: { select: { hsnCode: true, itemName: true, itemType: true } },
+      },
       where: {
         deletedAt: null,
         id: { in: menuIds },
@@ -1521,7 +1543,23 @@ export class PosService {
       },
     });
     const menuById = new Map(menus.map((menu) => [menu.id, menu]));
+    // A price changed since the payment was started is not this bill's: it comes to what was paid.
+    const payment = dto.onlinePaymentId
+      ? await client.onlinePayment.findFirst({
+          select: { quotedPrices: true },
+          where: { counterId: counter.id, id: dto.onlinePaymentId },
+        })
+      : null;
+    const quoted = (payment?.quotedPrices ?? null) as QuotedPrices | null;
+    const quotedLines = new Map(
+      quoted?.channel === dto.channel ? quoted.lines.map((line) => [line.menuId, line]) : [],
+    );
     const served = servedOn(dto.channel);
+    // A guest who has already paid still gets their order.
+    const kitchenBlocked =
+      !dto.onlinePaymentId &&
+      menus.some((menu) => menuItemType(menu) !== ItemType.MRP) &&
+      (await isReviewWaiting(client, counter.id));
     const isComplimentary = dto.isComplimentary === true;
     const employeeCode = optionalText(dto.employeeCode);
     // Checked on every bill; a complimentary meal is free anyway, so it takes no discount.
@@ -1537,7 +1575,13 @@ export class PosService {
         throw new BadRequestException('An item on this bill is not on this counter’s menu.');
       }
 
-      const unitPrice = channelPrice(menu, dto.channel);
+      const price = quotedLines.get(menu.id) ?? {
+        gstPercent: counter.hospital.gstApplicable ? toNumber(menu.gstPercent) : 0,
+        isDiscountable: menu.isDiscountable,
+        isGstInclusive: menu.isGstInclusive,
+        unitPrice: channelPrice(menu, dto.channel),
+      };
+      const { gstPercent, isDiscountable, isGstInclusive, unitPrice } = price;
 
       if (!served.includes(menu.serveAt) || unitPrice === null) {
         throw new BadRequestException(
@@ -1549,10 +1593,17 @@ export class PosService {
         throw new BadRequestException(`${menu.item.itemName} is not available right now.`);
       }
 
+      if (kitchenBlocked && menuItemType(menu) !== ItemType.MRP) {
+        throw new BadRequestException(
+          `${menu.item.itemName} is not available right now: the last shift’s handover is waiting for its review.`,
+        );
+      }
+
       return {
-        discountPercent: menu.isDiscountable ? staffDiscount : 0,
-        gstPercent: counter.hospital.gstApplicable ? toNumber(menu.gstPercent) : 0,
-        isGstInclusive: menu.isGstInclusive,
+        discountPercent: isDiscountable ? staffDiscount : 0,
+        gstPercent,
+        isDiscountable,
+        isGstInclusive,
         line,
         menu,
         quantity: line.quantity,
@@ -1561,20 +1612,20 @@ export class PosService {
     });
     const totals = priceBill(priced);
 
-    return { employeeCode, isComplimentary, priced, staffDiscount, totals };
+    return { employeeCode, isComplimentary, priced, staff, staffDiscount, totals };
   }
 
   /**
    * What a bill comes to now, for an online payment taken before it is made. The counter's stock
    * is checked by the rules the bill takes it by, so no one pays for what it cannot sell (a
    * `guest` is told in their own words), less what open payments hold. `held` is what the
-   * payment then holds itself: the stock-kept items it sells.
+   * payment then holds itself: the stock-kept items it sells; `prices`, kept on it, are its bill's.
    */
   async quoteBill(
     counter: Awaited<ReturnType<PosService['findCounter']>>,
     dto: Pick<CreatePosOrderDto, 'channel' | 'employeeCode' | 'lines'>,
     { client = this.prisma, guest = false }: { client?: Client; guest?: boolean } = {},
-  ): Promise<{ held: StockHold[]; totals: ReturnType<typeof priceBill> }> {
+  ): Promise<{ held: StockHold[]; prices: QuotedPrices; totals: ReturnType<typeof priceBill> }> {
     const now = new Date();
     const { priced, totals } = await this.quote(client, counter, dto, now);
     const today = toDateOnly(siteBusinessDate(now));
@@ -1608,7 +1659,20 @@ export class PosService {
       held.set(entry.itemId, (held.get(entry.itemId) ?? 0) + entry.quantity);
     }
 
-    return { held: [...held].map(([itemId, quantity]) => ({ itemId, quantity })), totals };
+    return {
+      held: [...held].map(([itemId, quantity]) => ({ itemId, quantity })),
+      prices: {
+        channel: dto.channel,
+        lines: priced.map(({ gstPercent, isDiscountable, isGstInclusive, menu, unitPrice }) => ({
+          gstPercent,
+          isDiscountable,
+          isGstInclusive,
+          menuId: menu.id,
+          unitPrice,
+        })),
+      },
+      totals,
+    };
   }
 
   /**
@@ -1683,6 +1747,32 @@ export class PosService {
     }
   }
 
+  /** What a bill keeps of its restaurant, location, cashier and employee as it is made. */
+  private async billedAs(
+    client: Client,
+    counter: { hospitalId: string; restaurantId: string },
+    staff: { department: string | null; employeeName: string } | undefined,
+    cashierId: string | undefined,
+  ): Promise<BilledAs> {
+    const { hospital, ...restaurant } = await client.restaurant.findUniqueOrThrow({
+      select: { ...billedRestaurant, hospital: { select: billedHospital } },
+      where: { id: counter.restaurantId },
+    });
+    const cashier = cashierId
+      ? await client.user.findUnique({
+          select: { employeeCode: true, name: true },
+          where: { id: cashierId },
+        })
+      : null;
+
+    return {
+      cashier,
+      employee: staff ? { department: staff.department ?? null, name: staff.employeeName } : null,
+      hospital,
+      restaurant,
+    };
+  }
+
   private async billOrder(
     tx: Prisma.TransactionClient,
     counter: Awaited<ReturnType<PosService['findCounter']>>,
@@ -1721,12 +1811,8 @@ export class PosService {
 
     // Once the counter's day is closed, later bills belong to the next business day.
     const businessDate = dayClosed ? new Date(today.getTime() + 86_400_000) : today;
-    const { employeeCode, isComplimentary, priced, staffDiscount, totals } = await this.quote(
-      tx,
-      counter,
-      dto,
-      now,
-    );
+    const { employeeCode, isComplimentary, priced, staff, staffDiscount, totals } =
+      await this.quote(tx, counter, dto, now);
     const online = dto.onlinePaymentId
       ? await this.paidOnline(tx, counter.id, dto.onlinePaymentId, totals.grandTotal, clientOrderId)
       : null;
@@ -1756,6 +1842,8 @@ export class PosService {
       this.requireTransactionId(dto.paymentMode, dto.paymentReference);
     }
 
+    const billedAs = await this.billedAs(tx, counter, staff, context.actorId);
+
     // Taking the location's next invoice number locks its row until the bill commits, so bills
     // at the location queue here: no two share a number, and the count below is exact. An
     // in-house consumption (complimentary) slip takes the next of its own series, IHC + prefix
@@ -1780,7 +1868,9 @@ export class PosService {
     // IHC (complimentary) and paid bills each count their own order numbers from #0001 a day,
     // as their bill numbers do (the user, 2026-12-27).
     const ordersToday = await tx.restaurantOrder.count({
-      where: { businessDate, counterId: counter.id, isComplimentary, source: OrderSource.COUNTER },
+      // By the counter that billed it: a QR order may move to another as it is accepted
+      // (creditAccepter), and its number must not be given again.
+      where: { businessDate, isComplimentary, senderId: counter.id, source: OrderSource.COUNTER },
     });
     // The short location code (the prefix without MAX, as the ERP unit), the financial year and
     // six digits (the user, 2026-12-04), within GST's 16 characters.
@@ -1801,6 +1891,7 @@ export class PosService {
     const order = await tx.restaurantOrder.create({
       data: {
         bedNumber: optionalText(dto.bedNumber),
+        billedAs: billedAs as unknown as Prisma.InputJsonObject,
         billNumber: billNumber(head, counts.sequenceYear ?? year, taken),
         businessDate,
         channel: dto.channel,
@@ -1828,22 +1919,28 @@ export class PosService {
           ...(optionalText(line.note) ? { note: optionalText(line.note) } : {}),
         })),
         lines: {
-          create: priced.map(({ gstPercent, isGstInclusive, line, menu, unitPrice }, index) => ({
-            discountAmount: totals.lines[index]!.discountAmount,
-            gstAmount: totals.lines[index]!.gstAmount,
-            gstPercent,
-            hsnCode: menu.item.hsnCode?.trim() || RESTAURANT_SERVICE_SAC,
-            isGstInclusive,
-            itemId: menu.itemId,
-            itemName: menu.item.itemName,
-            lineTotal: totals.lines[index]!.lineTotal,
-            menuItemCode: menu.menuItemCode,
-            note: optionalText(line.note),
-            quantity: line.quantity,
-            restaurantMenuId: menu.id,
-            taxableAmount: totals.lines[index]!.taxableAmount,
-            unitPrice,
-          })),
+          create: priced.map((entry, index) => {
+            const { gstPercent, isDiscountable, isGstInclusive, line, menu, unitPrice } = entry;
+
+            return {
+              categoryName: menu.category?.categoryName ?? '',
+              discountAmount: totals.lines[index]!.discountAmount,
+              gstAmount: totals.lines[index]!.gstAmount,
+              gstPercent,
+              hsnCode: menu.item.hsnCode?.trim() || RESTAURANT_SERVICE_SAC,
+              isDiscountable,
+              isGstInclusive,
+              itemId: menu.itemId,
+              itemName: menu.item.itemName,
+              lineTotal: totals.lines[index]!.lineTotal,
+              menuItemCode: menu.menuItemCode,
+              note: optionalText(line.note),
+              quantity: line.quantity,
+              restaurantMenuId: menu.id,
+              taxableAmount: totals.lines[index]!.taxableAmount,
+              unitPrice,
+            };
+          }),
         },
         orderNumber: String(ordersToday + 1).padStart(4, '0'),
         // Online payments are UPI, except a card taken on the counter's Pine Labs machine.
@@ -2360,6 +2457,12 @@ export class PosService {
       throw new NotFoundException('Bill not found.');
     }
 
+    const billedAs = billedAsOf(order);
+    if (billedAs) {
+      return { ...toOrderResponse(order, billedAs.cashier), employee: billedAs.employee };
+    }
+
+    // A bill made while this was being rolled out: today's names.
     const [cashier, employee] = await Promise.all([
       order.createdBy
         ? this.prisma.user.findUnique({
@@ -2438,6 +2541,7 @@ export class PosService {
         orderBy: getOrderBy(query, 'placedAt'),
         select: {
           _count: { select: { lines: true } },
+          billedAs: true,
           billNumber: true,
           businessDate: true,
           cancelReason: true,
@@ -2489,6 +2593,7 @@ export class PosService {
       items: orders.map(
         ({
           _count,
+          billedAs,
           discountPercent,
           discountTotal,
           grandTotal,
@@ -2506,6 +2611,12 @@ export class PosService {
           items,
           itemCount: itemCount(items),
           lineCount: _count.lines,
+          restaurant: {
+            ...order.restaurant,
+            restaurantName:
+              billedAsOf({ billedAs })?.restaurant.restaurantName ??
+              order.restaurant.restaurantName,
+          },
           subtotal: money(subtotal),
         }),
       ),
@@ -2720,6 +2831,154 @@ export class PosService {
       back.set(key, (back.get(key) ?? 0) - returned);
       return left > 0 ? [{ entry, left }] : [];
     });
+  }
+
+  /**
+   * A guest's QR order is the sale of the operator who accepts it (the user, 2026-12-29): the bill
+   * takes their name and moves to their open shift at the restaurant, with the stock it sold, so
+   * their handover sheet shows it. An item their counter is short of stays off the shelf it came
+   * from, as does everything once that shift has ended (its stock is counted and handed over).
+   * With no shift of their own open there, only the name. Runs in the accept's own transaction,
+   * before it touches the bill: the locks go counters, shifts, bill, as everywhere.
+   */
+  async creditAccepter(tx: Prisma.TransactionClient, id: string, context: ActorContext) {
+    const { actorId } = context;
+    // Someone who only cooks (a Kitchen Operator) makes no sales.
+    if (!actorId || !context.permissions?.includes('POS_ORDER_CREATE')) return;
+
+    const found = await tx.restaurantOrder.findFirst({
+      select: { ...countedSelect, billedAs: true },
+      where: {
+        createdBy: null,
+        id,
+        qrOrder: { is: { source: GuestOrderSource.QR } },
+        source: OrderSource.COUNTER,
+        status: OrderStatus.PLACED,
+      },
+    });
+    if (!found?.counterId) return;
+
+    const mine = await tx.counterShift.findFirst({
+      orderBy: { openedAt: 'desc' },
+      select: { counterId: true, id: true },
+      where: {
+        counter: { restaurantId: found.restaurantId },
+        openedBy: actorId,
+        status: CounterShiftStatus.OPEN,
+      },
+    });
+
+    // Both sides in one order, so two operators accepting each other's never wait on each other.
+    for (const counterId of [...new Set([found.counterId, mine?.counterId])].sort()) {
+      if (counterId) await lockRow(tx, 'counters', counterId);
+    }
+    for (const shiftId of [...new Set([found.shiftId, mine?.id])].sort()) {
+      if (shiftId) await lockRow(tx, 'counter_shifts', shiftId);
+    }
+    const order = await lockBill(tx, found);
+    // Accepted or cancelled meanwhile: the accept itself says so.
+    if (order.status !== OrderStatus.PLACED) return;
+
+    const final = await billFinality(tx, order);
+    const open = await tx.counterShift.findMany({
+      select: { id: true },
+      where: {
+        id: { in: [order.shiftId, mine?.id].filter((shift): shift is string => Boolean(shift)) },
+        status: CounterShiftStatus.OPEN,
+      },
+    });
+    const isOpen = (shiftId: string | null) => open.some((shift) => shift.id === shiftId);
+    const to =
+      mine &&
+      mine.id !== order.shiftId &&
+      isOpen(mine.id) &&
+      !final.dayClosed &&
+      !final.erpSent &&
+      !final.shiftApproved
+        ? mine
+        : null;
+
+    if (to && to.counterId !== order.counterId && isOpen(order.shiftId)) {
+      await this.moveSoldStock(tx, order, to.counterId, context);
+    }
+
+    const cashier = await tx.user.findUnique({
+      select: { employeeCode: true, name: true },
+      where: { id: actorId },
+    });
+    const billedAs = billedAsOf(found);
+    await tx.restaurantOrder.update({
+      data: {
+        ...(billedAs ? { billedAs: { ...billedAs, cashier } } : {}),
+        ...(to ? { counterId: to.counterId, shiftId: to.id } : {}),
+        createdBy: actorId,
+      },
+      where: { id },
+    });
+
+    if (!to) return;
+    // The shift (and day) it left, if ended, and the one it joined, count it afresh.
+    await recountFrozen(tx, order);
+    await recountFrozen(tx, { ...order, counterId: to.counterId, shiftId: to.id });
+    await this.auditLog.record(
+      {
+        action: 'ORDER_SALE_MOVED',
+        actorId,
+        entityId: id,
+        entityName: 'restaurant_orders',
+        hospitalId: order.hospitalId,
+        ipAddress: context.ipAddress,
+        newValue: { counterId: to.counterId, shiftId: to.id },
+        oldValue: { counterId: order.counterId, shiftId: order.shiftId },
+      },
+      tx,
+    );
+  }
+
+  /** What a bill sold comes off `counterId`'s shelf instead: each item it has enough of. */
+  private async moveSoldStock(
+    tx: Prisma.TransactionClient,
+    order: CountedBill,
+    counterId: string,
+    context: ActorContext,
+  ) {
+    const now = new Date();
+    const businessDate = toDateOnly(siteBusinessDate(now));
+    const counter = { hospitalId: order.hospitalId, id: counterId };
+    const sold = await this.soldFrom(tx, order.id);
+    const itemIds = [...new Set(sold.map(({ entry }) => entry.itemId))];
+    const forPayments = await heldStock(tx, counterId, now);
+    const onHold = await heldForReturn(tx, order.hospitalId, itemIds);
+    // Yesterday's leftovers there wait for their review: not to be sold from.
+    const reviewing = await isReviewWaiting(tx, counterId);
+
+    for (const itemId of itemIds) {
+      const rows = sold.filter(({ entry }) => entry.itemId === itemId);
+      if (reviewing && rows.some(({ entry }) => entry.itemType !== ItemType.MRP)) continue;
+
+      const take: StockTake = {
+        batchNumber: null,
+        counted: true,
+        expiryDate: null,
+        itemId,
+        name: '',
+        quantity: rows.reduce((sum, { left }) => sum + left, 0),
+      };
+      try {
+        // Asked first: it refuses, having changed nothing, when the counter is short.
+        await this.sellableStock(tx, counter, take, businessDate, onHold, forPayments, false);
+      } catch (error) {
+        if (error instanceof BadRequestException) continue;
+        throw error;
+      }
+      await this.takeCounterStock(tx, counter, take, order.id, businessDate, now, context, {
+        forPayments,
+        onHold,
+      });
+      for (const { entry, left } of rows) {
+        await this.putBack(tx, order.id, entry, left, 'Accepted at another till', now, context);
+      }
+    }
   }
 
   /** Puts `qty` of what a sale took back on the counter, on its own batch, and records it. */

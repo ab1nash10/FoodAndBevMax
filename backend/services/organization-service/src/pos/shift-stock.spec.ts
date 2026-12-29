@@ -1,6 +1,6 @@
 import { StockTransactionType as T } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { shiftNumber, shiftStock, signInSessions } from './shift-stock';
+import { canDownload, shiftNumber, shiftStock, signInSessions } from './shift-stock';
 
 describe('shiftStock (the shift handover sheet, as the old app)', () => {
   it('counts stock carried in as received, closes on what sales left, then says where it went', () => {
@@ -30,6 +30,7 @@ describe('shiftStock (the shift handover sheet, as the old app)', () => {
         closing: 49,
         itemId: 'samosa',
         itemName: 'Samosa',
+        left: 0,
         onlineSale: 0,
         posSale: 1,
         received: 50,
@@ -41,14 +42,58 @@ describe('shiftStock (the shift handover sheet, as the old app)', () => {
         closing: 3,
         itemId: 'water',
         itemName: 'Water bottle',
+        left: 3,
         onlineSale: 2,
         posSale: 0,
         received: 5,
-        returned: 0,
+        // Not written off: the next shift's.
+        returned: 3,
         totalSale: 2,
         wastage: 0,
       },
     ]);
+  });
+});
+
+describe('shiftStock once its review is approved', () => {
+  it('counts only what really went back to the kitchen', () => {
+    const [row] = shiftStock(
+      new Map([['samosa', 50]]),
+      [
+        { itemId: 'samosa', online: false, qtyIn: 0, qtyOut: 9, type: T.DISCARD_OUT },
+        { itemId: 'samosa', online: false, qtyIn: 0, qtyOut: 40, type: T.KITCHEN_RETURN_OUT },
+      ],
+      new Map([['samosa', 'Samosa']]),
+      true,
+    );
+    // One was sold to a guest who had already paid, after the shift closed.
+    expect(row).toMatchObject({ closing: 50, left: 0, returned: 40, wastage: 9 });
+  });
+});
+
+describe('canDownload (only once the day is closed and reviewed)', () => {
+  const at = (time: string) => new Date(`2026-12-29T${time}:00+05:30`);
+  const now = at('21:00');
+  const morning = { closedAt: at('14:00'), counterId: 'c-1' };
+  const dayEnd = (reviewedAt: Date | null, counterId = 'c-1') => ({
+    closedAt: at('20:00'),
+    counterId,
+    reviewedAt,
+  });
+
+  it('waits for the review of the shift that closed the day', () => {
+    expect(canDownload({ closedAt: null, counterId: 'c-1' }, [], now)).toBe(false);
+    expect(canDownload(morning, [], now)).toBe(false);
+    expect(canDownload(morning, [dayEnd(null)], now)).toBe(false);
+    expect(canDownload(morning, [dayEnd(at('20:30'), 'c-2')], now)).toBe(false);
+    expect(canDownload(morning, [dayEnd(at('20:30'))], now)).toBe(true);
+    expect(canDownload(dayEnd(null), [dayEnd(null)], now)).toBe(false);
+  });
+
+  it('a day nobody closed can be downloaded from the next day; one unreviewed still cannot', () => {
+    const tomorrow = new Date('2026-12-30T00:05:00+05:30');
+    expect(canDownload(morning, [], tomorrow)).toBe(true);
+    expect(canDownload(morning, [dayEnd(null)], tomorrow)).toBe(false);
   });
 });
 

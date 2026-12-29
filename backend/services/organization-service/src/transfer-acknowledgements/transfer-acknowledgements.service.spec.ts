@@ -179,7 +179,16 @@ test('taking everything sent is ACCEPTED_FULL: the restaurant is credited, nothi
     [['r1', 10, 0, 'RESTAURANT_TRANSFER_IN']],
   );
   assert.deepEqual(lineUpdates, [
-    ['l1', { acceptedQty: 10, rejectedQty: 0, rejectionReason: undefined, updatedBy: 'user-1' }],
+    [
+      'l1',
+      {
+        acceptedQty: 10,
+        rejectedQty: 0,
+        rejectionReason: undefined,
+        updatedBy: 'user-1',
+        wastedQty: 0,
+      },
+    ],
   ]);
 });
 

@@ -15,9 +15,15 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { getActorId, getIpAddress, type RequestContextLike } from '../common/request-context';
-import { CloseDayDto, EndShiftDto, EndShiftWithoutTillDto, OpenShiftDto } from './dto/shift.dto';
+import {
+  ApproveHandoverDto,
+  CloseDayDto,
+  EndShiftDto,
+  EndShiftWithoutTillDto,
+  OpenShiftDto,
+} from './dto/shift.dto';
 import { ShiftsService } from './shifts.service';
-import { RequireTill, TillGuard } from './till.guard';
+import { RequireTill, TillGuard, type TillRequest } from './till.guard';
 
 @ApiBearerAuth('access-token')
 @ApiTags('pos')
@@ -55,6 +61,25 @@ export class ShiftsController {
     return { data: await this.shifts.handover(id), message: 'Success', success: true };
   }
 
+  @Post('shift-stock/:id/approve')
+  @Permissions('POS_DAY_CLOSE')
+  @ApiOperation({ summary: 'Approve a day-end handover: write off wastage, return the rest' })
+  async approveHandover(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ApproveHandoverDto,
+    @CurrentUser() user: JwtRequestUser | undefined,
+    @Req() request: RequestContextLike,
+  ) {
+    return {
+      data: await this.shifts.approveHandover(id, body, {
+        actorId: getActorId(user),
+        ipAddress: getIpAddress(request),
+      }),
+      message: 'Success',
+      success: true,
+    };
+  }
+
   @Post('shifts')
   @RequireTill({ from: 'body', kind: 'counterId' })
   @Permissions('POS_SHIFT_MANAGE')
@@ -63,13 +88,14 @@ export class ShiftsController {
   async open(
     @Body() body: OpenShiftDto,
     @CurrentUser() user: JwtRequestUser | undefined,
-    @Req() request: RequestContextLike,
+    @Req() request: RequestContextLike & Pick<TillRequest, 'till'>,
   ) {
     return {
-      data: await this.shifts.open(body, {
-        actorId: getActorId(user),
-        ipAddress: getIpAddress(request),
-      }),
+      data: await this.shifts.open(
+        body,
+        { actorId: getActorId(user), ipAddress: getIpAddress(request) },
+        request.till?.counterIds,
+      ),
       message: 'Success',
       success: true,
     };

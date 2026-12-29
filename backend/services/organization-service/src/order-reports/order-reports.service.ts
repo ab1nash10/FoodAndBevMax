@@ -24,6 +24,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import type { ActorContext } from '../common/request-context';
 import { lockRow } from '../common/row-lock';
 import { toDateOnly, toNumber } from '../common/values';
+import { billedAsOf } from '../pos/billed-as';
 import { providerLabels, providersAt } from '../pos/online-payment-providers';
 import { PosService } from '../pos/pos.service';
 import { billFinality, countedSelect, lockBill, recountFrozen, userNames } from '../pos/shifts';
@@ -73,6 +74,7 @@ const dayKey = (restaurantId: string, day: Date | null) =>
 const reportSelect = {
   acceptedAt: true,
   bedNumber: true,
+  billedAs: true,
   billNumber: true,
   businessDate: true,
   cancelReason: true,
@@ -248,10 +250,18 @@ export class OrderReportsService {
     const fromKiosk = new Set(kiosk.map((entry) => entry.billedOrderId));
     const sentDays = new Set(posted.map((post) => dayKey(post.restaurantId, post.businessDate)));
 
-    return orders.map(({ createdBy, onlinePayment, posDeviceId, ...order }) => {
-      const till = tillOf({ ...order, createdBy, onlinePayment, posDeviceId });
+    return orders.map(({ billedAs, createdBy, onlinePayment, posDeviceId, ...order }) => {
+      // The restaurant and the cashier as billed.
+      const billed = billedAsOf({ billedAs });
+      const till = tillOf({ ...order, billedAs, createdBy, onlinePayment, posDeviceId });
       const discountTotal = money(order.discountTotal) ?? 0;
-      const paidOnline = onlinePaidAt({ ...order, createdBy, onlinePayment, posDeviceId });
+      const paidOnline = onlinePaidAt({
+        ...order,
+        billedAs,
+        createdBy,
+        onlinePayment,
+        posDeviceId,
+      });
 
       return {
         ...order,
@@ -266,10 +276,14 @@ export class OrderReportsService {
         grandTotal: money(order.grandTotal),
         gstTotal: money(order.gstTotal),
         onlineProvider: paidOnline ? (onlinePayment?.provider ?? null) : null,
-        operatorName: createdBy ? (operators.get(createdBy) ?? null) : null,
+        operatorName: billed?.cashier?.name ?? operators.get(createdBy ?? '') ?? null,
         posDevice: till ? (deviceById.get(till) ?? null) : null,
         // Billed at the till itself; a kiosk or QR order was ordered elsewhere and billed there.
         posOrder: !fromKiosk.has(order.id),
+        restaurant: {
+          ...order.restaurant,
+          restaurantName: billed?.restaurant.restaurantName ?? order.restaurant.restaurantName,
+        },
         roundOff: money(order.roundOff),
         shiftApproved: order.shiftId !== null && approvedShifts.has(order.shiftId),
         stewardAssigned: order.stewardId !== null,

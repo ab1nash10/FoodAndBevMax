@@ -484,6 +484,7 @@ describe.skipIf(!databaseUrl)('point of sale (integration)', { timeout: 30_000 }
             },
             "restaurantId": "string",
           },
+          "handoverWaiting": "boolean",
           "items": [
             {
               "availableTimes": [],

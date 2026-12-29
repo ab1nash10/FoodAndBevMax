@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsNotEmpty,
@@ -11,6 +14,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 export class OpenShiftDto {
@@ -26,13 +30,17 @@ export class OpenShiftDto {
 }
 
 export class EndShiftDto {
-  @ApiProperty({ description: 'Cash counted in the till.' })
+  @ApiPropertyOptional({ description: 'Cash counted in the till, when someone counted it.' })
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(10_000_000)
-  countedCash!: number;
+  @IsOptional()
+  countedCash?: number;
 
-  @ApiProperty({ description: 'True hands the cash and stock over to the next cashier.' })
+  @ApiProperty({
+    description:
+      'True hands the cash and stock over to the next cashier. False closes the counter for the day: the handover then waits for its review.',
+  })
   @IsBoolean()
   handover!: boolean;
 
@@ -57,6 +65,30 @@ export class EndShiftWithoutTillDto {
   @MaxLength(300)
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   reason!: string;
+}
+
+export class HandoverWastageDto {
+  @ApiProperty()
+  @IsUUID()
+  itemId!: string;
+
+  @ApiProperty({
+    description: 'The shift’s whole wastage of the item, stock already written off included.',
+  })
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(10_000_000)
+  wastage!: number;
+}
+
+export class ApproveHandoverDto {
+  @ApiProperty({ type: [HandoverWastageDto] })
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @ArrayUnique((row: HandoverWastageDto) => row.itemId)
+  @ValidateNested({ each: true })
+  @Type(() => HandoverWastageDto)
+  rows!: HandoverWastageDto[];
 }
 
 export class CloseDayDto {

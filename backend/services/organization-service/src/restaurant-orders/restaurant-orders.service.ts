@@ -21,6 +21,7 @@ import { AuditLogService } from '../common/audit/audit-log.service';
 import { menuItemType } from '../common/item-classification';
 import { toNumber } from '../common/values';
 // The helpers only: pos.service imports this file, so no POS service is imported here.
+import { billedAsOf } from '../pos/billed-as';
 import { cardMachinesAt, plutusBaseUrl } from '../pos/online-payment-providers';
 import { istDay } from '../dashboard/service-day';
 import { modeLabels } from '../order-reports/order-report';
@@ -934,8 +935,17 @@ export class RestaurantOrdersService {
     return steps.sort((left, right) => left.at.getTime() - right.at.getTime());
   }
 
-  /** `steward`: only while the order is still theirs (a steward marking it delivered). */
-  async setStatus(id: string, status: OrderStatus, context: ActorContext, steward?: string) {
+  /**
+   * `steward`: only while the order is still theirs (a steward marking it delivered).
+   * `onAccept`: runs first, in the same transaction, when this takes a new order into the kitchen.
+   */
+  async setStatus(
+    id: string,
+    status: OrderStatus,
+    context: ActorContext,
+    steward?: string,
+    onAccept?: (tx: Prisma.TransactionClient) => Promise<void>,
+  ) {
     const order = await this.prisma.restaurantOrder.findFirst({
       select: {
         acceptedAt: true,
@@ -985,7 +995,7 @@ export class RestaurantOrdersService {
     const cancelled = status === OrderStatus.CANCELLED;
     // Only from the status and steward just read: two screens tapping at once cannot skip a
     // step, and a steward taken off (or given) it meanwhile is not passed over.
-    const { count } = await this.prisma.restaurantOrder.updateMany({
+    const change = {
       data: {
         // The first time the kitchen takes it (a READY sent back keeps it), and the handover.
         acceptedAt: status === OrderStatus.PREPARING && !order.acceptedAt ? new Date() : undefined,
@@ -1014,10 +1024,22 @@ export class RestaurantOrdersService {
         updatedBy: context.actorId,
       },
       where: { id, status: order.status, stewardId: order.stewardId },
-    });
+    } satisfies Prisma.RestaurantOrderUpdateManyArgs;
+    const save = async (client: Pick<Prisma.TransactionClient, 'restaurantOrder'>) => {
+      const { count } = await client.restaurantOrder.updateMany(change);
 
-    if (count === 0) {
-      throw new ConflictException('Someone else just updated this order. Refresh and try again.');
+      if (count === 0) {
+        throw new ConflictException('Someone else just updated this order. Refresh and try again.');
+      }
+    };
+
+    if (onAccept && order.status === OrderStatus.PLACED && status === OrderStatus.PREPARING) {
+      await this.prisma.$transaction(async (tx) => {
+        await onAccept(tx);
+        await save(tx);
+      });
+    } else {
+      await save(this.prisma);
     }
 
     await this.auditLog.record({
@@ -1236,6 +1258,7 @@ export class RestaurantOrdersService {
       orderBy: [{ placedAt: 'asc' }, { id: 'asc' }],
       select: {
         bedNumber: true,
+        billedAs: true,
         billNumber: true,
         businessDate: true,
         createdBy: true,
@@ -1275,7 +1298,9 @@ export class RestaurantOrdersService {
         id: order.id,
         instructions: order.instructions,
         // Only a bill has a business day to number its ticket by.
-        kotNumber: order.businessDate ? kotNumber(order) : null,
+        kotNumber: order.businessDate
+          ? kotNumber({ ...order, hospital: billedAsOf(order)?.hospital ?? order.hospital })
+          : null,
         lines: kitchenLines(order.items),
         orderNumber: order.orderNumber,
         placedAt: order.placedAt.toISOString(),

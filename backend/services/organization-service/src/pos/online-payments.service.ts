@@ -231,6 +231,7 @@ export class OnlinePaymentsService {
             paymentUrl: link.paymentUrl,
             provider: dto.provider,
             providerRef: link.providerRef,
+            quotedPrices: quoted ? (quoted.prices as unknown as Prisma.InputJsonObject) : undefined,
             staffDiscountOtpId,
           },
         });
@@ -354,6 +355,7 @@ export class OnlinePaymentsService {
                 paymentUrl: link.paymentUrl,
                 provider: payer.provider,
                 providerRef: link.providerRef,
+                quotedPrices: quotes[index]!.prices as unknown as Prisma.InputJsonObject,
               },
             }),
           );

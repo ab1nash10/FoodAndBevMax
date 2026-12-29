@@ -12,6 +12,7 @@ import type { ActorContext } from '../common/request-context';
 import { lockRow } from '../common/row-lock';
 import { optionalText, toDateOnly, toNumber } from '../common/values';
 import type {
+  ApproveHandoverDto,
   CloseDayDto,
   EndShiftDto,
   EndShiftWithoutTillDto,
@@ -19,6 +20,7 @@ import type {
 } from './dto/shift.dto';
 import { siteBusinessDate } from './pos-pricing';
 import { PosService } from './pos.service';
+import { settleHandover } from './shift-review';
 import { listShifts, shiftHandover } from './shift-stock';
 import {
   counterStockNow,
@@ -33,7 +35,8 @@ import {
 /**
  * Shifts at a counter and closing its day. A cashier opens a shift (with the till's cash) before
  * billing; it ends with the cash counted against opening cash plus the shift's cash bills, and is
- * either closed or handed over, the next cashier then taking on its cash and the counter's stock.
+ * either handed over, the next cashier then taking on its cash and the counter's stock, or closed
+ * for the day: its handover is then reviewed (approveHandover) before kitchen items sell again.
  * An admin closes the counter's day once no shift is open: later bills go on the next day.
  */
 @Injectable()
@@ -55,7 +58,82 @@ export class ShiftsService {
     return shiftHandover(this.prisma, id);
   }
 
-  async open(dto: OpenShiftDto, context: ActorContext) {
+  /**
+   * Approves the handover of a shift closed for the day (the user, 2026-12-29): the wastage
+   * entered is written off, the ready-made stock left goes back to the kitchen, and kitchen items
+   * sell at the counter again.
+   */
+  async approveHandover(id: string, dto: ApproveHandoverDto, context: ActorContext) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        await lockRow(tx, 'counter_shifts', id);
+        const shift = await tx.counterShift.findFirst({ where: { id } });
+
+        if (!shift) {
+          throw new NotFoundException('Shift not found.');
+        }
+
+        if (!shift.reviewNeeded || !shift.closedAt) {
+          throw new ConflictException('Only a shift closed for the day is reviewed.');
+        }
+
+        if (shift.reviewedAt) {
+          throw new ConflictException('This handover has already been approved.');
+        }
+
+        // Oldest first: a later sheet still counts the earlier one's leftovers.
+        if (
+          await tx.counterShift.findFirst({
+            select: { id: true },
+            where: {
+              closedAt: { lt: shift.closedAt },
+              counterId: shift.counterId,
+              reviewNeeded: true,
+              reviewedAt: null,
+            },
+          })
+        ) {
+          throw new ConflictException('Approve this counter’s earlier handover first.');
+        }
+
+        // Bills and payments at the counter wait, so none takes the stock being settled.
+        await this.pos.lockCounterStock(tx, shift.counterId);
+        const now = new Date();
+        const settled = await settleHandover(
+          tx,
+          shift,
+          new Map(dto.rows.map((row) => [row.itemId, row.wastage])),
+          now,
+          context.actorId,
+        );
+        await tx.counterShift.update({
+          data: { reviewedAt: now, reviewedBy: context.actorId ?? null },
+          where: { id },
+        });
+        await this.auditLog.record(
+          {
+            action: 'SHIFT_REVIEW',
+            actorId: context.actorId,
+            entityId: id,
+            entityName: 'counter_shifts',
+            hospitalId: shift.hospitalId,
+            ipAddress: context.ipAddress,
+            newValue: { items: settled },
+          },
+          tx,
+        );
+
+        return shiftHandover(tx, id);
+      },
+      { timeout: 30_000 },
+    );
+  }
+
+  /**
+   * A cashier may have a shift open at each restaurant of one till, `tillCounterIds` (the user,
+   * 2026-12-29: Log out then asks which to end), but not on two tills at once.
+   */
+  async open(dto: OpenShiftDto, context: ActorContext, tillCounterIds: string[] = []) {
     const counter = await this.pos.findCounter(dto.counterId);
     const actorId = context.actorId;
 
@@ -77,8 +155,8 @@ export class ShiftsService {
 
     const now = new Date();
     const shift = await this.prisma.$transaction(async (tx) => {
-      // One open shift per counter and per cashier: the counter's row lock queues two cashiers
-      // opening at once, the cashier's own row one cashier opening at two counters at once.
+      // One open shift per counter, and one till per cashier: the counter's row lock queues two
+      // cashiers opening at once, the cashier's own row one cashier opening on two tills at once.
       await lockRow(tx, 'counters', counter.id);
       await lockRow(tx, 'users', actorId);
       const [open, mine, handover, restaurant] = await Promise.all([
@@ -88,7 +166,11 @@ export class ShiftsService {
         }),
         tx.counterShift.findFirst({
           select: { counter: { select: { restaurant: { select: { restaurantName: true } } } } },
-          where: { openedBy: actorId, status: CounterShiftStatus.OPEN },
+          where: {
+            counterId: { notIn: tillCounterIds },
+            openedBy: actorId,
+            status: CounterShiftStatus.OPEN,
+          },
         }),
         tx.counterShift.findFirst({
           orderBy: { closedAt: 'desc' },
@@ -227,7 +309,7 @@ export class ShiftsService {
   private async finish(
     tx: Prisma.TransactionClient,
     existing: CounterShift,
-    dto: { countedCash: number | null; handover: boolean; note?: string },
+    dto: { countedCash?: number | null; handover: boolean; note?: string },
     context: ActorContext,
     audited: Record<string, unknown> = {},
   ) {
@@ -237,9 +319,11 @@ export class ShiftsService {
         ...(await shiftFigures(tx, existing)),
         closedAt: new Date(),
         closedBy: context.actorId ?? null,
-        countedCash: dto.countedCash,
+        countedCash: dto.countedCash ?? null,
         handoverStock: dto.handover ? await counterStockNow(tx, existing.counterId) : Prisma.DbNull,
         note: optionalText(dto.note) ?? null,
+        // Closed on its till for the day. One no till reaches is only being cleared away.
+        reviewNeeded: !dto.handover && !audited.withoutTill,
         status: dto.handover ? CounterShiftStatus.HANDED_OVER : CounterShiftStatus.CLOSED,
       },
       where: { id },
@@ -254,7 +338,7 @@ export class ShiftsService {
         hospitalId: existing.hospitalId,
         ipAddress: context.ipAddress,
         newValue: {
-          countedCash: dto.countedCash,
+          countedCash: dto.countedCash ?? null,
           expectedCash: toNumber(ended.expectedCash ?? 0),
           status: ended.status,
           ...audited,

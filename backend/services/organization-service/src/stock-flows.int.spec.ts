@@ -904,8 +904,8 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     const twice = await api('PATCH', `/pos/orders/${idOf(created.data)}/cancel`, { reason: 'x' });
     expect(twice.status).toBe(409);
 
-    // Counter shifts (the user's old app, 2026-12-17): the list numbers each shift; its handover
-    // counts the 5 carried in from before the shift as received, 2 sold and cancelled, 1 comp.
+    // Counter shifts (the user's old app, 2026-12-17): the list numbers each shift. Its handover
+    // shows ready-made items only (2026-12-29; shift-review.int.spec.ts), so not this MRP one.
     const listed = firstOf(
       (
         (await ok('GET', `/pos/shift-stock?hospitalId=${fx.hospitalId}`)) as unknown as Body[]
@@ -915,18 +915,7 @@ describe.skipIf(!databaseUrl)('stock and money paths (integration)', { timeout: 
     expect(listed).toMatchObject({ closedAt: null, reviewedAt: null, reviewedByName: null });
     const report = await ok('GET', `/pos/shift-stock/${idOf(till)}`);
     expect(report.shiftNumber).toBe(listed.shiftNumber);
-    expect(
-      firstOf((report.rows as Body[]).filter((row) => row.itemId === fx.mrpItemId)),
-    ).toMatchObject({
-      closing: 4,
-      itemId: fx.mrpItemId,
-      onlineSale: 0,
-      posSale: 1,
-      received: 5,
-      returned: 0,
-      totalSale: 1,
-      wastage: 0,
-    });
+    expect((report.rows as Body[]).map((row) => row.itemId)).not.toContain(fx.mrpItemId);
     // The operator opened the shift signed in, and has not signed out since.
     expect(report.sessions).toEqual([
       expect.objectContaining({ endsAt: null, startsAt: listed.openedAt }),

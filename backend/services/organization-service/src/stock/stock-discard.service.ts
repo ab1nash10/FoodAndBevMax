@@ -4,12 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InventoryLocationType, StockTransactionType } from '@prisma/client';
+import { InventoryLocationType, ItemType, StockTransactionType } from '@prisma/client';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { ActorContext } from '../common/request-context';
 import { toDateOnly, toNumber } from '../common/values';
 import { siteBusinessDate } from '../pos/pos-pricing';
+import { isReviewWaiting } from '../pos/shifts';
 import type { DiscardPackDto, DiscardStockDto } from './dto/discard-stock.dto';
 import { discardProblem, discardRemarks } from './stock-discard';
 
@@ -66,6 +67,17 @@ export class StockDiscardService {
 
       if (!balance) {
         throw new NotFoundException('Stock batch not found');
+      }
+
+      // Written off twice otherwise: the review's sheet still counts it as the shift's closing.
+      if (
+        balance.locationType === InventoryLocationType.COUNTER &&
+        balance.itemType === ItemType.READYMADE &&
+        (await isReviewWaiting(tx, balance.locationId))
+      ) {
+        throw new ConflictException(
+          'This counter’s handover is waiting for its review: enter the wastage there (Counter shifts).',
+        );
       }
 
       const available = toNumber(balance.availableQty);

@@ -205,6 +205,11 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
       openedAt: expect.any(String) as unknown,
       restaurantName: fx.stuckRestaurantName,
     });
+    expect(
+      ((await h.api('GET', '/pos/my-shifts', undefined, cashier.token)).body.data as Body[]).map(
+        idOf,
+      ),
+    ).toEqual([stuckShiftId]);
     // The admin has none open.
     // (The body itself: the harness turns a null data into {}.)
     expect((await h.api('GET', '/pos/my-shift')).body.data).toBeNull();
@@ -276,6 +281,61 @@ describe.skipIf(!databaseUrl)('stuck shifts (integration)', { timeout: 30_000 },
       h.api('POST', '/pos/shifts', { counterId: fx.keptCounterId, openingCash: 0 }, cashier.token),
     );
     expect(opened.status).toBe(201);
+  });
+
+  // The user, 2026-12-29: Log out then asks which restaurant's shift to end.
+  it('one till of two restaurants: a shift open at each, listed for log out, ended one by one', async () => {
+    const hospitalId = (
+      await h
+        .ok('GET', '/kitchens?limit=1&isActive=true&sortBy=createdAt&sortOrder=asc')
+        .then(items)
+    )[0]!.hospitalId;
+    const names = [`Int Court A ${run}`, `Int Court B ${run}`];
+    const restaurantIds: string[] = [];
+    const counterIds: string[] = [];
+    for (const [index, restaurantName] of names.entries()) {
+      const restaurantId = idOf(await h.ok('POST', '/restaurants', { hospitalId, restaurantName }));
+      restaurantIds.push(restaurantId);
+      counterIds.push(
+        idOf(
+          await h.ok('POST', '/counters', {
+            counterCode: `M${index}${run}`,
+            counterName: `Int M${index} ${run}`,
+            hospitalId,
+            restaurantId,
+          }),
+        ),
+      );
+    }
+    const hostName = `INT-TM-${run}`;
+    await h.ok('POST', '/pos-devices', {
+      code: `TM${run}`,
+      hospitalId,
+      hostName,
+      name: `Int TM ${run}`,
+      restaurantIds,
+      users: [{ hostName, userId: h.superAdmin.id }],
+    });
+    const { tillKey } = (await h.ok('POST', '/pos/till', { computerName: hostName })) as {
+      tillKey: string;
+    };
+    const mine = async () => (await h.api('GET', '/pos/my-shifts')).body.data as Body[];
+
+    await withTill(tillKey, async () => {
+      for (const counterId of counterIds) {
+        await h.ok('POST', '/pos/shifts', { counterId, openingCash: 0 });
+      }
+      const open = await mine();
+      expect(open.map((shift) => String(shift.restaurantName).toLowerCase()).sort()).toEqual(
+        names.map((name) => name.toLowerCase()),
+      );
+      expect(open.every((shift) => shift.hasTill)).toBe(true);
+
+      await h.ok('PATCH', `/pos/shifts/${idOf(open[0]!)}/end`, { handover: false });
+      expect((await mine()).map(idOf)).toEqual([idOf(open[1]!)]);
+      await h.ok('PATCH', `/pos/shifts/${idOf(open[1]!)}/end`, { handover: true });
+      expect(await mine()).toEqual([]);
+    });
   });
 
   // Last: it sets the revoked till up again.

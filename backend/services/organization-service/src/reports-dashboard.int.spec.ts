@@ -297,14 +297,26 @@ describe.skipIf(!databaseUrl)('reports and dashboard (integration)', { timeout: 
     await ok('PATCH', `/pos/orders/${idOf(bills.void!)}/cancel`, { reason: 'Wrong item' });
     await ok('PATCH', `/pos/shifts/${idOf(shift)}/end`, { countedCash: 335, handover: false });
 
-    // A kiosk order nobody billed at a counter: 2 x A.
+    // An old kiosk order nobody billed at a counter: 2 x A, with the price saved on it.
     await h.rawQuery(
       `INSERT INTO kiosk_orders (id, restaurant_id, business_date, number, client_order_id, lines)
        VALUES (gen_random_uuid(), $1::uuid, $2::date, 1, $3, $4::jsonb)`,
       fx.restaurantId,
       today,
       `rd-kiosk-${run}`,
-      JSON.stringify([{ menuId: fx.menuA, quantity: 2 }]),
+      JSON.stringify([
+        {
+          category: '',
+          code: 'RD-A',
+          gstPercent: 5,
+          hsn: '',
+          isGstInclusive: false,
+          menuId: fx.menuA,
+          name: `RD A ${run}`,
+          quantity: 2,
+          unitPrice: 100,
+        },
+      ]),
     );
 
     // Stock: one ERP GRN, an acknowledged and a pending transfer, a posted and a draft production.

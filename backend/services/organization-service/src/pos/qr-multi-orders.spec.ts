@@ -87,7 +87,7 @@ function setUp() {
     restaurant: {
       findFirst: ({ where }: { where: { id: string } }) =>
         Promise.resolve({
-          counters: [{ id: `till-${where.id}` }],
+          counters: [{ id: `till-${where.id}`, shifts: [] }],
           hospital: { address: null, city: 'New Delhi', hospitalName: 'Saket', state: 'Delhi' },
           hospitalId: 'hospital-1',
           id: where.id,

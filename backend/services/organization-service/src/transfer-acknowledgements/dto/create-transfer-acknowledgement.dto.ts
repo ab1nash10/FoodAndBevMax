@@ -54,6 +54,17 @@ export class CreateTransferAcknowledgementLineDto {
   @Type(() => Number)
   rejectedQty!: number;
 
+  @ApiPropertyOptional({
+    description: 'Of the accepted quantity, what a return to the store writes off as wastage.',
+    example: 1,
+    minimum: 0,
+  })
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @IsOptional()
+  @Min(0)
+  @Type(() => Number)
+  wastedQty?: number;
+
   @ApiPropertyOptional({ example: 'Damaged during transfer' })
   @IsOptional()
   @IsString()

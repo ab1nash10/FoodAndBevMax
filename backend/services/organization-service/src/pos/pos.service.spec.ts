@@ -204,7 +204,9 @@ function serviceWith(
       findFirst: () => (options.shiftApproved ? { id: 'reconciliation-1' } : null),
     },
     counterShift: {
-      findFirst: () => (options.noShift ? null : { id: 'shift-1' }),
+      // No day-end handover waits for its review here.
+      findFirst: ({ where }: { where?: { reviewNeeded?: boolean } } = {}) =>
+        options.noShift || where?.reviewNeeded ? null : { id: 'shift-1' },
       findMany: () => (options.shiftEnded ? [{ id: 'shift-1', openingCash: decimal(100) }] : []),
       update: ({ data }: { data: Record<string, unknown> }) => {
         recounts.push(data);
@@ -443,6 +445,9 @@ function serviceWith(
             entry.referenceId === where.referenceId &&
             where.transactionType.in.includes(String(entry.transactionType)),
         ),
+    },
+    restaurant: {
+      findUniqueOrThrow: () => ({ hospital: {}, restaurantName: 'Cafe' }),
     },
     user: { findUnique: () => ({ employeeCode: 'C001', name: 'Asha' }) },
   };
@@ -685,8 +690,8 @@ test('an employee’s discount comes off discountable items only', async () => {
   );
   const made = await service.createOrder(staffBill('till-1', 't-e100'), cashier);
 
-  // Trimmed; priced once per bill, and the bill made is named once more for its slip.
-  assert.deepEqual(lookups, ['e100', 'e100', 'e100']);
+  // Trimmed; looked up once per bill, which keeps the name for its slip.
+  assert.deepEqual(lookups, ['e100', 'e100']);
   // Used up: the same confirmation does not discount a second bill.
   await assert.rejects(
     service.createOrder(staffBill('till-2', 't-e100'), cashier),
@@ -795,8 +800,8 @@ test('a complimentary meal checks the employee but takes no discount and no paym
     approver,
   );
 
-  // Priced with the employee, then named on the bill: the IHC slip's customer and department.
-  assert.deepEqual(lookups, ['E100', 'E100']);
+  // Priced with the employee, whose name the bill keeps: the IHC slip's customer and department.
+  assert.deepEqual(lookups, ['E100']);
   assert.deepEqual(made.employee, { department: 'Human Resources', name: 'Neha' });
   assert.equal(made.isComplimentary, true);
   // In-house consumption runs its own series (the user, 2026-12-03): IHC + the location's prefix.

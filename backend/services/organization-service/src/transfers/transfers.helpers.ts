@@ -167,7 +167,8 @@ export function toTransferResponse(transfer: TransferWithRelations) {
       createdAt: line.createdAt,
       expiryDate: line.expiryDate,
       id: line.id,
-      item: line.item,
+      // Named as it was sent: renaming the item later leaves past transfers as they were.
+      item: { ...line.item, itemName: line.itemName ?? line.item.itemName },
       itemId: line.itemId,
       rejectedQty: toNumber(line.rejectedQty),
       rejectionReason: line.rejectionReason,
@@ -175,6 +176,7 @@ export function toTransferResponse(transfer: TransferWithRelations) {
       sentQty: toNumber(line.sentQty),
       transferId: line.transferId,
       updatedAt: line.updatedAt,
+      wastedQty: toNumber(line.wastedQty),
     })),
     receiverId: transfer.receiverId,
     remarks: transfer.remarks,

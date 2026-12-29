@@ -40,6 +40,8 @@ interface PreparedAcknowledgementLine {
   rejectionReason?: string;
   remarks?: string;
   transferLine: TransferForAcknowledgement['lines'][number];
+  /** Of the accepted quantity, what the store writes off as it reviews a return. */
+  wastedQty: number;
 }
 
 function itemStockBusinessDate(itemType: ItemType, businessDate: Date): Date | null {
@@ -81,7 +83,7 @@ function toAcknowledgementResponse(acknowledgement: TransferAcknowledgementWithR
       createdAt: line.createdAt,
       expiryDate: line.expiryDate,
       id: line.id,
-      item: line.item,
+      item: { ...line.item, itemName: line.transferLine?.itemName ?? line.item?.itemName },
       itemId: line.itemId,
       rejectedQty: toNumber(line.rejectedQty),
       rejectionReason: line.rejectionReason,
@@ -234,16 +236,19 @@ export class TransferAcknowledgementsService {
               rejectedQty: line.rejectedQty,
               rejectionReason: line.rejectionReason,
               updatedBy: context.actorId,
+              wastedQty: line.wastedQty,
             },
             tx,
           );
 
           await this.postAcceptedStock(transfer, acknowledgement.id, line, context, tx);
+          await this.postWastage(transfer, acknowledgement.id, line, context, tx);
           await this.postRejectedReturn(transfer, acknowledgement.id, line, context, tx);
 
           // A return counted into the store, or a refused delivery going back to it.
           const store =
-            transfer.destinationType === InventoryLocationType.STORE && line.acceptedQty > 0
+            transfer.destinationType === InventoryLocationType.STORE &&
+            line.acceptedQty > line.wastedQty
               ? transfer.destinationId
               : transfer.sourceType === InventoryLocationType.STORE && line.rejectedQty > 0
                 ? transfer.sourceId
@@ -269,6 +274,7 @@ export class TransferAcknowledgementsService {
         const created = await this.findActiveAcknowledgement(acknowledgement.id, tx);
         const newValue = toAcknowledgementResponse(created);
 
+        const wasted = new Map(lines.map((line) => [line.transferLine.id, line.wastedQty]));
         const auditLines = created.lines.map((line) => ({
           acceptedQty: toNumber(line.acceptedQty),
           batchNumber: line.batchNumber,
@@ -277,8 +283,10 @@ export class TransferAcknowledgementsService {
           rejectedQty: toNumber(line.rejectedQty),
           rejectionReason: line.rejectionReason,
           sentQty: toNumber(line.sentQty),
+          wastedQty: wasted.get(line.transferLineId) ?? 0,
         }));
         const rejected = total(auditLines.map((line) => line.rejectedQty));
+        const wastage = total(auditLines.map((line) => line.wastedQty));
 
         // Recorded on the transfer, so the transfer's history shows how it was received.
         await this.auditLog.record(
@@ -296,7 +304,7 @@ export class TransferAcknowledgementsService {
               outcome: created.status,
               transferNumber: created.transfer.transferNumber,
             },
-            summary: `${created.status}: accepted ${qty(total(auditLines.map((line) => line.acceptedQty)))} of ${qty(total(auditLines.map((line) => line.sentQty)))} ${itemsLabel(auditLines)}${rejected > 0 ? ` (${qty(rejected)} rejected)` : ''}`,
+            summary: `${created.status}: accepted ${qty(total(auditLines.map((line) => line.acceptedQty)))} of ${qty(total(auditLines.map((line) => line.sentQty)))} ${itemsLabel(auditLines)}${rejected > 0 ? ` (${qty(rejected)} rejected)` : ''}${wastage > 0 ? ` (${qty(wastage)} wastage)` : ''}`,
           },
           tx,
         );
@@ -454,12 +462,25 @@ export class TransferAcknowledgementsService {
         throw new BadRequestException(`${lineLabel}: rejection reason is required`);
       }
 
+      const wastedQty = dtoLine.wastedQty ?? 0;
+
+      if (wastedQty > 0 && transfer.destinationType !== InventoryLocationType.STORE) {
+        throw new BadRequestException(`${lineLabel}: only a return to the store has wastage`);
+      }
+
+      if (wastedQty > dtoLine.acceptedQty) {
+        throw new BadRequestException(
+          `${lineLabel}: wastage cannot be more than the quantity received`,
+        );
+      }
+
       return {
         acceptedQty: dtoLine.acceptedQty,
         rejectedQty: dtoLine.rejectedQty,
         rejectionReason: optionalText(dtoLine.rejectionReason),
         remarks: optionalText(dtoLine.remarks),
         transferLine,
+        wastedQty,
       };
     });
   }
@@ -518,6 +539,50 @@ export class TransferAcknowledgementsService {
             : transfer.destinationType === InventoryLocationType.STORE
               ? StockTransactionType.STORE_RETURN_IN
               : StockTransactionType.RESTAURANT_TRANSFER_IN,
+        updatedBy: context.actorId,
+      },
+      client,
+    );
+  }
+
+  /** A return's wastage: written off the store's batch it has just been received into. */
+  private async postWastage(
+    transfer: TransferForAcknowledgement,
+    acknowledgementId: string,
+    line: PreparedAcknowledgementLine,
+    context: ActorContext,
+    client: AcknowledgementClient,
+  ): Promise<void> {
+    if (line.wastedQty <= 0) return;
+
+    const stock = {
+      batchNumber: line.transferLine.batchNumber,
+      expiryDate: line.transferLine.expiryDate,
+      hospitalId: transfer.hospitalId,
+      itemId: line.transferLine.itemId,
+      itemType: ItemType.MRP,
+      locationId: transfer.destinationId,
+      locationType: transfer.destinationType,
+    };
+    // The row is this transaction's (postAcceptedStock), holding at least what it just received.
+    const balance = await this.acknowledgements.upsertStockBalance(
+      { ...stock, actorId: context.actorId, businessDate: null, quantity: -line.wastedQty },
+      client,
+    );
+
+    await this.acknowledgements.createStockLedger(
+      {
+        ...stock,
+        balanceAfter: toNumber(balance.availableQty),
+        businessDate: transfer.businessDate,
+        createdBy: context.actorId,
+        qtyIn: 0,
+        qtyOut: line.wastedQty,
+        referenceId: acknowledgementId,
+        referenceType: StockReferenceType.TRANSFER_ACKNOWLEDGEMENT,
+        remarks: `Wastage in return ${transfer.transferNumber}`,
+        transactionDateTime: new Date(),
+        transactionType: StockTransactionType.DISCARD_OUT,
         updatedBy: context.actorId,
       },
       client,

@@ -6,7 +6,14 @@ export type InventoryLocationType = 'COUNTER' | 'KITCHEN' | 'RESTAURANT' | 'STOR
 
 export type StockReferenceType =
   /** GRN_ENTRY: a batch of a GRN sent by the ERP. */
-  'GRN_ENTRY' | 'GRN' | 'KITCHEN_PRODUCTION' | 'ORDER' | 'TRANSFER' | 'TRANSFER_ACKNOWLEDGEMENT';
+  | 'GRN_ENTRY'
+  | 'GRN'
+  | 'KITCHEN_PRODUCTION'
+  | 'ORDER'
+  /** A shift's handover review. */
+  | 'SHIFT'
+  | 'TRANSFER'
+  | 'TRANSFER_ACKNOWLEDGEMENT';
 
 export type StockTransactionType =
   | 'COUNTER_RECEIVE_IN'
@@ -22,6 +29,9 @@ export type StockTransactionType =
   /** Sent back to the vendor: an ERP return GRN, once verified. */
   | 'GRN_RETURN_OUT'
   | 'KITCHEN_PRODUCTION_IN'
+  /** Ready-made leftovers back from a counter (out) to the kitchen (in), on a handover's review. */
+  | 'KITCHEN_RETURN_IN'
+  | 'KITCHEN_RETURN_OUT'
   | 'KITCHEN_TRANSFER_OUT'
   | 'RESTAURANT_TRANSFER_IN'
   | 'RESTAURANT_RECEIVE_IN'
@@ -255,6 +265,19 @@ export interface TransferLine {
   sentQty: number;
   transferId: string;
   updatedAt: string;
+  /** Of the accepted quantity, what the store wrote off when it reviewed the return. */
+  wastedQty: number;
+}
+
+/** One batch of a return to the store: what the counter held and had sold when it sent it. */
+export interface ReturnSheetRow {
+  /** What the counter held of the batch as it sent the return. */
+  closing: number;
+  lineId: string;
+  onlineSale: number;
+  posSale: number;
+  /** Closing plus the sales since the counter's last return: stock carried over counts. */
+  received: number;
 }
 
 export interface Transfer {
@@ -276,6 +299,12 @@ export interface Transfer {
   receiverId: string | null;
   receiverName: string | null;
   remarks: string | null;
+  /** A return sent to a store (GET /transfers/:id only): the sheet the store reviews it on. */
+  returnSheet?: {
+    restaurantName: string | null;
+    reviewedByName: string | null;
+    rows: ReturnSheetRow[];
+  } | null;
   /** To a counter (GET /transfers/:id only): the shift it was received in, or open when sent. */
   shift?: { id: string; name: string | null; openedAt: string; openedByName: string | null } | null;
   sourceId: string;
@@ -292,10 +321,13 @@ export interface ShiftStockRow {
   closing: number;
   itemId: string;
   itemName: string;
+  /** Still on the shelf: the most the review can add to the wastage. */
+  left: number;
   onlineSale: number;
   posSale: number;
   /** Stock carried in from before the shift counts as received. */
   received: number;
+  /** The last column: passed to the next shift (Transfer), or back to the kitchen (Return). */
   returned: number;
   totalSale: number;
   wastage: number;
@@ -303,6 +335,8 @@ export interface ShiftStockRow {
 
 /** A counter shift in Inventory → Counter shifts (GET /pos/shift-stock). */
 export interface CounterShiftListItem {
+  /** Only once the shift that closed the counter for that day is reviewed. */
+  canDownload: boolean;
   closedAt: string | null;
   counterId: string;
   id: string;
@@ -310,7 +344,8 @@ export interface CounterShiftListItem {
   operatorId: string;
   operatorName: string | null;
   restaurantName: string;
-  /** The operator reviews the handover as they end the shift: set once it ended. */
+  /** Closed for the day: a supervisor reviews its handover. Else its operator did, ending it. */
+  reviewNeeded: boolean;
   reviewedAt: string | null;
   reviewedByName: string | null;
   /** SHIFT-<DDMMYY>-<running number>. */
@@ -425,6 +460,8 @@ export interface TransferAcknowledgementLineInput {
   remarks?: string;
   sentQty?: number;
   transferLineId: string;
+  /** A return to a store only: of the accepted quantity, what is written off. */
+  wastedQty?: number;
 }
 
 export interface TransferAcknowledgementInput {

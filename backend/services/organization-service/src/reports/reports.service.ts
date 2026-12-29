@@ -7,6 +7,7 @@ import {
 import { OrderChannel, OrderSource, OrderStatus, type Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { toNumber } from '../common/values';
+import { billedAsOf } from '../pos/billed-as';
 import { priceBill } from '../pos/pos-pricing';
 import type { ReportQueryDto } from './dto/report-query.dto';
 import { erpJournal, erpUnit, type ErpBill } from './erp-journal';
@@ -22,6 +23,18 @@ import {
   unpaidReport,
   type ReportBody,
 } from './report-builders';
+
+/** A kiosk order's line with the menu entry it was priced from. */
+interface KioskLine {
+  category: string;
+  code: string;
+  gstPercent: number;
+  hsn: string;
+  isGstInclusive: boolean;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+}
 
 /** The reports, in the order the Reports page lists them; each has its own permission. */
 export const reportCatalog = [
@@ -197,8 +210,8 @@ export class ReportsService {
   }
 
   /**
-   * Kiosk orders placed in [from, to) that no counter ever billed, priced at today's menu price
-   * the way the counter bills.
+   * Kiosk orders placed in [from, to) that no counter ever billed, at the menu price saved on
+   * them. None are made any more: a kiosk's guest pays there (migration records_as_made).
    */
   // ponytail: no staff discount here (it depends on the rule at billing time); the remark says
   // these are list prices. Store the kiosk's quoted total on the order if finance needs it exact.
@@ -216,7 +229,7 @@ export class ReportsService {
         lines: true,
         number: true,
         restaurant: {
-          select: { hospital: { select: { gstApplicable: true } }, restaurantName: true },
+          select: { restaurantName: true },
         },
       },
       where: {
@@ -226,41 +239,15 @@ export class ReportsService {
         ...(restaurantIds?.length ? { restaurantId: { in: restaurantIds } } : {}),
       },
     });
+    // A line whose menu entry was gone when they were saved has no price, and is left out.
     const kioskLines = (lines: Prisma.JsonValue) =>
-      lines as Array<{ menuId: string; quantity: number }>;
-    const menuIds = [
-      ...new Set(orders.flatMap((order) => kioskLines(order.lines).map((line) => line.menuId))),
-    ];
-    const menus = menuIds.length
-      ? await this.prisma.restaurantMenu.findMany({
-          select: {
-            category: { select: { categoryName: true } },
-            gstPercent: true,
-            id: true,
-            isGstInclusive: true,
-            item: { select: { hsnCode: true, itemName: true } },
-            menuItemCode: true,
-            price: true,
-          },
-          where: { id: { in: menuIds } },
-        })
-      : [];
-    const menuById = new Map(menus.map((menu) => [menu.id, menu]));
+      (lines as unknown as Array<Partial<KioskLine>>).filter(
+        (line): line is KioskLine => line.unitPrice !== undefined,
+      );
 
     return orders.map((order) => {
-      const gstApplicable = order.restaurant.hospital.gstApplicable;
-      const lines = kioskLines(order.lines).flatMap((line) => {
-        const menu = menuById.get(line.menuId);
-        return menu ? [{ line, menu }] : [];
-      });
-      const totals = priceBill(
-        lines.map(({ line, menu }) => ({
-          gstPercent: gstApplicable ? toNumber(menu.gstPercent) : 0,
-          isGstInclusive: menu.isGstInclusive,
-          quantity: line.quantity,
-          unitPrice: menu.price === null ? 0 : toNumber(menu.price),
-        })),
-      );
+      const lines = kioskLines(order.lines);
+      const totals = priceBill(lines);
 
       return {
         billedBy: null,
@@ -281,16 +268,16 @@ export class ReportsService {
         gst: totals.gstTotal,
         isCancelled: false,
         isComplimentary: false,
-        lines: lines.map(({ line, menu }, index) => ({
-          category: menu.category?.categoryName ?? '',
-          code: menu.menuItemCode,
+        lines: lines.map((line, index) => ({
+          category: line.category,
+          code: line.code,
           discount: 0,
           gst: totals.lines[index]!.gstAmount,
-          gstPercent: gstApplicable ? toNumber(menu.gstPercent) : 0,
-          hsn: menu.item.hsnCode ?? '',
-          name: menu.item.itemName,
+          gstPercent: line.gstPercent,
+          hsn: line.hsn,
+          name: line.name,
           qty: line.quantity,
-          rate: menu.price === null ? 0 : toNumber(menu.price),
+          rate: line.unitPrice,
           taxable: totals.lines[index]!.taxableAmount,
           total: totals.lines[index]!.lineTotal,
         })),
@@ -319,6 +306,7 @@ export class ReportsService {
       orderBy: { placedAt: 'asc' },
       select: {
         bedNumber: true,
+        billedAs: true,
         billNumber: true,
         businessDate: true,
         cancelReason: true,
@@ -338,6 +326,7 @@ export class ReportsService {
         lines: {
           orderBy: { itemName: 'asc' },
           select: {
+            categoryName: true,
             discountAmount: true,
             gstAmount: true,
             gstPercent: true,
@@ -400,9 +389,13 @@ export class ReportsService {
 
     return orders.map((order) => {
       const isCancelled = order.status === OrderStatus.CANCELLED;
+      // As billed; a bill from before that was saved shows today's names.
+      const billedAs = billedAsOf(order);
+      const cashier =
+        billedAs?.cashier ?? (order.createdBy ? userById.get(order.createdBy) : undefined);
 
       return {
-        billedBy: order.createdBy ? (userById.get(order.createdBy)?.name ?? null) : null,
+        billedBy: cashier?.name ?? null,
         billNumber: order.billNumber ?? '',
         businessDate: order.businessDate,
         cancelReason: order.cancelReason,
@@ -417,14 +410,14 @@ export class ReportsService {
         discountPercent: order.discountPercent === null ? null : value(order.discountPercent),
         employeeCode: order.employeeCode,
         employeeName: order.employeeCode
-          ? (employeeName.get(order.employeeCode.toUpperCase()) ?? null)
+          ? (billedAs?.employee?.name ?? employeeName.get(order.employeeCode.toUpperCase()) ?? null)
           : null,
         grandTotal: value(order.grandTotal),
         gst: value(order.gstTotal),
         isCancelled,
         isComplimentary: order.isComplimentary,
         lines: order.lines.map((line) => ({
-          category: line.restaurantMenu.category?.categoryName ?? '',
+          category: line.categoryName ?? line.restaurantMenu.category?.categoryName ?? '',
           code: line.menuItemCode,
           discount: value(line.discountAmount),
           gst: value(line.gstAmount),
@@ -437,9 +430,7 @@ export class ReportsService {
           total: value(line.lineTotal),
         })),
         onlineProvider: order.onlinePayment?.provider ?? null,
-        operatorCode: order.createdBy
-          ? (userById.get(order.createdBy)?.employeeCode ?? null)
-          : null,
+        operatorCode: cashier?.employeeCode ?? null,
         // A Pay later bill: as collected, else still due (no account received into yet).
         paidVia: ((mode) =>
           mode === 'PAY_LATER'
@@ -451,7 +442,7 @@ export class ReportsService {
         ),
         paymentReference: order.paymentReference,
         placedAt: order.placedAt,
-        restaurant: order.restaurant.restaurantName,
+        restaurant: billedAs?.restaurant.restaurantName ?? order.restaurant.restaurantName,
         room: [order.roomNumber, order.bedNumber].filter(Boolean).join(' / ') || null,
         roundOff: round(value(order.roundOff)),
         source: order.channel === OrderChannel.ROOM ? 'ROOM' : 'POS',

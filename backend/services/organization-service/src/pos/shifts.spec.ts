@@ -89,6 +89,7 @@ interface Shift {
   openedAt: Date;
   openedBy: string;
   openingCash: Prisma.Decimal;
+  reviewNeeded: boolean;
   status: CounterShiftStatus;
   summary: unknown;
   takenOverFromId: string | null;
@@ -108,6 +109,7 @@ const shift = (overrides: Partial<Shift>): Shift => ({
   openedAt: new Date('2026-10-22T03:30:00Z'),
   openedBy: 'cashier-1',
   openingCash: decimal(500),
+  reviewNeeded: false,
   status: CounterShiftStatus.OPEN,
   summary: null,
   takenOverFromId: null,
@@ -163,12 +165,19 @@ function serviceWith(
       findFirst: ({
         where,
       }: {
-        where: { counterId?: string; id?: string; openedBy?: string; status?: string };
+        where: {
+          counterId?: string | { notIn: string[] };
+          id?: string;
+          openedBy?: string;
+          status?: string;
+        };
       }) => {
         const found = shifts.find(
           (stored) =>
             (!where.id || stored.id === where.id) &&
-            (!where.counterId || stored.counterId === where.counterId) &&
+            (typeof where.counterId === 'object'
+              ? !where.counterId.notIn.includes(stored.counterId)
+              : !where.counterId || stored.counterId === where.counterId) &&
             (!where.openedBy || stored.openedBy === where.openedBy) &&
             (!where.status || stored.status === where.status),
         );
@@ -293,7 +302,16 @@ test('cashiers who find the counter already open are turned away before any lock
   assert.equal(transactions.count, 0);
 });
 
-test('a cashier has one open shift at a time: another restaurant waits until it ends', async () => {
+test('a cashier may have a shift at each restaurant of their till (2026-12-29)', async () => {
+  const { service, shifts } = serviceWith({
+    shifts: [shift({ counterId: 'counter-2', id: 'other-restaurant', openedBy: 'cashier-1' })],
+  });
+
+  await service.open({ counterId: counter.id, openingCash: 0 }, cashier, [counter.id, 'counter-2']);
+  assert.equal(shifts.length, 2);
+});
+
+test('a cashier works one till at a time: a shift open on another waits until it ends', async () => {
   const { service, shifts } = serviceWith({
     shifts: [shift({ counterId: 'counter-2', id: 'elsewhere', openedBy: 'cashier-1' })],
   });
@@ -374,6 +392,8 @@ test('expected cash is opening cash plus the shift’s cash bills only', async (
   assert.equal(ended!.closedByName, 'Asha');
   assert.equal(shifts[0]!.handoverStock, Prisma.DbNull);
   assert.equal(audits[0]!.action, 'SHIFT_CLOSE');
+  // Closed for the day: its handover waits for a supervisor.
+  assert.equal(shifts[0]!.reviewNeeded, true);
 
   await assert.rejects(
     service.end('shift-1', { countedCash: 690, handover: false }, cashier),
@@ -382,7 +402,7 @@ test('expected cash is opening cash plus the shift’s cash bills only', async (
 });
 
 test('a handover passes on the counter’s stock to the next cashier', async () => {
-  const { audits, service } = serviceWith({
+  const { audits, service, shifts } = serviceWith({
     shifts: [shift({})],
     stock: [
       { itemId: 'tea', itemName: 'Tea', qty: 12 },
@@ -399,6 +419,7 @@ test('a handover passes on the counter’s stock to the next cashier', async () 
     { itemId: 'tea', itemName: 'Tea', quantity: 12 },
   ]);
   assert.equal(audits[0]!.action, 'SHIFT_HANDOVER');
+  assert.equal(shifts[0]!.reviewNeeded, false);
 });
 
 test('only the cashier who opened a shift, or a day-close admin, can end it', async () => {

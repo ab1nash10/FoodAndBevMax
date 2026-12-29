@@ -219,7 +219,7 @@ export interface PosOwnShift {
 export interface PosCounterShiftState {
   /** Today's business day is closed here: new bills go on the next day. */
   dayClosed: boolean;
-  /** The signed-in cashier's own open shift at another counter: they open none here till it ends. */
+  /** The signed-in cashier's own open shift on another till: they open none here till it ends. */
   elsewhere?: PosOwnShift | null;
   /** A handed-over shift waiting for the next cashier to take on. */
   handover: PosShift | null;
@@ -295,6 +295,8 @@ export interface OrderPackInput {
 
 export interface PosMenu {
   counter: PosCounter;
+  /** The last day-end handover waits for its review: only MRP items sell until then. */
+  handoverWaiting?: boolean;
   items: PosMenuItem[];
 }
 

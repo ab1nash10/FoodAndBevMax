@@ -47,7 +47,10 @@ function setUp(
   const menuChannels: string[] = [];
   const menuCounters: string[] = [];
   const prisma = {
-    counter: { findFirst: () => Promise.resolve({ id: 'counter-1', counterName: 'Counter1' }) },
+    counter: {
+      findFirst: ({ where }: { where: { id: string } }) =>
+        Promise.resolve({ id: where.id, counterName: 'Counter1' }),
+    },
     // One employee, whose registered mobile is 9876543210.
     employee: {
       findFirst: ({ where }: { where: { mobile?: { endsWith?: string } } }) =>
@@ -128,8 +131,8 @@ function setUp(
           [
             {
               boardToken: 't-1',
-              // Its QR counter has a shift open: taking orders.
-              counters: [{ shifts: [{ id: 'shift-1' }] }],
+              // One of its counters has a shift open: taking orders.
+              counters: [{ shifts: [] }, { shifts: [{ id: 'shift-1' }] }],
               id: 'room-service',
               inRoomDiningEnabled: true,
               openingTime: '07:00',
@@ -137,7 +140,7 @@ function setUp(
             },
             {
               boardToken: 't-3',
-              counters: [{ shifts: [] }],
+              counters: [{ shifts: [] }, { shifts: [] }],
               id: 'juice-bar',
               inRoomDiningEnabled: true,
               openingTime: '08:30',
@@ -159,7 +162,7 @@ function setUp(
         ),
       findFirst: () =>
         Promise.resolve({
-          counters: [{ id: 'counter-1' }],
+          counters: [{ id: 'counter-1', shifts: [{ id: 'shift-1' }] }],
           address: null,
           atTableDining: true,
           hospital: { address: null, city: 'New Delhi', hospitalName: 'Saket', state: 'Delhi' },
@@ -175,7 +178,7 @@ function setUp(
   };
   const pos = {
     employeeDiscount: () => Promise.resolve({ discountPercent: 20 }),
-    findCounter: () => Promise.resolve({ hospitalId: 'hospital-1', id: 'counter-1' }),
+    findCounter: (id: string) => Promise.resolve({ hospitalId: 'hospital-1', id }),
     menu: ({ channel, counterId }: { channel: string; counterId: string }) => {
       menuChannels.push(channel);
       menuCounters.push(counterId);
@@ -374,6 +377,25 @@ test("QR orders go to the restaurant's first counter: there is nothing to pick",
 
   assert.deepEqual(menuCounters, ['counter-1']);
   assert.equal(menu.open, true);
+});
+
+// The user, 2026-12-29: the first till's shift ending must not stop QR ordering for the restaurant.
+test('with no shift open at the first counter, QR orders go to the next one that has one', async () => {
+  const shut = { id: 'counter-1', shifts: [] };
+  const open = { id: 'counter-2', shifts: [{ id: 'shift-2' }] };
+  const { created, menuCounters, payments, service } = setUp({ counters: [shut, open] });
+
+  await service.menu('restaurant-1', 'token');
+  await service.createOrder('restaurant-1', 'token', { ...order, roomId: 'room-1' });
+
+  assert.deepEqual(menuCounters, ['counter-2']);
+  assert.equal(created[0]?.counterId, 'counter-2');
+  assert.equal(payments[0]?.counterId, 'counter-2');
+
+  // None open: the first one's menu, as before (the page says it is closed).
+  const closed = setUp({ counters: [shut, { ...open, shifts: [] }] });
+  await closed.service.menu('restaurant-1', 'token');
+  assert.deepEqual(closed.menuCounters, ['counter-1']);
 });
 
 test('a restaurant that does not deliver to rooms serves pickup only, and refuses room orders', async () => {

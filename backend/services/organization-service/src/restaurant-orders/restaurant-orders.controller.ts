@@ -382,11 +382,17 @@ export class RestaurantOrdersController {
     @CurrentUser() user: JwtRequestUser | undefined,
     @Req() request: RequestContextLike,
   ) {
+    const context = {
+      actorId: getActorId(user),
+      ipAddress: getIpAddress(request),
+      permissions: user?.permissions,
+    };
+
     return {
-      data: await this.orders.setStatus(id, body.status, {
-        actorId: getActorId(user),
-        ipAddress: getIpAddress(request),
-      }),
+      // A guest's QR order is the sale of whoever accepts it.
+      data: await this.orders.setStatus(id, body.status, context, undefined, (tx) =>
+        this.pos.creditAccepter(tx, id, context),
+      ),
       message: 'Success',
       success: true,
     };

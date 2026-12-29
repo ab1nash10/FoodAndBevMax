@@ -25,6 +25,22 @@ export interface ShiftTiming {
   startTime: string;
 }
 
+/**
+ * Whether a counter's last day-end handover still waits for its review: kitchen items (Readymade
+ * and Live) are then not sold there; MRP items are (the user, 2026-12-29).
+ */
+export async function isReviewWaiting(
+  client: Pick<Prisma.TransactionClient, 'counterShift'>,
+  counterId: string,
+): Promise<boolean> {
+  return Boolean(
+    await client.counterShift.findFirst({
+      select: { id: true },
+      where: { counterId, reviewNeeded: true, reviewedAt: null },
+    }),
+  );
+}
+
 const cash = (value: Prisma.Decimal | null) => (value === null ? null : toNumber(value));
 
 /** Money summed from bills, kept to paise. */

@@ -225,6 +225,10 @@ enum StockTransactionType {
   /// expiry (out) to the real batch (in).
   GRN_BATCH_FIX_OUT
   GRN_BATCH_FIX_IN
+  /// Ready-made leftovers of a day's last shift, back from the counter (out) to the kitchen (in)
+  /// when its handover is approved.
+  KITCHEN_RETURN_OUT
+  KITCHEN_RETURN_IN
 }
 
 enum StockReferenceType {
@@ -235,6 +239,8 @@ enum StockReferenceType {
   ORDER
   /// A batch of a GRN sent by the ERP; reference_id is grn_entries.grn_entry_id.
   GRN_ENTRY
+  /// A shift's handover review; reference_id is counter_shifts.id.
+  SHIFT
 }
 
 model User {
@@ -895,6 +901,10 @@ model RestaurantOrder {
   /// Times its invoice and KOT were printed: after the first, each prints marked DUPLICATE.
   invoicePrints     Int          @default(0) @map("invoice_prints")
   kotPrints         Int          @default(0) @map("kot_prints")
+  /// Who issued the bill, for whom and by whom, as it was made (pos/billed-as.ts BilledAs): later
+  /// changes to the restaurant, its entity or a person's name show only on later bills. Null on
+  /// orders other systems sent.
+  billedAs          Json?        @map("billed_as")
   updatedAt         DateTime     @updatedAt @map("updated_at")
   updatedBy         String?      @map("updated_by") @db.Uuid
 
@@ -902,52 +912,52 @@ model RestaurantOrder {
   // leave these empty.
   /// The invoice number, e.g. MAXGGN/00230403: the location's next, under its bill prefix. The
   /// order number (orderNumber) is the counter's running count for the day: 0001, 0002, ...
-  billNumber          String?       @map("bill_number")
-  channel             OrderChannel?
-  businessDate        DateTime?     @map("business_date") @db.Date
+  billNumber              String?       @map("bill_number")
+  channel                 OrderChannel?
+  businessDate            DateTime?     @map("business_date") @db.Date
   /// Who paid, as the till or the guest typed it (optional); reports and searches show it.
-  customerName        String?       @map("customer_name")
-  customerMobile      String?       @map("customer_mobile")
-  employeeCode        String?       @map("employee_code")
-  roomNumber          String?       @map("room_number")
-  bedNumber           String?       @map("bed_number")
+  customerName            String?       @map("customer_name")
+  customerMobile          String?       @map("customer_mobile")
+  employeeCode            String?       @map("employee_code")
+  roomNumber              String?       @map("room_number")
+  bedNumber               String?       @map("bed_number")
   /// The dine-in table a TABLE order is served at, by name.
-  tableName           String?       @map("table_name")
-  instructions        String?
-  isComplimentary     Boolean       @default(false) @map("is_complimentary")
-  complimentaryReason String?       @map("complimentary_reason")
+  tableName               String?       @map("table_name")
+  instructions            String?
+  isComplimentary         Boolean       @default(false) @map("is_complimentary")
+  complimentaryReason     String?       @map("complimentary_reason")
   /// STAFF or CUSTOMER: whom a complimentary meal was for (the old app, 2026-12-23).
-  complimentaryFor    String?       @map("complimentary_for")
+  complimentaryFor        String?       @map("complimentary_for")
   /// Who approved it: the approver billing it, or the one whose code the till typed in.
-  complimentaryApprovedBy String?   @map("complimentary_approved_by") @db.Uuid
+  complimentaryApprovedBy String?       @map("complimentary_approved_by") @db.Uuid
   /// Before any discount. Staff discount comes off it, then GST is charged on what is left.
-  subtotal            Decimal?      @db.Decimal(12, 2)
+  subtotal                Decimal?      @db.Decimal(12, 2)
   /// The employee type's staff discount when the bill was made, and what it took off.
-  discountPercent     Decimal?      @map("discount_percent") @db.Decimal(5, 2)
-  discountTotal       Decimal?      @map("discount_total") @db.Decimal(12, 2)
-  gstTotal            Decimal?      @map("gst_total") @db.Decimal(12, 2)
-  roundOff            Decimal?      @map("round_off") @db.Decimal(12, 2)
-  grandTotal          Decimal?      @map("grand_total") @db.Decimal(12, 2)
-  paymentMode         PaymentMode?  @map("payment_mode")
-  paymentReference    String?       @map("payment_reference")
-  cancelReason        String?       @map("cancel_reason")
-  cancelledAt         DateTime?     @map("cancelled_at")
-  createdBy           String?       @map("created_by") @db.Uuid
+  discountPercent         Decimal?      @map("discount_percent") @db.Decimal(5, 2)
+  discountTotal           Decimal?      @map("discount_total") @db.Decimal(12, 2)
+  gstTotal                Decimal?      @map("gst_total") @db.Decimal(12, 2)
+  roundOff                Decimal?      @map("round_off") @db.Decimal(12, 2)
+  grandTotal              Decimal?      @map("grand_total") @db.Decimal(12, 2)
+  paymentMode             PaymentMode?  @map("payment_mode")
+  paymentReference        String?       @map("payment_reference")
+  cancelReason            String?       @map("cancel_reason")
+  cancelledAt             DateTime?     @map("cancelled_at")
+  createdBy               String?       @map("created_by") @db.Uuid
   /// The cashier's shift it was billed in.
-  shiftId             String?       @map("shift_id") @db.Uuid
+  shiftId                 String?       @map("shift_id") @db.Uuid
   /// A Pay later bill's payment, taken later at a till: how, its reference, when, by whom, and
   /// the shift whose money it counts in (the collecting counter's). Null while it is due.
-  collectedMode       PaymentMode?  @map("collected_mode")
-  collectedReference  String?       @map("collected_reference")
-  collectedAt         DateTime?     @map("collected_at")
-  collectedBy         String?       @map("collected_by") @db.Uuid
-  collectedShiftId    String?       @map("collected_shift_id") @db.Uuid
+  collectedMode           PaymentMode?  @map("collected_mode")
+  collectedReference      String?       @map("collected_reference")
+  collectedAt             DateTime?     @map("collected_at")
+  collectedBy             String?       @map("collected_by") @db.Uuid
+  collectedShiftId        String?       @map("collected_shift_id") @db.Uuid
   /// A Pay later room bill's Pine Labs machine, picked with its steward: they collect it on it at
   /// the bed before Delivered. Null where the till collects it (no machine set up at the location).
-  stewardMachineId    String?       @map("steward_machine_id") @db.Uuid
+  stewardMachineId        String?       @map("steward_machine_id") @db.Uuid
   /// The steward's latest payment on that machine (an online payment): checked until paid, then
   /// collected onto this bill into the open shift of the till that made it.
-  machinePaymentId    String?       @map("machine_payment_id") @db.Uuid
+  machinePaymentId        String?       @map("machine_payment_id") @db.Uuid
 
   counter       Counter?              @relation(fields: [counterId], references: [id], onDelete: Restrict)
   shift         CounterShift?         @relation(fields: [shiftId], references: [id], onDelete: Restrict)
@@ -1019,6 +1029,10 @@ model CounterShift {
   /// [{ itemId, itemName, quantity }]: the counter's stock when it was handed over.
   handoverStock   Json?              @map("handover_stock")
   note            String?
+  /// Closed for the day: its handover is reviewed before kitchen items sell at the counter again.
+  reviewNeeded    Boolean            @default(false) @map("review_needed")
+  reviewedAt      DateTime?          @map("reviewed_at")
+  reviewedBy      String?            @map("reviewed_by") @db.Uuid
   updatedAt       DateTime           @updatedAt @map("updated_at")
 
   counter        Counter              @relation(fields: [counterId], references: [id])
@@ -1108,6 +1122,9 @@ model OnlinePayment {
   /// (the user, 2026-12-05). Whether it still holds them is worked out from the payment
   /// (pos/stock-holds.ts); null for a Pay later bill's payment, which sells nothing new.
   heldItems          Json?                 @map("held_items")
+  /// The menu prices and GST it was started at (pos/billed-as.ts QuotedPrices): its bill keeps
+  /// them, so a price changed while the guest pays never makes the bill differ from the payment.
+  quotedPrices       Json?                 @map("quoted_prices")
   /// Paid, but owed back to the guest (no bill took it, or its bill was cancelled), and since
   /// refunded through the provider: marked by an admin (Orders & reports, Refunds). Owed is not
   /// kept: it is worked out from the payment and its bill (order-reports refundsOwed).
@@ -1289,25 +1306,28 @@ model StaffDiscountOtp {
 }
 
 model RestaurantOrderLine {
-  id               String  @id @default(uuid()) @db.Uuid
-  orderId          String  @map("order_id") @db.Uuid
-  restaurantMenuId String  @map("restaurant_menu_id") @db.Uuid
-  itemId           String  @map("item_id") @db.Uuid
+  id               String   @id @default(uuid()) @db.Uuid
+  orderId          String   @map("order_id") @db.Uuid
+  restaurantMenuId String   @map("restaurant_menu_id") @db.Uuid
+  itemId           String   @map("item_id") @db.Uuid
   /// The name and menu code as billed, so the bill reads the same if the menu changes later.
-  itemName         String  @map("item_name")
-  menuItemCode     String  @map("menu_item_code")
+  itemName         String   @map("item_name")
+  menuItemCode     String   @map("menu_item_code")
   /// The item's HSN, or the restaurant service SAC 996331 when it has none.
-  hsnCode          String? @map("hsn_code")
+  hsnCode          String?  @map("hsn_code")
   quantity         Int
-  unitPrice        Decimal @map("unit_price") @db.Decimal(12, 2)
-  gstPercent       Decimal @map("gst_percent") @db.Decimal(5, 2)
-  isGstInclusive   Boolean @map("is_gst_inclusive")
+  unitPrice        Decimal  @map("unit_price") @db.Decimal(12, 2)
+  gstPercent       Decimal  @map("gst_percent") @db.Decimal(5, 2)
+  isGstInclusive   Boolean  @map("is_gst_inclusive")
+  /// Its category ('' for none) and whether staff discount applies to it, as billed.
+  categoryName     String?  @map("category_name")
+  isDiscountable   Boolean? @map("is_discountable")
   /// Staff discount on the line (0 when it is not discountable), then the value GST is charged
   /// on, the GST, and what the line costs the guest.
-  discountAmount   Decimal @default(0) @map("discount_amount") @db.Decimal(12, 2)
-  taxableAmount    Decimal @map("taxable_amount") @db.Decimal(12, 2)
-  gstAmount        Decimal @map("gst_amount") @db.Decimal(12, 2)
-  lineTotal        Decimal @map("line_total") @db.Decimal(12, 2)
+  discountAmount   Decimal  @default(0) @map("discount_amount") @db.Decimal(12, 2)
+  taxableAmount    Decimal  @map("taxable_amount") @db.Decimal(12, 2)
+  gstAmount        Decimal  @map("gst_amount") @db.Decimal(12, 2)
+  lineTotal        Decimal  @map("line_total") @db.Decimal(12, 2)
   note             String?
 
   item           Item            @relation(fields: [itemId], references: [id])
@@ -2081,9 +2101,13 @@ model TransferLine {
   itemId          String    @map("item_id") @db.Uuid
   batchNumber     String?   @map("batch_number")
   expiryDate      DateTime? @map("expiry_date") @db.Date
+  /// The item's name when it was sent, kept if the item is renamed.
+  itemName        String?   @map("item_name")
   sentQty         Decimal   @map("sent_qty") @db.Decimal(12, 3)
   acceptedQty     Decimal   @default(0) @map("accepted_qty") @db.Decimal(12, 3)
   rejectedQty     Decimal   @default(0) @map("rejected_qty") @db.Decimal(12, 3)
+  /// Of the accepted quantity, what the store wrote off reviewing a return (Return from store).
+  wastedQty       Decimal   @default(0) @map("wasted_qty") @db.Decimal(12, 3)
   rejectionReason String?   @map("rejection_reason")
   remarks         String?
   createdAt       DateTime  @default(now()) @map("created_at")
