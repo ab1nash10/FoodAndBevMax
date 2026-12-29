@@ -41,7 +41,7 @@ tr, .facts div, .kot-line, .kot-note { break-inside: avoid; }
 .issuer { margin-top: 4px; font-size: 11px; text-align: center; }
 .brand { display: block; margin-top: 3px; font-size: 14px; font-weight: 800; }
 .qr { margin-bottom: 6px; text-align: center; }
-.qr img { display: block; width: 42mm; height: 42mm; margin: 0 auto 2px; }
+.qr svg { display: block; width: 42mm; height: 42mm; margin: 0 auto 2px; }
 .ids { margin-top: 2px; font-size: 13px; font-weight: 700; line-height: 1.4; }
 .facts div { padding: 1px 0; font-size: 11.5px; overflow-wrap: anywhere; }
 /* Columns as wide as their content: amounts and codes never wrap, the item name takes the rest. */
@@ -79,7 +79,7 @@ tr, .facts div, .kot-line, .kot-note { break-inside: avoid; }
   .brand { font-size: 13px; }
   .ids { font-size: 12px; }
   .facts div { font-size: 11px; }
-  .qr img { width: 40mm; height: 40mm; }
+  .qr svg { width: 40mm; height: 40mm; }
   /* One grid for the whole table, so HSN, rate and price line up down the slip. The rate gives
      way first: a lakh-rupee rate wraps rather than print over its neighbours. */
   .invoice-lines { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; font-size: 10px; }

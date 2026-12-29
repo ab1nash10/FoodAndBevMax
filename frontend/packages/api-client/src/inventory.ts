@@ -145,6 +145,25 @@ export interface LocationStockLevels {
   windowDays: number;
 }
 
+/** What one restaurant holds now of one ready-made item (GET /kitchen-stock/restaurants). */
+export interface RestaurantReadymadeLine {
+  itemCode: string;
+  itemId: string;
+  itemName: string;
+  /** Null when it never held any. */
+  lastUpdatedOn: string | null;
+  quantity: number;
+  restaurantId: string;
+  restaurantName: string;
+  type: ItemSummary['type'];
+}
+
+export interface RestaurantReadymadeStock {
+  items: RestaurantReadymadeLine[];
+  /** Every restaurant of the location, those holding nothing included. */
+  restaurants: Array<{ id: string; name: string }>;
+}
+
 export interface LocationStockLevelsQuery {
   hospitalId?: string;
   locationId?: string;
@@ -231,6 +250,8 @@ export interface StockBalanceListQuery extends ListQuery {
   itemType?: ItemType;
   locationId?: string;
   locationType?: InventoryLocationType;
+  /** Only items a kitchen makes for this restaurant's menu. */
+  menuRestaurantId?: string;
   status?: StockBalanceStatus;
 }
 

@@ -7,8 +7,7 @@ import { useEffect, useState } from 'react';
 import { FoodTypeMarker } from '@/components/design-system';
 import { useToast } from '@/components/toast-provider';
 import { Modal } from '@/components/ui-controls';
-import { Field, Select } from '@/components/ui';
-import { useKitchens, useMappedKitchenItems } from '@/components/kitchen/shared/utils';
+import { useReadymadeItems } from '@/components/kitchen/shared/utils';
 import { getApiErrorMessage, organizationApi } from '@/lib/api';
 import { invalidateKitchenProductionQueries } from '@/lib/query-invalidation';
 
@@ -17,25 +16,19 @@ const todayInIndia = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 /**
- * Add stock, as in the user's old app (2026-12-17): every ready-made item of a kitchen with
- * − / + and one Add stock. It is saved as a production posted at once, so the stock is in the
- * pool, ready to distribute to a counter's operator (Kitchen → Distribute stock).
+ * Add stock, as in the user's old app (2026-12-17): every ready-made item of the
+ * location with − / + and one Add stock, no kitchen to choose (2026-12-29). Each item is saved in
+ * its own kitchen as a production posted at once, so the stock is in the pool, ready to distribute
+ * to a counter's operator (Kitchen → Distribute stock).
  */
 export function AddStockPanel({
   hospitalId,
-  kitchenId: pickedKitchenId,
   onClose,
   open,
-}: Readonly<{ hospitalId?: string; kitchenId?: string; onClose: () => void; open: boolean }>) {
+}: Readonly<{ hospitalId?: string; onClose: () => void; open: boolean }>) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  const kitchens = useKitchens(hospitalId).data ?? [];
-  // Ready-made items are made in the Main Kitchen, so it is the one picked first.
-  const fallback =
-    kitchens.find((kitchen) => /main kitchen/i.test(kitchen.kitchenName)) ?? kitchens[0];
-  const [kitchenId, setKitchenId] = useState('');
-  const activeKitchenId = kitchenId || pickedKitchenId || fallback?.id || '';
-  const items = useMappedKitchenItems(open ? activeKitchenId : undefined);
+  const items = useReadymadeItems(open ? hospitalId : undefined);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [error, setError] = useState('');
 
@@ -43,7 +36,6 @@ export function AddStockPanel({
     if (!open) {
       setCounts({});
       setError('');
-      setKitchenId('');
     }
   }, [open]);
 
@@ -52,25 +44,36 @@ export function AddStockPanel({
 
   const save = useMutation({
     mutationFn: async () => {
-      const lines = (items.data ?? [])
-        .filter((mapping) => (counts[mapping.itemId] ?? 0) > 0)
-        .map((mapping) => {
-          const qty = counts[mapping.itemId]!;
-          return { acceptedQty: qty, itemId: mapping.itemId, producedQty: qty, wastageQty: 0 };
+      const chosen = (items.data ?? []).filter((mapping) => (counts[mapping.itemId] ?? 0) > 0);
+      for (const kitchenId of new Set(chosen.map((mapping) => mapping.kitchenId))) {
+        const lines = chosen
+          .filter((mapping) => mapping.kitchenId === kitchenId)
+          .map((mapping) => {
+            const qty = counts[mapping.itemId]!;
+            return { acceptedQty: qty, itemId: mapping.itemId, producedQty: qty, wastageQty: 0 };
+          });
+        const created = await organizationApi.createKitchenProduction({
+          businessDate: todayInIndia(),
+          hospitalId: hospitalId ?? '',
+          items: lines,
+          kitchenId,
+          productionDate: new Date().toISOString(),
+          remarks: 'Add stock',
         });
-      const created = await organizationApi.createKitchenProduction({
-        businessDate: todayInIndia(),
-        hospitalId: hospitalId ?? '',
-        items: lines,
-        kitchenId: activeKitchenId,
-        productionDate: new Date().toISOString(),
-        remarks: 'Add stock',
-      });
 
-      await organizationApi.postKitchenProduction(created.data.id);
-      return lines.length;
+        await organizationApi.postKitchenProduction(created.data.id);
+        // Added: should the next kitchen's fail, trying again must not add these twice.
+        setCounts((now) => ({
+          ...now,
+          ...Object.fromEntries(lines.map((line) => [line.itemId, 0])),
+        }));
+      }
+      return chosen.length;
     },
-    onError: (failure) => setError(getApiErrorMessage(failure)),
+    onError: (failure) => {
+      setError(getApiErrorMessage(failure));
+      invalidateKitchenProductionQueries(queryClient);
+    },
     onSuccess: (added) => {
       invalidateKitchenProductionQueries(queryClient);
       showToast({
@@ -100,7 +103,7 @@ export function AddStockPanel({
           <Button onClick={onClose} type="button" variant="outline">
             Cancel
           </Button>
-          <Button disabled={save.isPending || !activeKitchenId} onClick={submit} type="button">
+          <Button disabled={save.isPending || !hospitalId} onClick={submit} type="button">
             {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             Add stock
           </Button>
@@ -111,24 +114,6 @@ export function AddStockPanel({
       title="Add stock"
     >
       <div className="grid gap-4">
-        {kitchens.length > 1 ? (
-          <Field label="Kitchen" name="add-stock-kitchen">
-            <Select
-              id="add-stock-kitchen"
-              onChange={(event) => {
-                setKitchenId(event.target.value);
-                setCounts({});
-              }}
-              value={activeKitchenId}
-            >
-              {kitchens.map((kitchen) => (
-                <option key={kitchen.id} value={kitchen.id}>
-                  {kitchen.kitchenName}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        ) : null}
         {error ? (
           <p
             className="rounded-control bg-ds-status-bad-bg px-3 py-2 text-sm text-ds-status-bad-fg"
@@ -141,7 +126,7 @@ export function AddStockPanel({
           <p className="text-sm text-ds-muted">Loading items…</p>
         ) : (items.data ?? []).length === 0 ? (
           <p className="text-sm text-ds-muted">
-            No ready-made items are mapped to this kitchen yet (Kitchen items).
+            No ready-made items at this location yet. Add them to a restaurant&apos;s menu.
           </p>
         ) : (
           <ul className="divide-y divide-ds-border">

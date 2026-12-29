@@ -25,7 +25,7 @@ import { sortChoices } from '@/lib/sort-choices';
  */
 export function ListToolbar({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-ds-divider p-3 [&>*:first-child]:min-w-[12rem] [&>*:first-child]:flex-1 [&>label]:h-10">
+    <div className="flex flex-wrap items-center gap-2 border-b border-ds-divider p-3 [&>*:first-child]:min-w-[12rem] [&>*:first-child]:flex-1 [&>button:first-child]:min-w-0 [&>button:first-child]:flex-none [&>label]:h-10">
       {children}
       <PageActionsSlot />
     </div>

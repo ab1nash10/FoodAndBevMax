@@ -394,6 +394,13 @@ export const navigationGroups: NavGroup[] = [
         label: 'Distribute stock',
         permissions: ['KITCHEN_TRANSFER_CREATE', 'KITCHEN_TRANSFER_VIEW'],
       },
+      {
+        // What each restaurant holds now of every ready-made item (the user, 2026-12-29).
+        href: '/inventory/current-stock',
+        icon: Boxes,
+        label: 'Current stock',
+        permissions: ['KITCHEN_STOCK_VIEW'],
+      },
     ],
     label: 'Kitchen',
     section: 'Operations',

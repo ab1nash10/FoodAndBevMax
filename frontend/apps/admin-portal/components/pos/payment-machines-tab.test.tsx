@@ -63,7 +63,6 @@ const machine = (overrides: Partial<PaymentMachine> = {}): PaymentMachine => ({
   pinelabMerchantId: '29610',
   pinelabMerchantStorePosCode: null,
   pinelabSecurityToken: '••••',
-  pinelabStoreId: null,
   posDevice: till,
   posDeviceId: till.id,
   primaryUpi: 'PHONEPE',
@@ -170,7 +169,8 @@ describe('the Payment machines tab', () => {
     await user.type(within(dialog).getByLabelText('Serial number'), '7000456');
     // The terminal Pine Labs pushes the bill to, so the cashier never types its PTRN.
     await user.type(within(dialog).getByLabelText('Pine Labs client ID'), '4296453');
-    await user.type(within(dialog).getByLabelText('Pine Labs store ID'), '1501344');
+    // The store ID is worked out from the POS code (2026-12-29).
+    expect(within(dialog).queryByLabelText('Pine Labs store ID')).toBeNull();
     await user.selectOptions(within(dialog).getByLabelText('Primary UPI'), 'GOOGLE_PAY');
     await user.click(within(dialog).getByRole('switch', { name: 'Default' }));
     await user.click(within(dialog).getByRole('button', { name: 'Add payment machine' }));
@@ -186,7 +186,6 @@ describe('the Payment machines tab', () => {
         pinelabMerchantId: undefined,
         pinelabMerchantStorePosCode: undefined,
         pinelabSecurityToken: undefined,
-        pinelabStoreId: '1501344',
         posDeviceId: till.id,
         primaryUpi: 'GOOGLE_PAY',
         serialNumber: '7000456',

@@ -495,12 +495,14 @@ export async function invoiceBody(bill: PosBill, copy?: number): Promise<string>
   const issuer = billIssuer(bill);
   const placed = new Date(bill.placedAt);
   // Error correction L, as the old POS's: a higher level packs ~470 characters too finely for 42 mm.
+  // Drawn as SVG in the slip itself: an <img> is still loading when the print frame prints, and came
+  // out an empty box.
   const qr =
     bill.grandTotal > 0
-      ? await QRCode.toDataURL(invoiceQrText(bill, issuer), {
+      ? await QRCode.toString(invoiceQrText(bill, issuer), {
           errorCorrectionLevel: 'L',
           margin: 1,
-          width: 360,
+          type: 'svg',
         })
       : null;
   // Rate and price before staff discount, so the lines add up to the subtotal.
@@ -526,7 +528,7 @@ export async function invoiceBody(bill: PosBill, copy?: number): Promise<string>
     ? `${paymentModeLabels[bill.paymentMode]}${manual ? ' (Manual)' : ''}`
     : null;
   return `
-${qr ? `<div class="qr"><img alt="" src="${qr}"></div>` : ''}
+${qr ? `<div aria-hidden="true" class="qr">${qr}</div>` : ''}
 <h1 class="title">TAX INVOICE</h1>
 ${duplicateMark(copy)}
 ${bill.status === 'CANCELLED' ? '<p class="c" style="margin-top:4px"><span class="tag">*** CANCELLED ***</span></p>' : ''}

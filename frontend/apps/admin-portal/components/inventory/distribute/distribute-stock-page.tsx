@@ -17,7 +17,7 @@ import {
 } from '@/components/design-system';
 import { QtyStepper } from '@/components/inventory/inventory-stock/add-stock-panel';
 import { HospitalSelect } from '@/components/kitchen/shared/components';
-import { useHospitals, useKitchens } from '@/components/kitchen/shared/utils';
+import { useHospitals } from '@/components/kitchen/shared/utils';
 import { useLocationContext } from '@/components/location-context';
 import { QueryState } from '@/components/location-empty-states';
 import { RefreshButton, ListToolbar } from '@/components/list-toolbar';
@@ -35,12 +35,6 @@ import { cn } from '@/lib/utils';
 /** Today in India as YYYY-MM-DD: the stock's business day. */
 const todayInIndia = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-
-/** The location's Main Kitchen holds the ready-made stock that Add stock puts in. */
-function usePoolKitchenId(hospitalId: string) {
-  const kitchens = useKitchens(hospitalId).data ?? [];
-  return (kitchens.find((kitchen) => /main kitchen/i.test(kitchen.kitchenName)) ?? kitchens[0])?.id;
-}
 
 /** A location's counters, named by restaurant (and by till where a restaurant has two). */
 export function useCounterOptions(hospitalId: string) {
@@ -250,7 +244,7 @@ export function DistributeStockPageClient() {
   );
 }
 
-/** Operator, counter and today's ready-made stock, each with − / + up to what is in stock. */
+/** Operator, restaurant, then today's ready-made stock of its menu, with − / + up to what is in stock. */
 function DistributePanel({
   hospitalId,
   onClose,
@@ -258,7 +252,6 @@ function DistributePanel({
 }: Readonly<{ hospitalId: string; onClose: () => void; open: boolean }>) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  const kitchenId = usePoolKitchenId(hospitalId);
   const counters = useCounterOptions(hospitalId);
   const { currentUser } = useAuth();
   // Null until chosen: then the signed-in user, when they are one of its operators (one login may
@@ -286,66 +279,96 @@ function DistributePanel({
   const receiverId =
     pickedReceiverId ??
     (receivers.data?.some((user) => user.id === currentUser?.id) ? currentUser!.id : '');
-  // Ready-made stock is kept by business day: today's is what goes out.
+  const restaurantId = counters.data?.find((counter) => counter.id === counterId)?.restaurantId;
+  // Ready-made stock is kept by business day: today's is what goes out, from every kitchen of the
+  // location, and only what the chosen restaurant sells.
   const stock = useQuery({
-    enabled: open && Boolean(kitchenId),
+    enabled: open && Boolean(restaurantId),
     queryFn: async () =>
       (
         await organizationApi.listKitchenStock({
           businessDate: today,
+          hospitalId,
           itemType: 'READYMADE',
           limit: 100,
-          locationId: kitchenId,
+          menuRestaurantId: restaurantId,
         })
       ).data.items,
-    queryKey: queryKeys.transferKitchenStock(kitchenId, today),
+    queryKey: queryKeys.transferKitchenStock(hospitalId, today, restaurantId),
   });
   const items = useMemo(() => {
+    // One row per item of a kitchen: a transfer leaves from one kitchen.
     const byItem = new Map<
       string,
-      { available: number; itemId: string; itemName: string; type: string }
+      {
+        available: number;
+        itemId: string;
+        itemName: string;
+        key: string;
+        kitchenId: string;
+        kitchenName: string;
+        type: string;
+      }
     >();
     for (const line of stock.data ?? []) {
       if (line.availableQty <= 0) continue;
-      const entry = byItem.get(line.item.id) ?? {
+      const key = `${line.locationId}:${line.item.id}`;
+      const entry = byItem.get(key) ?? {
         available: 0,
         itemId: line.item.id,
         itemName: line.item.itemName,
+        key,
+        kitchenId: line.locationId,
+        kitchenName: line.location.name,
         type: line.item.type,
       };
       entry.available += line.availableQty;
-      byItem.set(line.item.id, entry);
+      byItem.set(key, entry);
     }
     return [...byItem.values()].sort((a, b) => a.itemName.localeCompare(b.itemName));
   }, [stock.data]);
+  const kitchenIds = [...new Set(items.map((item) => item.kitchenId))];
 
   const save = useMutation({
     mutationFn: async () => {
-      const lines = items
-        .filter((item) => (counts[item.itemId] ?? 0) > 0)
-        .map((item) => ({ itemId: item.itemId, sentQty: counts[item.itemId]! }));
-      const created = (
-        await organizationApi.createTransfer({
-          businessDate: today,
-          destinationId: counterId,
-          destinationType: 'COUNTER',
-          hospitalId,
-          items: lines,
-          receiverId,
-          sourceId: kitchenId ?? '',
-          sourceType: 'KITCHEN',
-          transferDate: new Date().toISOString(),
-        })
-      ).data;
-      await organizationApi.dispatchTransfer(created.id);
-      return created;
+      const sent: Transfer[] = [];
+      for (const kitchenId of kitchenIds) {
+        const chosen = items.filter(
+          (item) => item.kitchenId === kitchenId && (counts[item.key] ?? 0) > 0,
+        );
+        if (chosen.length === 0) continue;
+        const created = (
+          await organizationApi.createTransfer({
+            businessDate: today,
+            destinationId: counterId,
+            destinationType: 'COUNTER',
+            hospitalId,
+            items: chosen.map((item) => ({ itemId: item.itemId, sentQty: counts[item.key]! })),
+            receiverId,
+            sourceId: kitchenId,
+            sourceType: 'KITCHEN',
+            transferDate: new Date().toISOString(),
+          })
+        ).data;
+        await organizationApi.dispatchTransfer(created.id);
+        sent.push(created);
+        // Sent: should the next kitchen's fail, trying again must not send these twice.
+        setCounts((now) => ({
+          ...now,
+          ...Object.fromEntries(chosen.map((item) => [item.key, 0])),
+        }));
+      }
+      return sent;
     },
-    onError: (failure) => setError(getApiErrorMessage(failure)),
-    onSuccess: (created) => {
+    onError: (failure) => {
+      setError(getApiErrorMessage(failure));
+      invalidateTransferQueries(queryClient);
+    },
+    onSuccess: (sent) => {
       invalidateTransferQueries(queryClient);
       showToast({
-        description: `${created.receiverName ?? 'The operator'} receives it on the till (POS → Receive inventory).`,
-        title: `Distributed ${created.transferNumber}`,
+        description: `${sent[0]?.receiverName ?? 'The operator'} receives it on the till (POS → Receive inventory).`,
+        title: `Distributed ${sent.map((transfer) => transfer.transferNumber).join(', ')}`,
         variant: 'success',
       });
       onClose();
@@ -399,7 +422,10 @@ function DistributePanel({
         <Field label="Restaurant" name="distribute-counter" required>
           <Select
             id="distribute-counter"
-            onChange={(event) => setCounterId(event.target.value)}
+            onChange={(event) => {
+              setCounterId(event.target.value);
+              setCounts({});
+            }}
             value={counterId}
           >
             <option value="">Choose the restaurant</option>
@@ -418,16 +444,19 @@ function DistributePanel({
             {error}
           </p>
         ) : null}
-        {stock.isLoading ? (
+        {!restaurantId ? (
+          <p className="text-sm text-ds-muted">Choose the restaurant to see its items.</p>
+        ) : stock.isLoading ? (
           <p className="text-sm text-ds-muted">Loading stock…</p>
         ) : items.length === 0 ? (
           <p className="text-sm text-ds-muted">
-            No ready-made stock today. Add it from Kitchen → Inventory stock.
+            None of this restaurant&apos;s ready-made items are in stock today. Add them from
+            Kitchen → Inventory stock.
           </p>
         ) : (
           <ul className="divide-y divide-ds-border">
             {items.map((item) => (
-              <li className="flex items-center gap-3 py-2.5" key={item.itemId}>
+              <li className="flex items-center gap-3 py-2.5" key={item.key}>
                 <FoodTypeMarker type={item.type as never} />
                 <span className="min-w-0 flex-1">
                   <span className="block text-[14px] font-medium text-ds-text">
@@ -435,13 +464,16 @@ function DistributePanel({
                   </span>
                   <span className="block text-[12px] text-ds-muted">
                     {Number(item.available.toFixed(3))} in stock
+                    {kitchenIds.length > 1 ? ` · ${item.kitchenName}` : null}
                   </span>
                 </span>
                 <QtyStepper
                   max={item.available}
-                  name={item.itemName}
-                  onChange={(value) => setCounts((now) => ({ ...now, [item.itemId]: value }))}
-                  value={counts[item.itemId] ?? 0}
+                  name={
+                    kitchenIds.length > 1 ? `${item.itemName}, ${item.kitchenName}` : item.itemName
+                  }
+                  onChange={(value) => setCounts((now) => ({ ...now, [item.key]: value }))}
+                  value={counts[item.key] ?? 0}
                 />
               </li>
             ))}

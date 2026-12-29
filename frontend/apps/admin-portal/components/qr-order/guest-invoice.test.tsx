@@ -10,7 +10,7 @@ const getQrOrderInvoice = vi.hoisted(() =>
 );
 
 vi.mock('qrcode', () => ({
-  default: { toDataURL: vi.fn(() => Promise.resolve('data:image/png;base64,QR')) },
+  default: { toString: () => Promise.resolve('<svg data-testid="invoice-qr"></svg>') },
 }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
@@ -78,6 +78,7 @@ describe("a QR guest's invoice", () => {
     renderScreen(<GuestInvoice orderId="order-1" orderKey="key-1" />);
 
     expect(await screen.findByText('TAX INVOICE')).toBeInTheDocument();
+    expect(screen.getByTestId('invoice-qr')).toBeInTheDocument();
     expect(getQrOrderInvoice).toHaveBeenCalledWith('order-1', 'key-1');
     expect(screen.getByText(/Invoice #MAX\/0017/)).toBeInTheDocument();
     expect(screen.getByText('Paneer Tikka')).toBeInTheDocument();

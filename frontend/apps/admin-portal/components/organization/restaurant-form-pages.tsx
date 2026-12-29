@@ -30,17 +30,24 @@ import {
   restaurantFormDefaultValues,
   toRestaurantFormDefaults,
   toRestaurantInput,
-  uploadRestaurantImage,
 } from '@/components/organization/shared/restaurants';
 import { restaurantSchema } from '@/components/organization/shared/schemas';
 import { useHospitalOptions, useLegalEntityOptions } from '@/components/organization/shared/hooks';
 import { LegalEntitySelect } from '@/components/organization/shared/legal-entity-select';
 import type { RestaurantFormValues } from '@/components/organization/shared/types';
 import { ShiftSettingsPanel } from '@/components/organization/shift-settings-panel';
+import { withBasePath } from '@/lib/base-path';
 import { queryKeys } from '@/lib/query-keys';
 import { restaurantDetailQuery } from '@/lib/detail-queries';
 
 const requiredFields = restaurantSchema.pick({ hospitalId: true, restaurantName: true });
+
+/** Where the browser finds a saved picture: under the portal's prefix, as on the list. */
+const savedPicture = (url: string | null | undefined) => (url ? withBasePath(url) : undefined);
+
+/** Stores a chosen picture and returns the address the restaurant keeps. */
+const uploadPicture = async (file: File) =>
+  (await organizationApi.uploadRestaurantImage(file)).data.url;
 
 /** Sets the restaurant's entity and fills its GST details from it; they stay editable. */
 function chooseEntity(
@@ -119,8 +126,8 @@ function RestaurantFormPageClient({
     }
 
     form.reset(toRestaurantFormDefaults(restaurantQuery.data));
-    setThumbnailPreviewUrl(restaurantQuery.data.thumbnailUrl ?? undefined);
-    setCoverPreviewUrl(restaurantQuery.data.coverImageUrl ?? undefined);
+    setThumbnailPreviewUrl(savedPicture(restaurantQuery.data.thumbnailUrl));
+    setCoverPreviewUrl(savedPicture(restaurantQuery.data.coverImageUrl));
     setThumbnailFile(undefined);
     setCoverFile(undefined);
   }, [form, isFormDirty, restaurantQuery.data]);
@@ -251,10 +258,10 @@ function RestaurantFormPageClient({
     try {
       const [thumbnailUrl, coverImageUrl] = await Promise.all([
         thumbnailFile
-          ? uploadRestaurantImage(thumbnailFile)
+          ? uploadPicture(thumbnailFile)
           : Promise.resolve(restaurantQuery.data?.thumbnailUrl ?? undefined),
         coverFile
-          ? uploadRestaurantImage(coverFile)
+          ? uploadPicture(coverFile)
           : Promise.resolve(restaurantQuery.data?.coverImageUrl ?? undefined),
       ]);
 

@@ -68,6 +68,12 @@ const nextConfig: NextConfig = {
         destination: `${organizationApiBase}/kitchen-printer/:path*`,
         source: `${BASE_PATH}/api/v1/kitchen-printer/:path*`,
       },
+      // Restaurants' pictures: the page may load images from its own address only (CSP).
+      {
+        basePath: false,
+        destination: `${organizationApiBase}/restaurants/images/:path*`,
+        source: `${BASE_PATH}/api/v1/restaurants/images/:path*`,
+      },
       // Live changes (lib/live-changes.ts): every screen, guests' phones included, on one URL.
       {
         basePath: false,

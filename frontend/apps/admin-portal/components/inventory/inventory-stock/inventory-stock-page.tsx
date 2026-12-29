@@ -186,7 +186,6 @@ export function InventoryStockPageClient() {
       />
       <AddStockPanel
         hospitalId={hospitalFilter || undefined}
-        kitchenId={kitchenFilter || undefined}
         onClose={() => setAddingStock(false)}
         open={addingStock}
       />

@@ -1,7 +1,6 @@
 'use client';
 
 import type { Restaurant, RestaurantInput } from '@aahar/api-client';
-import { portalApi } from '@/lib/api';
 import type {
   RestaurantFormValues,
   RestaurantOptionBadge,
@@ -98,25 +97,6 @@ export function getRestaurantImageError(file: File): string | undefined {
 
 export function isObjectUrl(value: string | undefined): value is string {
   return Boolean(value?.startsWith('blob:'));
-}
-
-export async function uploadRestaurantImage(file: File): Promise<string> {
-  const formData = new FormData();
-
-  formData.append('file', file);
-
-  // Sent with the user's sign-in (refreshed if it expired): the route refuses anyone who may
-  // not create or edit restaurants.
-  const body = await portalApi.request<{ url?: string }>('/uploads/restaurant-images', {
-    body: formData,
-    method: 'POST',
-  });
-
-  if (!body.url) {
-    throw new Error('Unable to upload image.');
-  }
-
-  return body.url;
 }
 
 export const restaurantFormDefaultValues: RestaurantFormValues = {

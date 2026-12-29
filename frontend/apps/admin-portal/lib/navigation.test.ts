@@ -93,7 +93,12 @@ test('stock work is split by kind of location: Store, Kitchen, Restaurant (the u
     '/inventory/returns',
   ]);
   // Ready-made stock as in the old app (2026-12-17): the kitchen adds it and distributes it.
-  expect(group('Kitchen')).toEqual(['/inventory/stock', '/inventory/distribute']);
+  expect(group('Kitchen')).toEqual([
+    '/inventory/stock',
+    '/inventory/distribute',
+    // What each restaurant holds of it (the user, 2026-12-29).
+    '/inventory/current-stock',
+  ]);
   expect(group('Restaurant')).toEqual([
     '/inventory/restaurant-stock',
     '/inventory/counter-stock',

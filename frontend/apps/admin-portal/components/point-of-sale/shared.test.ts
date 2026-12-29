@@ -25,7 +25,10 @@ vi.mock('@/lib/api', async (original) => ({
   organizationApi: api,
 }));
 vi.mock('qrcode', () => ({
-  default: { toDataURL: (text: string) => Promise.resolve(`data:qr,${encodeURIComponent(text)}`) },
+  default: {
+    toString: (text: string) =>
+      Promise.resolve(`<svg data-qr="${encodeURIComponent(text)}"></svg>`),
+  },
 }));
 
 beforeEach(() => {
@@ -181,9 +184,9 @@ test('the totals: discount, taxable value, GST halved into CGST and SGST per rat
   assert.ok(!body.includes('(0%)'));
 });
 
-/** The text inside the printed invoice's QR (the mock prints it into the image's data URL). */
+/** The text inside the printed invoice's QR (the mock puts it on the drawing). */
 function qrText(body: string): string | null {
-  const data = /src="data:qr,([^"]+)"/.exec(body)?.[1];
+  const data = /<svg data-qr="([^"]+)"/.exec(body)?.[1];
   return data ? decodeURIComponent(data) : null;
 }
 
@@ -320,7 +323,7 @@ test('a complimentary (IHC) bill prints as the in-house consumption slip: quanti
   for (const money of ['RATE', 'GRAND TOTAL', 'GSTIN', 'CGST', '₹', 'Mode of Payment', 'Txn Id']) {
     assert.ok(!body.includes(money), `no ${money} on the slip`);
   }
-  assert.ok(!body.includes('data:qr'));
+  assert.ok(!body.includes('data-qr'));
   assert.ok(body.includes('does not require any signature.'));
 
   // Without an employee ID, the name typed at the till.

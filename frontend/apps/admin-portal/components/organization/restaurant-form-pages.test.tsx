@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as LocationModule from '@/components/location-context';
 import type * as ApiModule from '@/lib/api';
+import { withBasePath } from '@/lib/base-path';
 import { signedIn } from '@/test/auth';
 import { page, renderScreen, reply } from '@/test/harness';
 import { atLocation, ppg } from '@/test/location';
@@ -211,7 +212,10 @@ describe('Edit restaurant', () => {
     expect(screen.queryByText(/Staff discount/)).toBeNull();
     // Saved on its own, from its panel.
     expect(screen.getByRole('button', { name: /Shift settings/ })).toBeInTheDocument();
-    // A saved photo can be placed again.
+    // The saved photo shows, under the portal's prefix, and can be placed again.
+    expect(screen.getByLabelText('Thumbnail upload preview')).toHaveStyle({
+      backgroundImage: `url(${withBasePath('/uploads/cafe.png')})`,
+    });
     await user.click(screen.getByRole('button', { name: 'Adjust thumbnail' }));
     expect(screen.getByRole('dialog', { name: 'Place the thumbnail' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));

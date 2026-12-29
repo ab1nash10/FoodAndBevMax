@@ -145,10 +145,17 @@ describe('inventory stock', () => {
 // The user, 2026-12-17: Add stock as in their old app, every ready-made item with - / + and one
 // Add stock button. It is a production posted at once, so the stock is in the pool to distribute.
 describe('Add stock', () => {
-  const samosa = {
-    item: { id: 'i-1', itemName: 'Samosa', itemType: 'READYMADE', type: 'VEG' },
-    itemId: 'i-1',
-  };
+  const mapped = (itemId: string, itemName: string, kitchenId = 'k-1', isActive = true) => ({
+    item: { id: itemId, itemName, itemType: 'READYMADE', type: 'VEG' },
+    itemId,
+    kitchen: {
+      id: kitchenId,
+      isActive,
+      kitchenName: kitchenId === 'k-1' ? 'Main Kitchen' : 'Counter Kitchen',
+    },
+    kitchenId,
+  });
+  const samosa = mapped('i-1', 'Samosa');
 
   beforeEach(() => {
     signedIn(['KITCHEN_STOCK_VIEW', 'KITCHEN_PRODUCTION_CREATE', 'KITCHEN_PRODUCTION_POST']);
@@ -162,28 +169,18 @@ describe('Add stock', () => {
   });
 
   it('adds the counts set against each item to the stock in one go', async () => {
-    api.listKitchenItems.mockReturnValue(
-      page([
-        samosa,
-        {
-          item: { id: 'i-2', itemName: 'Veg Sandwich', itemType: 'READYMADE', type: 'VEG' },
-          itemId: 'i-2',
-        },
-        {
-          item: { id: 'i-3', itemName: 'Masala Dosa', itemType: 'LIVE', type: 'VEG' },
-          itemId: 'i-3',
-        },
-      ]) as never,
-    );
+    api.listKitchenItems.mockReturnValue(page([samosa, mapped('i-2', 'Veg Sandwich')]) as never);
     api.createKitchenProduction.mockReturnValue(reply({ id: 'kp-9' }) as never);
     api.postKitchenProduction.mockReturnValue(reply({ id: 'kp-9', status: 'POSTED' }) as never);
     const { user } = renderScreen(<InventoryStockPageClient />);
 
     await user.click(await screen.findByRole('button', { name: 'Add stock' }));
     const panel = screen.getByRole('dialog', { name: 'Add stock' });
-    // Live items are made to order: not stocked.
     await within(panel).findByText('Samosa');
-    expect(within(panel).queryByText('Masala Dosa')).toBeNull();
+    // Live items are made to order: not stocked, so not asked for.
+    expect(api.listKitchenItems).toHaveBeenCalledWith(
+      expect.objectContaining({ hospitalId: ppg.id, isActive: true, itemType: 'READYMADE' }),
+    );
 
     await user.click(within(panel).getByRole('button', { name: 'One more Samosa' }));
     await user.click(within(panel).getByRole('button', { name: 'One more Samosa' }));
@@ -205,6 +202,68 @@ describe('Add stock', () => {
       }),
     );
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add stock' })).toBeNull());
+  });
+
+  // The user, 2026-12-29: no kitchen to choose, every ready-made item shows whichever its kitchen.
+  describe('with items in two kitchens', () => {
+    const addOneOfEach = async () => {
+      const { user } = renderScreen(<InventoryStockPageClient />);
+      await user.click(await screen.findByRole('button', { name: 'Add stock' }));
+      const panel = within(screen.getByRole('dialog', { name: 'Add stock' }));
+      await user.click(await panel.findByRole('button', { name: 'One more Chicken Thali' }));
+      // Samosa is in both kitchens: one row.
+      await user.click(panel.getByRole('button', { name: 'One more Samosa' }));
+      return { panel, user };
+    };
+    const saved = () =>
+      api.createKitchenProduction.mock.calls.map(([body]) => [
+        body.kitchenId,
+        body.items.map((line) => line.itemId),
+      ]);
+
+    beforeEach(() => {
+      api.listKitchenItems.mockReturnValue(
+        page([
+          mapped('i-4', 'Chicken Thali', 'k-2'),
+          mapped('i-1', 'Samosa', 'k-2'),
+          samosa,
+          mapped('i-5', 'Closed Kitchen Cake', 'k-3', false),
+        ]) as never,
+      );
+      api.createKitchenProduction.mockImplementation(((body: { kitchenId: string }) =>
+        reply({ id: `kp-${body.kitchenId}` })) as never);
+    });
+
+    it('shows them all without a kitchen to choose, and adds each to its own kitchen', async () => {
+      api.postKitchenProduction.mockReturnValue(reply({}) as never);
+      const { panel, user } = await addOneOfEach();
+      expect(panel.queryByRole('combobox')).toBeNull();
+      expect(panel.queryByText('Closed Kitchen Cake')).toBeNull();
+      await user.click(panel.getByRole('button', { name: 'Add stock' }));
+
+      await waitFor(() => expect(api.postKitchenProduction).toHaveBeenCalledTimes(2));
+      // An item of both goes to the Main Kitchen.
+      expect(saved()).toEqual([
+        ['k-2', ['i-4']],
+        ['k-1', ['i-1']],
+      ]);
+    });
+
+    it('does not add the first kitchen again when the second one failed', async () => {
+      api.postKitchenProduction
+        .mockReturnValueOnce(reply({}) as never)
+        .mockRejectedValueOnce(new Error('No connection'))
+        .mockReturnValue(reply({}) as never);
+      const { panel, user } = await addOneOfEach();
+      await user.click(panel.getByRole('button', { name: 'Add stock' }));
+
+      expect(await panel.findByRole('alert')).toBeInTheDocument();
+      expect(panel.getByRole('spinbutton', { name: 'Chicken Thali quantity' })).toHaveValue(0);
+      await user.click(panel.getByRole('button', { name: 'Add stock' }));
+
+      await waitFor(() => expect(api.postKitchenProduction).toHaveBeenCalledTimes(3));
+      expect(saved().map(([kitchenId]) => kitchenId)).toEqual(['k-2', 'k-1', 'k-1']);
+    });
   });
 
   it('asks for at least one count', async () => {

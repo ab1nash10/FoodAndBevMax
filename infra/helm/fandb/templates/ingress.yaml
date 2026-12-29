@@ -96,7 +96,7 @@ spec:
     - http:
     {{- end }}
         paths:
-          # The UI, its own route handlers at /api/health and /api/uploads/*, and its assets.
+          # The UI, its own route handler at /api/health, and its assets.
           - path: {{ $base }}
             pathType: Prefix
             backend:

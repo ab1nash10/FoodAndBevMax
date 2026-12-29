@@ -88,10 +88,6 @@ COPY --from=builder --chown=node:node /app/frontend/apps/admin-portal/.next/stan
 COPY --from=builder --chown=node:node /app/frontend/apps/admin-portal/.next/static ./frontend/apps/admin-portal/.next/static
 COPY --from=builder --chown=node:node /app/frontend/apps/admin-portal/public ./frontend/apps/admin-portal/public
 
-# Uploads are written here at runtime. They are ephemeral per replica until the routes are
-# moved to S3, so the directory is created with the right owner rather than failing later.
-RUN mkdir -p /app/frontend/apps/admin-portal/public/uploads && chown -R node:node /app/frontend/apps/admin-portal/public/uploads
-
 USER node
 EXPOSE 3000
 

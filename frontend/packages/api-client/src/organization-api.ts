@@ -98,6 +98,7 @@ import {
 import type {
   LocationStockLevels,
   LocationStockLevelsQuery,
+  RestaurantReadymadeStock,
   StockBalance,
   StockDiscardInput,
   StockBalanceListQuery,
@@ -263,6 +264,15 @@ export function createOrganizationApi(options: ApiClientOptions) {
     },
     createRestaurant(body: RestaurantInput) {
       return client.request<ApiResponse<Restaurant>>('/restaurants', {
+        body,
+        method: 'POST',
+      });
+    },
+    /** Stores a restaurant's picture; its address is then saved on the restaurant. */
+    uploadRestaurantImage(file: File) {
+      const body = new FormData();
+      body.append('file', file);
+      return client.request<ApiResponse<{ url: string }>>('/restaurants/images', {
         body,
         method: 'POST',
       });
@@ -1202,6 +1212,11 @@ export function createOrganizationApi(options: ApiClientOptions) {
     },
     listKitchenStock(query?: StockBalanceListQuery) {
       return client.request<ApiResponse<ApiList<StockBalance>>>('/kitchen-stock', { query });
+    },
+    listRestaurantReadymadeStock(query?: LocationStockLevelsQuery) {
+      return client.request<ApiResponse<RestaurantReadymadeStock>>('/kitchen-stock/restaurants', {
+        query,
+      });
     },
     listKitchenStockLedgers(query?: StockLedgerListQuery) {
       return client.request<ApiResponse<ApiList<StockLedger>>>('/kitchen-stock-ledgers', {

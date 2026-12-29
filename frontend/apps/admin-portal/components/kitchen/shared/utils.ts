@@ -1,6 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { fetchAllPages } from '@/components/csv-import-export';
 import { organizationApi } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -22,30 +23,35 @@ export function formatDate(value: string | null | undefined): string {
 export { useMyLocations as useHospitals } from '@/components/location-context';
 
 /**
- * The ready-made items mapped to a kitchen, one entry per item (an item mapped under several
- * categories is still one item to produce). New production and the kitchen tablet both read it:
- * one query, so its cached list always has the one shape.
+ * The ready-made items of a location's open kitchens, one entry per item: an item mapped under
+ * several categories is still one item, and one of both kitchens is the Main Kitchen's.
  */
-export function useMappedKitchenItems(kitchenId?: string) {
+export function useReadymadeItems(hospitalId?: string) {
   return useQuery({
-    enabled: Boolean(kitchenId),
+    enabled: Boolean(hospitalId),
     queryFn: async () => {
-      const response = await organizationApi.listKitchenItems({
-        isActive: true,
-        kitchenId,
-        limit: 100,
-        sortBy: 'createdAt',
-        sortOrder: 'asc',
-      });
-
       // Live items are made to order, not posted as production (the server refuses them).
-      return response.data.items.filter(
-        (mapping, index, all) =>
-          mapping.item.itemType === 'READYMADE' &&
-          all.findIndex((other) => other.itemId === mapping.itemId) === index,
+      const mappings = await fetchAllPages((page) =>
+        organizationApi.listKitchenItems({
+          hospitalId,
+          isActive: true,
+          itemType: 'READYMADE',
+          limit: 100,
+          page,
+          sortBy: 'createdAt',
+          sortOrder: 'asc',
+        }),
       );
+      const byItem = new Map<string, (typeof mappings)[number]>();
+      for (const mapping of mappings) {
+        if (!mapping.kitchen.isActive) continue;
+        if (!byItem.has(mapping.itemId) || /main kitchen/i.test(mapping.kitchen.kitchenName)) {
+          byItem.set(mapping.itemId, mapping);
+        }
+      }
+      return [...byItem.values()];
     },
-    queryKey: queryKeys.kitchenProductionItems(kitchenId),
+    queryKey: queryKeys.kitchenProductionItems(hospitalId),
   });
 }
 

@@ -20,7 +20,6 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     dispatchTransfer: vi.fn(),
     getTransfer: vi.fn(),
     listCounters: vi.fn(),
-    listKitchens: vi.fn(),
     listKitchenStock: vi.fn(),
     listTransferReceivers: vi.fn(),
     listTransfers: vi.fn(),
@@ -41,10 +40,18 @@ const sent = {
   transferNumber: 'TRF0070',
 };
 
-const stockLine = (itemId: string, itemName: string, availableQty: number) => ({
+const mainKitchen = { id: 'k-1', name: 'Main Kitchen' };
+const stockLine = (
+  itemId: string,
+  itemName: string,
+  availableQty: number,
+  location = mainKitchen,
+) => ({
   availableQty,
   id: `ks-${itemId}`,
   item: { id: itemId, itemCode: itemId, itemName, type: 'VEG' },
+  location,
+  locationId: location.id,
 });
 
 beforeEach(() => {
@@ -56,7 +63,6 @@ beforeEach(() => {
   api.listCounters.mockReturnValue(
     page([{ id: 'c-1', restaurant: { restaurantName: 'Test 1' }, restaurantId: 'r-1' }]) as never,
   );
-  api.listKitchens.mockReturnValue(page([{ id: 'k-1', kitchenName: 'Main Kitchen' }]) as never);
   api.listTransferReceivers.mockReturnValue(
     reply([{ employeeCode: 'E1', id: 'u-1', name: 'Shankar Saw' }]),
   );
@@ -145,6 +151,81 @@ describe('distribute stock', () => {
     );
   });
 
+  // The user, 2026-12-29: Chicken Thali was in the Counter Kitchen's stock and was not offered.
+  describe('with stock in two kitchens', () => {
+    const counterKitchen = { id: 'k-2', name: 'Counter Kitchen' };
+
+    const fillPanel = async () => {
+      const { user } = renderScreen(<DistributeStockPageClient />);
+      await user.click(await screen.findByRole('button', { name: 'Distribute stock' }));
+      const panel = within(screen.getByRole('dialog', { name: 'Distribute stock' }));
+      await user.selectOptions(
+        panel.getByRole('combobox', { name: /Operator/ }),
+        await panel.findByRole('option', { name: 'Shankar Saw' }),
+      );
+      await user.selectOptions(
+        panel.getByRole('combobox', { name: /Restaurant/ }),
+        panel.getByRole('option', { name: 'Test 1' }),
+      );
+      await user.click(
+        await panel.findByRole('button', { name: 'One more Chicken Thali, Counter Kitchen' }),
+      );
+      await user.click(panel.getByRole('button', { name: 'One more Pakora, Main Kitchen' }));
+      await user.click(panel.getByRole('button', { name: 'Distribute stock' }));
+      return { panel, user };
+    };
+
+    beforeEach(() => {
+      api.listKitchenStock.mockReturnValue(
+        page([
+          stockLine('i-1', 'Pakora', 11),
+          stockLine('i-2', 'Chicken Thali', 19, counterKitchen),
+        ]) as never,
+      );
+      api.createTransfer.mockImplementation(((body: { sourceId: string }) =>
+        reply({
+          id: `t-${body.sourceId}`,
+          receiverName: 'Shankar Saw',
+          transferNumber: `TRF-${body.sourceId}`,
+        })) as never);
+    });
+
+    it("offers every kitchen's items and sends each kitchen's from that kitchen", async () => {
+      api.dispatchTransfer.mockReturnValue(reply({}) as never);
+      await fillPanel();
+
+      await waitFor(() => expect(api.dispatchTransfer).toHaveBeenCalledTimes(2));
+      expect(api.listKitchenStock).toHaveBeenCalledWith(
+        expect.objectContaining({ hospitalId: ppg.id, itemType: 'READYMADE' }),
+      );
+      expect(api.createTransfer.mock.calls.map(([body]) => [body.sourceId, body.items])).toEqual([
+        ['k-2', [{ itemId: 'i-2', sentQty: 1 }]],
+        ['k-1', [{ itemId: 'i-1', sentQty: 1 }]],
+      ]);
+    });
+
+    it('does not send the first kitchen again when the second one failed', async () => {
+      api.dispatchTransfer
+        .mockReturnValueOnce(reply({}) as never)
+        .mockRejectedValueOnce(new Error('No connection'))
+        .mockReturnValue(reply({}) as never);
+      const { panel, user } = await fillPanel();
+
+      expect(await panel.findByRole('alert')).toBeInTheDocument();
+      expect(
+        panel.getByRole('spinbutton', { name: 'Chicken Thali, Counter Kitchen quantity' }),
+      ).toHaveValue(0);
+      await user.click(panel.getByRole('button', { name: 'Distribute stock' }));
+
+      await waitFor(() => expect(api.dispatchTransfer).toHaveBeenCalledTimes(3));
+      expect(api.createTransfer.mock.calls.map(([body]) => body.sourceId)).toEqual([
+        'k-2',
+        'k-1',
+        'k-1',
+      ]);
+    });
+  });
+
   // The user, 2026-12-17: one login may be an admin and a POS operator too; they come chosen.
   it('picks the signed-in user as the operator when they are one of its operators', async () => {
     api.listTransferReceivers.mockReturnValue(
@@ -164,6 +245,38 @@ describe('distribute stock', () => {
     // Still theirs to change.
     await user.selectOptions(operator, 'u-1');
     expect(operator).toHaveValue('u-1');
+  });
+
+  // The user, 2026-12-29: nothing shows until a restaurant is chosen, then its own items.
+  it("shows no items until a restaurant is chosen, then that restaurant's", async () => {
+    api.listCounters.mockReturnValue(
+      page([
+        { id: 'c-1', restaurant: { restaurantName: 'Test 1' }, restaurantId: 'r-1' },
+        { id: 'c-2', restaurant: { restaurantName: 'Test 2' }, restaurantId: 'r-2' },
+      ]) as never,
+    );
+    api.listKitchenStock.mockImplementation(((query: { menuRestaurantId: string }) =>
+      page([
+        stockLine('i-1', 'Samosa', 3),
+        ...(query.menuRestaurantId === 'r-2' ? [stockLine('i-2', 'Veg Sandwich', 4)] : []),
+      ])) as never);
+    const { user } = renderScreen(<DistributeStockPageClient />);
+
+    await user.click(await screen.findByRole('button', { name: 'Distribute stock' }));
+    const panel = within(screen.getByRole('dialog', { name: 'Distribute stock' }));
+    const restaurant = panel.getByRole('combobox', { name: /Restaurant/ });
+    await panel.findByRole('option', { name: 'Test 2' });
+    expect(panel.getByText('Choose the restaurant to see its items.')).toBeInTheDocument();
+    expect(api.listKitchenStock).not.toHaveBeenCalled();
+
+    await user.selectOptions(restaurant, 'c-2');
+    expect(await panel.findByText('Veg Sandwich')).toBeInTheDocument();
+    await user.click(panel.getByRole('button', { name: 'One more Samosa' }));
+
+    // Another restaurant: its items, counted afresh.
+    await user.selectOptions(restaurant, 'c-1');
+    await waitFor(() => expect(panel.queryByText('Veg Sandwich')).toBeNull());
+    expect(await panel.findByRole('spinbutton', { name: 'Samosa quantity' })).toHaveValue(0);
   });
 
   it('asks for the operator first', async () => {
